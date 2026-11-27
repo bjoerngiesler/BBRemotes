@@ -253,28 +253,35 @@ void MESPProtocol::addTempPeer(const NodeAddr& addr) {
     peerInfo.channel = 0;  
     peerInfo.encrypt = false;
 
-    if(esp_now_add_peer(&peerInfo) != ESP_OK) {
-        bb::rmt::printf("Failed to add peer\n");
-    } else bb::rmt::printf("Added temp peer %s\n", addr.toString().c_str());
+    esp_err_t err = esp_now_add_peer(&peerInfo);
+    if(err == ESP_ERR_ESPNOW_EXIST) {
+        return; // already a peer (e.g. a paired node) -- not ours to remove later
+    } else if(err != ESP_OK) {
+        bb::rmt::printf("Failed to add temp peer %s (error 0x%x)\n", addr.toString().c_str(), err);
+        return;
+    }
 
+    bb::rmt::printf("Added temp peer %s\n", addr.toString().c_str());
     tempPeers_.push_back({addr, millis()});
 }
 
 void MESPProtocol::cleanupTempPeers() {
-    std::vector<TempPeer> tempTempPeers;
+    std::vector<TempPeer> stillTemp;
     for(auto& p: tempPeers_) {
-        if(WRAPPEDDIFF(millis(), p.msAdded, ULONG_MAX) > keepTempPeerMS_) {
-            if(isPaired(p.addr) && isDiscovered(p.addr)) {
-                Serial.printf("Removing %s from temp peer list but not from ESP-NOW, we're paired or have discovered it.\n", p.addr.toString().c_str());
-            } else {
-                Serial.printf("Removing %s from temp peer list\n", p.addr.toString().c_str());
-                //esp_now_del_peer(p.addr.byte);
-            }
+        if(WRAPPEDDIFF(millis(), p.msAdded, ULONG_MAX) <= keepTempPeerMS_) {
+            stillTemp.push_back(p);
+        } else if(isPaired(p.addr)) {
+            // Now a paired node: keep it as an ESP-NOW peer, we need it to send to it.
+            bb::rmt::printf("Temp peer %s is now paired, keeping it as a peer.\n", p.addr.toString().c_str());
+        } else if(isDiscovered(p.addr)) {
+            // Still in the discovery list, a pairing request may follow. Check again later.
+            stillTemp.push_back(p);
         } else {
-            tempTempPeers.push_back(p);
+            bb::rmt::printf("Removing temp peer %s\n", p.addr.toString().c_str());
+            esp_now_del_peer(p.addr.byte);
         }
     }
-    tempPeers_ = tempTempPeers;
+    tempPeers_ = stillTemp;
 }
 
 void MESPProtocol::enqueuePacket(const NodeAddr& addr, const MPacket& packet) {
