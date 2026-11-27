@@ -114,7 +114,7 @@ void setup() {
   rx->setMix(turnI, AxisMix(0, INTERP_LIN_CENTERED));
   rx->setMix(velI, AxisMix(1, INTERP_LIN_CENTERED));
   rx->setMix(headPI, AxisMix(2, INTERP_LIN_CENTERED));
-  rx->setMix(headRI, AxisMix(3, INTERP_LIN_CENTERED));
+  rx->setMix(headRI, AxisMix(3, INTERP_LIN_CENTERED_INV)); // inverted: remote roll sign is opposite to head roll
   rx->setMix(headHI, AxisMix(4, INTERP_LIN_CENTERED_INV)); // inverted: remote heading is clockwise-positive, head heading left-positive
   rx->setMix(volI, AxisMix(8, INTERP_LIN_POSITIVE));
   rx->setMix(playGreetI, AxisMix(11, INTERP_LIN_POSITIVE));
