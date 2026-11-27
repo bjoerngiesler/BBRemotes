@@ -12,7 +12,9 @@ static const std::string EMPTY("");
 
 static unsigned long transmitUSGap_ = 40;
 
-static MixManager invalidMgr = MixManager::InvalidManager;
+// Default-constructed, not copied from MixManager::InvalidManager: that one lives in another
+// translation unit and may not be constructed yet when this one is (static initialization order).
+static MixManager invalidMgr;
 
 void Protocol::setTransmitFrequencyHz(uint8_t transmitFrequencyHz) {
     transmitUSGap_ = 1000000 / transmitFrequencyHz;
