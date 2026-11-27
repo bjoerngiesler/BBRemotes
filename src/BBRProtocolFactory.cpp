@@ -1,22 +1,49 @@
 #include "BBRProtocolFactory.h"
-#include "CommercialBLE/DroidDepot/BBRDroidDepotProtocol.h"
-#include "CommercialBLE/Sphero/BBRSpheroProtocol.h"
-#include "MCS/ESP/BBRMESPProtocol.h"
+#include "BBRConfig.h"
 #include "MCS/XBee/BBRMXBProtocol.h"
 #include "MCS/Sat/BBRMSatProtocol.h"
+#if BBR_HAS_ESPNOW
+#include "MCS/ESP/BBRMESPProtocol.h"
+#endif
+#if BBR_HAS_BLE
+#include "CommercialBLE/DroidDepot/BBRDroidDepotProtocol.h"
+#include "CommercialBLE/Sphero/BBRSpheroProtocol.h"
+#endif
 
 using namespace bb;
 using namespace rmt;
 
-bool dummyReadFn(ProtocolStorage& storage) { return false; }
-bool dummyWriteFn(const ProtocolStorage& storage) { return false; }
+static bool dummyReadFn(ProtocolStorage& storage) { return false; }
+static bool dummyWriteFn(const ProtocolStorage& storage) { return false; }
 
 static std::function<bool(ProtocolStorage&)> readFn_ = dummyReadFn;
 static std::function<bool(const ProtocolStorage&)> writeFn_ = dummyWriteFn;
-static std::vector<std::function<void(Protocol*)>> newProtoCBs_;
+static std::vector<std::function<bool(Protocol*)>> newProtoCBs_;
 static ProtocolStorage storage_;
 static bool needsRead_ = true;
 static std::map<ProtocolType, Protocol*> protocols_;
+
+// Reads storage through the user-supplied read function on first access, and validates it.
+// Invalid or unreadable storage is replaced by an empty one, so we never interpret garbage.
+static void ensureRead() {
+    if(!needsRead_) return;
+    needsRead_ = false;
+
+    if(readFn_(storage_) == false) {
+        bb::rmt::printf("Could not read protocol storage -- starting with empty storage.\n");
+        storage_.initialize();
+        return;
+    }
+
+    const char* reason = nullptr;
+    if(storage_.isValid(&reason) == false) {
+        bb::rmt::printf("Discarding stored protocols: %s.\n", reason);
+        storage_.initialize();
+        return;
+    }
+
+    ProtocolFactory::printStorage();
+}
 
 void ProtocolFactory::setMemoryReadFunction(std::function<bool(ProtocolStorage&)> readFn) {
     readFn_ = readFn;
@@ -40,12 +67,12 @@ Protocol* ProtocolFactory::getOrCreateProtocol(ProtocolType type) {
         break;
     
     case MONACO_ESPNOW:
-#if ARDUINO_SAMD_MKRWIFI1010
-        printf("Error creating Protocol: Target does not support ESPNow\n");
-        return nullptr;
-#else
+#if BBR_HAS_ESPNOW
         proto =  new MESPProtocol;
         break;
+#else
+        printf("Error creating Protocol: Target does not support ESPNow\n");
+        return nullptr;
 #endif
 
     case MONACO_UDP:
@@ -54,14 +81,8 @@ Protocol* ProtocolFactory::getOrCreateProtocol(ProtocolType type) {
         break;
 
     case MONACO_BLE:
-#if CONFIG_IDF_TARGET_ESP32S2 || ARDUINO_SAMD_MKRWIFI1010
-        printf("Error creating Protocol: Target does not support BLE\n");
-        return nullptr;
-#else
         printf("Error creating Protocol: MONACO_BLE not yet implemented\n");
         return nullptr;
-#endif
-        break;
         
     case SPEKTRUM_DSSS:
         printf("Error creating Protocol: SPEKTRUM_DSSS protocol not yet implemented\n");
@@ -69,22 +90,22 @@ Protocol* ProtocolFactory::getOrCreateProtocol(ProtocolType type) {
         break;
 
     case SPHERO_BLE:
-#if CONFIG_IDF_TARGET_ESP32S2 || ARDUINO_SAMD_MKRWIFI1010
+#if BBR_HAS_BLE
+        proto =  new SpheroProtocol;
+        break;
+#else
         printf("Error creating Protocol: Target does not support BLE\n");
         return nullptr;
-#else
-        proto =  new SpheroProtocol;
 #endif
-        break;
 
     case DROIDDEPOT_BLE:
-#if CONFIG_IDF_TARGET_ESP32S2 || ARDUINO_ARCH_SAMD
+#if BBR_HAS_BLE
+        proto =  new DroidDepotProtocol;
+        break;
+#else
         printf("Error creating Protocol: Target does not support BLE\n");
         return nullptr;
-#else
-        proto =  new DroidDepotProtocol;
 #endif
-        break;
 
     default:
         printf("Error creating Protocol: Unknown protocol %c\n", type);
@@ -121,11 +142,7 @@ Protocol* ProtocolFactory::loadLastUsedProtocol() {
 
 
 Protocol* ProtocolFactory::loadProtocol(const std::string& name) {
-    if(needsRead_) {
-        readFn_(storage_);
-        printStorage();
-        needsRead_ = false;
-    }
+    ensureRead();
 
     unsigned int i=0;
     for(i=0; i<storage_.num; i++) {
@@ -160,11 +177,7 @@ Protocol* ProtocolFactory::loadProtocol(const std::string& name) {
 }
 
 std::vector<std::string> ProtocolFactory::storedProtocolNames() {
-    if(needsRead_) {
-        readFn_(storage_);
-        printStorage();
-        needsRead_ = false;
-    }
+    ensureRead();
 
     std::vector<std::string> retval;
     for(int i=0; i<storage_.num; i++) {
@@ -175,16 +188,13 @@ std::vector<std::string> ProtocolFactory::storedProtocolNames() {
 }
 
 std::string ProtocolFactory::lastUsedProtocolName() {
-    if(needsRead_) {
-        readFn_(storage_);
-        printStorage();
-        needsRead_ = false;
-    }
+    ensureRead();
 
     return std::string(storage_.last);
 }
 
 bool ProtocolFactory::setLastUsedProtocolName(const std::string& name) {
+    ensureRead();
     storage_.last = name;
     return true;
 }
@@ -196,6 +206,7 @@ bool ProtocolFactory::storeProtocol(const std::string& name, Protocol* proto) {
         return false;
     }
 
+    ensureRead();
     bool bumpNum = false;
     
     StorageBlock *block = nullptr;
@@ -231,6 +242,7 @@ bool ProtocolFactory::storeProtocol(const std::string& name, Protocol* proto) {
 }
 
 bool ProtocolFactory::eraseProtocol(const std::string& name) {
+    ensureRead();
     unsigned int i;
 
     for(i=0; i<storage_.num; i++) {
@@ -252,11 +264,14 @@ bool ProtocolFactory::eraseProtocol(const std::string& name) {
 }
 
 bool ProtocolFactory::eraseAll() {
-    memset((void*)&storage_, 0, sizeof(ProtocolStorage));
+    needsRead_ = false; // whatever is in NVM is going to be overwritten on commit()
+    storage_.initialize();
     return true;
 }
 
 bool ProtocolFactory::commit() {
+    ensureRead(); // never write back storage we haven't read -- that would wipe stored protocols
+    storage_.seal();
     if(writeFn_(storage_) == false) {
         printf("Error storing\n");
         return false;
@@ -268,6 +283,7 @@ bool ProtocolFactory::commit() {
 
 
 void ProtocolFactory::printStorage() {
+    ensureRead();
     printf("%d protocols\n", storage_.num);
     printf("Last used protocol: '%s'\n", String(storage_.last).c_str());
     for(unsigned int i=0; i<storage_.num; i++) {
@@ -310,3 +326,6 @@ void ProtocolFactory::printStorage() {
     }
 }
 
+void ProtocolFactory::addNewProtocolCB(std::function<bool(Protocol*)> newProtoFn) {
+    newProtoCBs_.push_back(newProtoFn);
+}

@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_BLE
 
 #include "BBRBLEProtocol.h"
 
@@ -92,4 +93,4 @@ void BLEProtocol::onDisconnect(BLEClient *pClient) {
     connected_ = false;
 }
 
-#endif // !CONFIG_IDF_TARGET_ESP32S2
+#endif // BBR_HAS_BLE

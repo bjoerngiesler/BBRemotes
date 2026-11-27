@@ -5,6 +5,7 @@
 #include <string>
 #include <Arduino.h>
 
+#include "BBRConfig.h"
 #include "BBRUtils.h"
 
 namespace bb {
@@ -70,7 +71,7 @@ enum MixType {
 //! Just five ints, and a comparator function.
 struct __attribute__ ((packed)) Interpolator {
     int8_t i0, i25, i50, i75, i100;
-    bool operator==(const Interpolator& i) { return i0 == i.i0 && i25 == i.i25 && i50 == i.i50 && i75 == i.i75 && i100 == i.i100; }
+    bool operator==(const Interpolator& i) const { return i0 == i.i0 && i25 == i.i25 && i50 == i.i50 && i75 == i.i75 && i100 == i.i100; }
 };
 
 //! Preset: Zero interpolator - set all axis values to zero.
@@ -135,32 +136,32 @@ struct __attribute__ ((packed)) NodeDescription {
 
 // Some standard input names. Of course you can define your own but these help to programmatically decide what to map to what.
 // Note that these are truncated to 10 chars in MCP packets, so don't make them too long.
-static const std::string INPUT_NAME_SPEED        = "Speed";      // body speed over ground -- v_x, forward positive
-static const std::string INPUT_NAME_TURN_RATE    = "TurnRate";   // body turn rate         -- v_alpha, left positive
-static const std::string INPUT_NAME_X            = "X";          // movement in X          -- v_x, forward positive
-static const std::string INPUT_NAME_Y            = "Y";          // movement in Y          -- v_y, forward positive
-static const std::string INPUT_NAME_DOME_RATE    = "DomeRate";   // dome turn rate         -- left positive
-static const std::string INPUT_NAME_DOME_ANGLE   = "DomeAngle";  // dome absolute angle    -- left positive
-static const std::string INPUT_NAME_TURN_ANGLE   = "TurnAngle";  // body absolute angle    -- alpha, left positive
-static const std::string INPUT_NAME_HEAD_ROLL    = "HeadRoll";   // head roll, i.e. rotation around the axis pointing forward
-static const std::string INPUT_NAME_HEAD_PITCH   = "HeadPitch";  // head pitch, i.e. rotation around the axis pointing left
-static const std::string INPUT_NAME_HEAD_HEADING = "HeadHeadng"; // head heading, i.e. rotation around the axis pointing up. Calling this "heading" because "yaw" is abbrev'd to "y" which is confusing
-static const std::string INPUT_NAME_SPEEDY       = "SpeedY";     // for holonomous droids (e.g. B2EMO) - l/r motion, left positive
-static const std::string INPUT_NAME_EMOTE_0      = "Emote0";     // sound or other emotion -- specific one from the 0 group if there are several
-static const std::string INPUT_NAME_EMOTE_0_RND  = "Emote0Rnd";  // random sound from the 0 group
-static const std::string INPUT_NAME_EMOTE_0_INC  = "Emote0Inc";  // next sound from the 0 group
-static const std::string INPUT_NAME_EMOTE_1      = "Emote1";     // sound or other emotion
-static const std::string INPUT_NAME_EMOTE_1_RND  = "Emote1Rnd";  // random sound from the 1 group
-static const std::string INPUT_NAME_EMOTE_1_INC  = "Emote1Inc";  // next sound from the 1 group
-static const std::string INPUT_NAME_EMOTE_2      = "Emote2";     // sound or other emotion
-static const std::string INPUT_NAME_EMOTE_2_RND  = "Emote2Rnd";  // random sound from the 2 group
-static const std::string INPUT_NAME_EMOTE_2_INC  = "Emote2Inc";  // next sound from the 2 group
-static const std::string INPUT_NAME_EMOTE_3      = "Emote3";     // sound or other emotion
-static const std::string INPUT_NAME_EMOTE_3_RND  = "Emote3Rnd";  // random sound from the 3 group
-static const std::string INPUT_NAME_EMOTE_3_INC  = "Emote3Inc";  // next sound from the 3 group
-static const std::string INPUT_NAME_EMOTE_4      = "Emote4";     // sound or other emotion
-static const std::string INPUT_NAME_EMOTE_4_RND  = "Emote4Rnd";  // random sound from the 4 group
-static const std::string INPUT_NAME_EMOTE_4_INC  = "Emote4Inc";  // next sound from the 4 group
+static constexpr const char* INPUT_NAME_SPEED        = "Speed";      // body speed over ground -- v_x, forward positive
+static constexpr const char* INPUT_NAME_TURN_RATE    = "TurnRate";   // body turn rate         -- v_alpha, left positive
+static constexpr const char* INPUT_NAME_X            = "X";          // movement in X          -- v_x, forward positive
+static constexpr const char* INPUT_NAME_Y            = "Y";          // movement in Y          -- v_y, forward positive
+static constexpr const char* INPUT_NAME_DOME_RATE    = "DomeRate";   // dome turn rate         -- left positive
+static constexpr const char* INPUT_NAME_DOME_ANGLE   = "DomeAngle";  // dome absolute angle    -- left positive
+static constexpr const char* INPUT_NAME_TURN_ANGLE   = "TurnAngle";  // body absolute angle    -- alpha, left positive
+static constexpr const char* INPUT_NAME_HEAD_ROLL    = "HeadRoll";   // head roll, i.e. rotation around the axis pointing forward
+static constexpr const char* INPUT_NAME_HEAD_PITCH   = "HeadPitch";  // head pitch, i.e. rotation around the axis pointing left
+static constexpr const char* INPUT_NAME_HEAD_HEADING = "HeadHeadng"; // head heading, i.e. rotation around the axis pointing up. Calling this "heading" because "yaw" is abbrev'd to "y" which is confusing
+static constexpr const char* INPUT_NAME_SPEEDY       = "SpeedY";     // for holonomous droids (e.g. B2EMO) - l/r motion, left positive
+static constexpr const char* INPUT_NAME_EMOTE_0      = "Emote0";     // sound or other emotion -- specific one from the 0 group if there are several
+static constexpr const char* INPUT_NAME_EMOTE_0_RND  = "Emote0Rnd";  // random sound from the 0 group
+static constexpr const char* INPUT_NAME_EMOTE_0_INC  = "Emote0Inc";  // next sound from the 0 group
+static constexpr const char* INPUT_NAME_EMOTE_1      = "Emote1";     // sound or other emotion
+static constexpr const char* INPUT_NAME_EMOTE_1_RND  = "Emote1Rnd";  // random sound from the 1 group
+static constexpr const char* INPUT_NAME_EMOTE_1_INC  = "Emote1Inc";  // next sound from the 1 group
+static constexpr const char* INPUT_NAME_EMOTE_2      = "Emote2";     // sound or other emotion
+static constexpr const char* INPUT_NAME_EMOTE_2_RND  = "Emote2Rnd";  // random sound from the 2 group
+static constexpr const char* INPUT_NAME_EMOTE_2_INC  = "Emote2Inc";  // next sound from the 2 group
+static constexpr const char* INPUT_NAME_EMOTE_3      = "Emote3";     // sound or other emotion
+static constexpr const char* INPUT_NAME_EMOTE_3_RND  = "Emote3Rnd";  // random sound from the 3 group
+static constexpr const char* INPUT_NAME_EMOTE_3_INC  = "Emote3Inc";  // next sound from the 3 group
+static constexpr const char* INPUT_NAME_EMOTE_4      = "Emote4";     // sound or other emotion
+static constexpr const char* INPUT_NAME_EMOTE_4_RND  = "Emote4Rnd";  // random sound from the 4 group
+static constexpr const char* INPUT_NAME_EMOTE_4_INC  = "Emote4Inc";  // next sound from the 4 group
 
 struct Telemetry {
     enum SubsysStatus {
@@ -227,23 +228,15 @@ struct Telemetry {
  *    the 328P Uno, and even down to 512 bytes for the Lilypad. For those, we limit the
  *    max node count to 4 and the max number of mappings to 32, netting 597 bytes. Lilypad
  *    is unsupported at the moment. These also only get one stored protocol.
+ *
+ * The actual limits per board live in BBRConfig.h and can be overridden with build flags.
  */
 
 //! Storage block to store information for one protocol.
 struct __attribute__ ((packed)) StorageBlock {
-#if defined(ARDUINO_XIAO_ESP32S3) || defined(ARDUINO_XIAO_ESP32C3) || defined(ARDUINO_ADAFRUIT_QTPY_ESP32S2) || defined(ARDUINO_SAMD_MKRWIFI1010)
-    static const uint8_t MAX_NUM_NODES = 8;
-    static const uint8_t MAX_NUM_MAPPINGS = 254;
-    // Memory use: 5617 bytes
-#elif defined(ARDUINO_AVR_LILYPAD) || defined(ARDUINO_AVR_LILYPAD_USB)
-    static const uint8_t MAX_NUM_NODES = 2;
-    static const uint8_t MAX_NUM_MAPPINGS = 16;
-    // Memory use: 359 bytes
-#else
-    static const uint8_t MAX_NUM_NODES = 4;
-    static const uint8_t MAX_NUM_MAPPINGS = 48;
-    // Memory use: 815 bytes
-#endif
+    // Limits are configured per board in BBRConfig.h.
+    static const uint8_t MAX_NUM_NODES = BBR_MAX_NUM_NODES;
+    static const uint8_t MAX_NUM_MAPPINGS = BBR_MAX_NUM_MAPPINGS;
 
     MaxlenString storageName;
     MaxlenString nodeName;
@@ -255,18 +248,43 @@ struct __attribute__ ((packed)) StorageBlock {
     uint8_t protocolSpecific[100];              // 100 bytes
 }; 
 
-//! Storage block to maintain the full number of protocols a node can hold in NVM.
+/**
+ * Storage block to maintain the full number of protocols a node can hold in NVM.
+ *
+ * The struct starts with a header (magic, version, size, CRC) so that data written by a
+ * different library version, with different storage limits, or corrupted in flash is
+ * detected on load instead of being interpreted as garbage. `ProtocolFactory` calls
+ * `seal()` before handing the struct to the memory write function, and `isValid()` after
+ * the memory read function returns.
+ *
+ * **Bump `STORAGE_VERSION` whenever the layout of `ProtocolStorage`, `StorageBlock`, or any struct
+ * they contain changes.** The `size` field catches most such changes, but not all
+ * (e.g. reordering fields of equal size).
+ */
 struct __attribute__ ((packed)) ProtocolStorage {
+    static const uint32_t STORAGE_MAGIC = 0x53524242;   // "BBRS" in memory (little endian)
+    static const uint16_t STORAGE_VERSION = 1;
+    static const uint8_t MAX_NUM_PROTOCOLS = BBR_MAX_NUM_PROTOCOLS;
+
+    // Header
+    uint32_t magic;
+    uint16_t version;
+    uint32_t size;      // sizeof(ProtocolStorage) at the time of writing
+    uint32_t crc;       // CRC32 over everything following this field
+
+    // Payload
     uint8_t num;
     MaxlenString last;
-#if defined(ARDUINO_XIAO_ESP32S3) || defined(ARDUINO_XIAO_ESP32C3) || defined(ARDUINO_ADAFRUIT_QTPY_ESP32S2) 
-    static const uint8_t MAX_NUM_PROTOCOLS = 16; // 44936 bytes
-#elif defined(ARDUINO_SAMD_MKRWIFI1010)
-    static const uint8_t MAX_NUM_PROTOCOLS = 2;
-#else
-    static const uint8_t MAX_NUM_PROTOCOLS = 1;
-#endif
     StorageBlock blocks[MAX_NUM_PROTOCOLS];
+
+    //! Reset to an empty storage with a valid header.
+    void initialize();
+    //! Fill in the header fields and CRC. Call before writing to NVM.
+    void seal();
+    //! Returns true if header and CRC match. If `reason` is given, it is set to a human-readable explanation on failure.
+    bool isValid(const char** reason = nullptr) const;
+    //! Compute the CRC over the payload.
+    uint32_t computeCRC() const;
 };
 
 /**

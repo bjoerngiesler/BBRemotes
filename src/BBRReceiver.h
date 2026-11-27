@@ -14,7 +14,7 @@ namespace rmt {
 //! Receiver superclass. Not instantiated directly but returned by the protocol's `getReceiver()` method.
 class Receiver: public MixManager {
 public:
-    virtual ~Receiver() {}
+    virtual ~Receiver() override {}
 
     /** \defgroup input_handling Input handling
      * @{
@@ -65,4 +65,4 @@ protected:
 };
 };
 
-#endif // BBRCONFIGURATOR_H
+#endif // BBRRECEIVER_H

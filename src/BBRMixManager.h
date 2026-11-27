@@ -14,6 +14,8 @@ class MixManager {
 public:
     static const MixManager InvalidManager;
 
+    virtual ~MixManager() {}
+
     virtual uint8_t numMixes() const;
     const std::map<InputID,AxisMix>& mixes();
     virtual bool hasMixForInput(InputID input) const;

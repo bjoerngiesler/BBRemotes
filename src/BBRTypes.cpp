@@ -138,11 +138,51 @@ std::string NodeAddr::toString() const {
     return buf;
 }
 
+// Lexicographic ordering -- must be a strict weak ordering since NodeAddr is used as std::map key.
 bool bb::rmt::operator<(const NodeAddr& a1, const NodeAddr& a2) {
     for(uint8_t i = 0; i<8; i++) {
-        if(a1.byte[i] < a2.byte[i]) return true;
+        if(a1.byte[i] != a2.byte[i]) return a1.byte[i] < a2.byte[i];
     }
     return false;
+}
+
+// Standard CRC-32 (IEEE 802.3, reflected, poly 0xEDB88320). Bitwise to save flash; only used on load/store.
+static uint32_t crc32(const uint8_t* data, size_t len) {
+    uint32_t crc = 0xffffffff;
+    while(len--) {
+        crc ^= *data++;
+        for(uint8_t k=0; k<8; k++) crc = (crc >> 1) ^ (0xedb88320 & (0 - (crc & 1)));
+    }
+    return ~crc;
+}
+
+uint32_t ProtocolStorage::computeCRC() const {
+    const uint8_t* payload = (const uint8_t*)&num;
+    return crc32(payload, sizeof(ProtocolStorage) - (payload - (const uint8_t*)this));
+}
+
+void ProtocolStorage::initialize() {
+    memset((void*)this, 0, sizeof(ProtocolStorage));
+    seal();
+}
+
+void ProtocolStorage::seal() {
+    magic = STORAGE_MAGIC;
+    version = STORAGE_VERSION;
+    size = sizeof(ProtocolStorage);
+    crc = computeCRC();
+}
+
+bool ProtocolStorage::isValid(const char** reason) const {
+    const char* r = nullptr;
+    if(magic != STORAGE_MAGIC) r = "no BBRemotes storage signature (empty, or written by a library version before storage headers)";
+    else if(version != STORAGE_VERSION) r = "storage format version mismatch";
+    else if(size != sizeof(ProtocolStorage)) r = "storage size mismatch (storage limits changed)";
+    else if(crc != computeCRC()) r = "CRC mismatch (corrupted data)";
+    else if(num > MAX_NUM_PROTOCOLS) r = "protocol count out of range";
+
+    if(reason != nullptr) *reason = r;
+    return r == nullptr;
 }
 
 AxisMix::AxisMix() { 

@@ -6,7 +6,6 @@
 
 #include "BBRTypes.h"
 #include "BBRUtils.h"
-#include "BBRProtocol.h"
 
 namespace bb {
 namespace rmt {

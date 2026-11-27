@@ -3,7 +3,8 @@
 
 #include <Arduino.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_BLE
 
 #include <BLEDevice.h>
 #include <BLEUtils.h>
@@ -22,22 +23,14 @@ class DroidDepotTransmitter: public TransmitterBase<DroidDepotProtocol> {
 public:
     DroidDepotTransmitter(DroidDepotProtocol *proto);
 
-    bool canAddAxes() { return true; }
+    virtual bool canAddAxes() override { return true; }
+    virtual bool transmit() override;
 
-    virtual bool receiverSideMapping() { return false; }
-    virtual bool syncReceiverSideMapping() {return true; }
-    virtual bool transmit();
-   
 protected:
     float inputVals_[DroidDepotProtocol::NUM_INPUTS];
-
-    void initialWrites();
-
-    std::vector<uint8_t> axisValues_;
-    bool connected_;
 };
 }; // rmt
 }; // bb
 
-#endif // !CONFIG_IDF_TARGET_ESP32S2
+#endif // BBR_HAS_BLE
 #endif // BBRDROIDDEPOTTRANSMITTER_H

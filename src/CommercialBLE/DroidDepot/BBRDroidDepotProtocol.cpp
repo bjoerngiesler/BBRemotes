@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_BLE
 
 #include "BBRDroidDepotProtocol.h"
 #include "BBRDroidDepotTransmitter.h"
@@ -28,9 +29,6 @@ DroidDepotProtocol::DroidDepotProtocol() {
     pBLEScan_ = nullptr;
     myDevice_ = nullptr;
     pCharacteristic_ = nullptr;
-    transmitter_ = nullptr;
-
-
 }
 
 uint8_t DroidDepotProtocol::numTransmitterTypes() { return 1; }
@@ -150,15 +148,15 @@ uint8_t DroidDepotProtocol::numInputs(const NodeAddr& addr) {
     return NUM_INPUTS;
 }
 
-const std::string& DroidDepotProtocol::inputName(const NodeAddr& addr, uint8_t input) {
+const std::string& DroidDepotProtocol::inputName(const NodeAddr& addr, InputID input) {
     if(input < NUM_INPUTS) return inputNames[input];
     return EMPTY;
 }
 
-uint8_t DroidDepotProtocol::inputWithName(const NodeAddr& addr, const std::string& name) {
+InputID DroidDepotProtocol::inputWithName(const NodeAddr& addr, const std::string& name) {
     for(int i=0; i<NUM_INPUTS; i++) if(inputNames[i] == name) return i;
     return INPUT_INVALID;
 }
 
 
-#endif // !CONFIG_IDF_TARGET_ESP32S2
+#endif // BBR_HAS_BLE

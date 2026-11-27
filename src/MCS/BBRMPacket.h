@@ -283,7 +283,7 @@ struct __attribute__ ((packed)) MConfigPacket {
 	} cfgPayload;
 };
 
-static void axisMixToMixPacket(InputID input, const AxisMix& mix, MConfigPacket::MixPacket& mp) {
+inline void axisMixToMixPacket(InputID input, const AxisMix& mix, MConfigPacket::MixPacket& mp) {
 	mp.input = input;
 	mp.i1_0 = mix.interp1.i0;
 	mp.i1_25 = mix.interp1.i25;
@@ -300,7 +300,7 @@ static void axisMixToMixPacket(InputID input, const AxisMix& mix, MConfigPacket:
 	mp.m = mix.mixType;
 }
 
-static void mixPacketToAxisMix(const MConfigPacket::MixPacket& mp, InputID& input, AxisMix& mix) {
+inline void mixPacketToAxisMix(const MConfigPacket::MixPacket& mp, InputID& input, AxisMix& mix) {
 	input = mp.input;
 	mix.interp1 = {mp.i1_0, mp.i1_25, mp.i1_50, mp.i1_75, mp.i1_100};
 	mix.interp2 = {mp.i2_0, mp.i2_25, mp.i2_50, mp.i2_75, mp.i2_100};
@@ -350,11 +350,6 @@ struct __attribute__ ((packed)) MPacket {
 };
 
 static const uint8_t MAX_SEQUENCE_NUMBER = 8;
-
-struct MPacketFrame {
-	MPacket packet;
-	uint8_t crc;
-};
 
 std::string serializePacket(const MPacket& packet);
 bool deserializePacket(MPacket &packet, const std::string& str);

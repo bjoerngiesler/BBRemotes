@@ -3,7 +3,8 @@
 
 #include <Arduino.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_BLE
 
 #include <BLEDevice.h>
 #include <BLEUtils.h>
@@ -20,30 +21,30 @@ class BLEProtocol: public Protocol, public BLEAdvertisedDeviceCallbacks, public 
 public:
     BLEProtocol();
 
-    virtual ProtocolType protocolType() { return INVALID_PROTOCOL; }
+    virtual ProtocolType protocolType() override { return INVALID_PROTOCOL; }
 
-    virtual bool init(const std::string& nodeName);
-    virtual void deinit();
+    virtual bool init(const std::string& nodeName) override;
+    virtual void deinit() override;
 
     // BLE callbacks
-    virtual bool discoverNodes(float timeout = 5);
-    virtual void onResult(BLEAdvertisedDevice advertisedDevice);
+    virtual bool discoverNodes(float timeout = 5) override;
+    virtual void onResult(BLEAdvertisedDevice advertisedDevice) override;
 
     virtual bool isAcceptableForDiscovery(BLEAdvertisedDevice advertisedDevice) = 0;
 
     BLEClient* getClient() { return pClient_; }
 
-    virtual bool requiresConnection() { return true; }
-    virtual bool isConnected() { bb::rmt::printf("Connected: %d\n", connected_); return connected_; }
+    virtual bool requiresConnection() override { return true; }
+    virtual bool isConnected() override { bb::rmt::printf("Connected: %d\n", connected_); return connected_; }
 
-    virtual bool connect();
+    virtual bool connect() override;
 
     // BLEClientCallbacks methods
-    void onConnect(BLEClient *pClient);
-    void onDisconnect(BLEClient *pClient);
+    void onConnect(BLEClient *pClient) override;
+    void onDisconnect(BLEClient *pClient) override;
 
 protected:
-    virtual bool connect(const NodeAddr& addr) = 0;
+    virtual bool connect(const NodeAddr& addr) override = 0;
 
     BLEScan* pBLEScan_;
     BLEAdvertisedDevice* myDevice_;
@@ -58,5 +59,5 @@ protected:
 };
 }; // bb
 
-#endif // !CONFIG_IDF_TARGET_ESP32S2
+#endif // BBR_HAS_BLE
 #endif // BBRBLEPROTOCOL_H

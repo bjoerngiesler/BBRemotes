@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_BLE
 
 #include "BBRDroidDepotTransmitter.h"
 #include "BBRDroidDepotProtocol.h"
@@ -9,13 +10,6 @@
 
 using namespace bb;
 using namespace bb::rmt;
-
-#define BITDEPTH 8
-#define MAXVAL ((1<<BITDEPTH)-1)
-
-static std::vector<std::string> axisNames = {"CH0", "CH1", "CH2", "CH3", "CH4"};
-
-static std::string invalidAxisName = "INVALID";
 
 DroidDepotTransmitter::DroidDepotTransmitter(DroidDepotProtocol *proto): TransmitterBase<DroidDepotProtocol>(proto) {
     MixManager& mgr = proto->mixManager();
@@ -78,4 +72,4 @@ bool DroidDepotTransmitter::transmit() {
 }
 
 
-#endif // !CONFIG_IDF_TARGET_ESP32S2
+#endif // BBR_HAS_BLE

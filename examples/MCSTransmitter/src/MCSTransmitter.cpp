@@ -50,11 +50,11 @@ bool pair() {
   if(protocol->numDiscoveredNodes() != 0) {
     for(unsigned int i=0; i<protocol->numDiscoveredNodes(); i++) {
       const NodeDescription& descr = protocol->discoveredNode(i);
-      Serial.printf("    %s: %s\n", descr.addr.toString().c_str(), descr.getName().c_str());
+      Serial.printf("    %s: %s\n", descr.addr.toString().c_str(), std::string(descr.name).c_str());
     }
 
     const NodeDescription& descr = protocol->discoveredNode(0);
-    Serial.printf("Trying to pair with \"%s\" (%s)... ", descr.getName().c_str(), descr.addr.toString().c_str());
+    Serial.printf("Trying to pair with \"%s\" (%s)... ", std::string(descr.name).c_str(), descr.addr.toString().c_str());
     if(protocol->pairWith(descr) == true) {
       Serial.printf("success!\n");
       return true;
@@ -85,7 +85,7 @@ void setup() {
 
   Serial1.setPins(D7, D6);
 
-  protocol = ProtocolFactory::createProtocol(type);
+  protocol = ProtocolFactory::getOrCreateProtocol(type);
   if(protocol == nullptr) {
     Serial.printf("Error: Could not create protocol!\n");
     while(true);

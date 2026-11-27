@@ -3,18 +3,17 @@
 
 #include <Arduino.h>
 #include <stdarg.h>
-#include "BBRTypes.h"
 
 namespace bb {
 namespace rmt {
 
 // Sigh. That we need to do this every. single. time.
-static int printfFinal(const char* str) {
+inline int printfFinal(const char* str) {
     Serial.print(str);
     return strlen(str);
 }
 
-static int vprintf(const char* format, va_list args) {
+inline int vprintf(const char* format, va_list args) {
     int len = vsnprintf(NULL, 0, format, args) + 1;
     char *buf = new char[len];
     vsnprintf(buf, len, format, args);
@@ -23,7 +22,7 @@ static int vprintf(const char* format, va_list args) {
     return len;
 }
 
-static int printf(const char* format, ...) {
+inline int printf(const char* format, ...) {
     int retval;
     va_list args;
     va_start(args, format);
@@ -42,7 +41,7 @@ enum Unit {
 };
 
 //! normed goes from 0 to 1, and gets transformed into [0..360], [-180..180], [-1..1] depending on Unit value.
-static float normedToUnit(float normed, Unit unit) {
+inline float normedToUnit(float normed, Unit unit) {
     normed = constrain(normed, 0.0f, 1.0f);
     switch(unit) {
     case UNIT_DEGREES:
@@ -58,7 +57,7 @@ static float normedToUnit(float normed, Unit unit) {
 }
 
 //! val goes from [0..360], [-180..180], [-1..1] depending on Unit value. Returns value in range [0..1].
-static float unitToNormed(float val, Unit unit) {
+inline float unitToNormed(float val, Unit unit) {
     switch(unit) {
     case UNIT_DEGREES:
         val = constrain(val, 0.0f, 360.0f);
@@ -81,4 +80,4 @@ static float unitToNormed(float val, Unit unit) {
 };
 };
 
-#endif
+#endif // BBRUTILS_H

@@ -3,14 +3,6 @@
 using namespace bb;
 using namespace bb::rmt;
 
-static const std::string EMPTY = "";
-
-	static const uint8_t BITDEPTH1 = 10;
-	static const uint8_t BITDEPTH2 = 8;
-	static const uint8_t BITDEPTH3 = 5;
-	static const uint8_t BITDEPTH4 = 1;
-
-
 MTransmitter::MTransmitter(MProtocol *proto): 
     TransmitterBase<MProtocol>(proto) {
     axes_.push_back({ "Axis 0", MControlPacket::BITDEPTH1, (1<<(MControlPacket::BITDEPTH1-1))-1 });
@@ -32,14 +24,6 @@ MTransmitter::MTransmitter(MProtocol *proto):
     axes_.push_back({ "Axis 16", MControlPacket::BITDEPTH4, (1<<(MControlPacket::BITDEPTH4-1))-1 });
     axes_.push_back({ "Axis 17", MControlPacket::BITDEPTH4, (1<<(MControlPacket::BITDEPTH4-1))-1 });
     axes_.push_back({ "Axis 18", MControlPacket::BITDEPTH4, (1<<(MControlPacket::BITDEPTH4-1))-1 });
-}
-
-uint8_t MTransmitter::numInputs() {
-    return 0;
-}
-
-const std::string& MTransmitter::inputName(uint8_t input) {
-    return EMPTY;
 }
 
 bool MTransmitter::transmit(){

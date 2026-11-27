@@ -63,26 +63,26 @@ class MXBProtocol: public MProtocol {
 public:
     MXBProtocol();
 
-    virtual ProtocolType protocolType() { return MONACO_XBEE; }
+    virtual ProtocolType protocolType() override { return MONACO_XBEE; }
 
 	void setChannel(uint16_t channel);
 	void setPAN(uint16_t pan);
 
-    virtual bool init(const std::string& nodeName) { return init(nodeName, DEFAULT_RCHAN, DEFAULT_RPAN, &Serial1); }
+    virtual bool init(const std::string& nodeName) override { return init(nodeName, DEFAULT_RCHAN, DEFAULT_RPAN, &Serial1); }
     virtual bool init(const std::string& nodeName, uint16_t chan, uint16_t pan, HardwareSerial *uart);
 
-	virtual bool acceptsPairingRequests() { return true; }
+	virtual bool acceptsPairingRequests() override { return true; }
 
     //virtual bool discoverNodes(float timeout = 5);
 
-    virtual bool step();
+    virtual bool step() override;
 
-    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true);
-    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true);
+    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true) override;
+    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true) override;
 
     virtual bool waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)> fn, 
                                NodeAddr& addr, MPacket& packet, 
-                               bool handleOthers, float timeout);
+                               bool handleOthers, float timeout) override;
 
 	const NodeAddr& hwAddress() { return hwAddress_; }
 
@@ -211,4 +211,4 @@ protected:
 }; // rmt
 }; // bb
 
-#endif // BB8XBEE_H
+#endif // BBRMXBPROTOCOL_H

@@ -1,9 +1,10 @@
-#if !defined(BBRSHPEROTRANSMITTER_H)
+#if !defined(BBRSPHEROTRANSMITTER_H)
 #define BBRSPHEROTRANSMITTER_H
 
 #include <Arduino.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_BLE
 
 #include <BLEDevice.h>
 #include <BLEUtils.h>
@@ -22,16 +23,9 @@ class SpheroTransmitter: public TransmitterBase<SpheroProtocol> {
 public:
     SpheroTransmitter(SpheroProtocol* proto);
 
-    virtual ProtocolType protocolType() { return SPHERO_BLE; }
+    virtual bool canAddAxes() override { return true; }
 
-    bool canAddAxes() { return true; }
-
-    virtual bool transmit();
-
-    virtual bool receiverSideMapping() { return false; }
-    virtual bool syncReceiverSideMapping() { return false; }
-
-    
+    virtual bool transmit() override;
 
 protected:
     bool sleep(bool onoff);
@@ -39,12 +33,11 @@ protected:
     void floatToBuf(float f, uint8_t* buf);
 
     float lastEmote0_, lastEmote1_, lastEmote2_, lastEmote3_, lastEmote4_;
-    bool connected_;
     bool sleeping_;
     float turnAngle_, domeAngle_;
 };
 }; // rmt
 }; // bb
 
-#endif // !CONFIG_IDF_TARGET_ESP32S2
+#endif // BBR_HAS_BLE
 #endif // BBRSPHEROTRANSMITTER_H

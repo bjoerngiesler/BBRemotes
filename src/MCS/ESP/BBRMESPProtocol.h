@@ -1,7 +1,8 @@
 #if !defined(BBRMESPPROTOCOL_H)
 #define BBRMESPPROTOCOL_H
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_ESPNOW
 
 #include "../BBRMProtocol.h"
 #include <esp_now.h>
@@ -17,32 +18,32 @@ namespace rmt {
 class MESPProtocol: public MProtocol {
 public:
     MESPProtocol();
-    virtual ~MESPProtocol();
+    virtual ~MESPProtocol() override;
 	
-    virtual ProtocolType protocolType() { return MONACO_ESPNOW; }
+    virtual ProtocolType protocolType() override { return MONACO_ESPNOW; }
 
-    virtual bool init(const std::string& nodeName);
-    virtual bool deserialize(StorageBlock& block);
+    virtual bool init(const std::string& nodeName) override;
+    virtual bool deserialize(StorageBlock& block) override;
 
 
-    virtual bool discoverNodes(float timeout = 5);
+    virtual bool discoverNodes(float timeout = 5) override;
 
     static void onDataSent(const unsigned char *buf, esp_now_send_status_t status);
     static void onDataReceived(const esp_now_recv_info_t *mac, const uint8_t *data, int len);
 
-    virtual bool acceptsPairingRequests();
+    virtual bool acceptsPairingRequests() override;
 
-    virtual bool step();
+    virtual bool step() override;
 
-    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true);
-    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true);
+    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true) override;
+    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true) override;
 
-    virtual bool incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, const MPairingPacket& packet);
+    virtual bool incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, const MPairingPacket& packet) override;
 
     virtual void enqueuePacket(const NodeAddr& addr, const MPacket& packet);
     virtual bool waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)> fn, 
                                NodeAddr& addr, MPacket& packet, 
-                               bool handleOthers, float timeout);
+                               bool handleOthers, float timeout) override;
 
 
 protected:
@@ -71,5 +72,5 @@ protected:
 }; // rmt
 }; // bb
 
-#endif // #if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_MKR_WIFI_1010
+#endif // BBR_HAS_ESPNOW
 #endif // BBRMESPPROTOCOL_H

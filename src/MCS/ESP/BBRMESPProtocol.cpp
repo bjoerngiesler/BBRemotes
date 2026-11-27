@@ -1,12 +1,15 @@
 #include <Arduino.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_ESPNOW
 
 #include "BBRMESPProtocol.h"
 #include "../../BBRTypes.h"
 
 using namespace bb;
 using namespace bb::rmt;
+
+#include <limits.h> // for ULONG_MAX
 
 #if !defined(WRAPPEDDIFF)
 #define WRAPPEDDIFF(a, b, max) ((a>=b) ? a-b : (max-b)+a)
@@ -57,8 +60,6 @@ bool MESPProtocol::init(const std::string& nodeName) {
 }
 
 bool MESPProtocol::deserialize(StorageBlock& block) {
-	source_ = (MPacket::PacketSource)block.protocolSpecific[0];
-	primary_ = (block.protocolSpecific[1] != 0);
 	bool retval = MProtocol::deserialize(block);
     if(retval == false) {
         bb::rmt::printf("Error deserializing\n");
@@ -310,4 +311,4 @@ bool MESPProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAd
     return false;
 }
 
-#endif // #if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_ARCH_SAMD
+#endif // BBR_HAS_ESPNOW

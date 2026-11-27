@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_BLE
 
 #include "BBRSpheroProtocol.h"
 #include "BBRSpheroTransmitter.h"
@@ -198,4 +199,4 @@ bool SpheroProtocol::transmitCommand(const Command& cmd, uint8_t *payload, uint8
     return true;
 }
 
-#endif // !CONFIG_IDF_TARGET_ESP32S2
+#endif // BBR_HAS_BLE

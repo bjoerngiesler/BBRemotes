@@ -292,7 +292,7 @@ static void printNodeDescription(const NodeDescription& nd, std::string linePref
     bb::rmt::printf("protocol specific: 0x%x.\n", nd.protoSpecific);
 }
 
-void Protocol::printInfo() {;
+void Protocol::printInfo() {
     bb::rmt::printf("Info on protocol type %c, node name \"%s\":\n", 
         protocolType(), nodeName_.c_str());
     if(pairedNodes_.size() == 0) {

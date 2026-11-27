@@ -11,30 +11,31 @@ class MSatProtocol: public MProtocol {
 public:
     MSatProtocol();
 
-    bool init(const std::string& nodeName);
+    virtual bool init(const std::string& nodeName) override;
     bool init(HardwareSerial* ser);
 
-    virtual ProtocolType protocolType() { return MONACO_SAT; }
+    virtual ProtocolType protocolType() override { return MONACO_SAT; }
 
-    virtual bool acceptsPairingRequests() { return false; }
+    virtual bool acceptsPairingRequests() override { return false; }
 
-    virtual bool serialize(StorageBlock& block) { return false; }
-    virtual bool deserialize(StorageBlock& block) { return false; }
+    virtual bool serialize(StorageBlock& block) override { return false; }
+    virtual bool deserialize(StorageBlock& block) override { return false; }
 
-    virtual Transmitter* createTransmitter() { return nullptr; }
+    // The satellite link is receive-only: no transmitter.
+    virtual Transmitter* createTransmitter(uint8_t transmitterType=0) override { return nullptr; }
 
-    virtual bool discoverNodes(float timeout = 5) { return false; }
+    virtual bool discoverNodes(float timeout = 5) override { return false; }
 
-    virtual bool step();
-    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true) { return false; }
-    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true) { return false; }
+    virtual bool step() override;
+    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true) override { return false; }
+    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true) override { return false; }
 
     virtual bool waitForPacket(std::function<bool(const MPacket&, const NodeAddr& )> fn, 
                                NodeAddr& addr, MPacket& packet, 
-                               bool handleOthers, float timeout);
+                               bool handleOthers, float timeout) override;
 
 
-    virtual void printInfo();
+    virtual void printInfo() override;
 
 protected:
     std::string serialRecStr_;

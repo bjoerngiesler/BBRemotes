@@ -1,9 +1,10 @@
-#if !defined(BBRSHPHEROPROTOCOL_H)
+#if !defined(BBRSPHEROPROTOCOL_H)
 #define BBRSPHEROPROTOCOL_H
 
 #include <Arduino.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_BLE
 
 #include <BLEAdvertisedDevice.h>
 #include "../BBRBLEProtocol.h"
@@ -16,16 +17,16 @@ class SpheroProtocol: public BLEProtocol {
 public:
     SpheroProtocol();
 
-    virtual char identifier() { return 'S'; }
+    virtual ProtocolType protocolType() override { return SPHERO_BLE; }
 
-    virtual uint8_t numTransmitterTypes();
-    virtual Transmitter* createTransmitter(uint8_t transmitterType=0);
-    virtual Receiver* createReceiver() { return nullptr; }
+    virtual uint8_t numTransmitterTypes() override;
+    virtual Transmitter* createTransmitter(uint8_t transmitterType=0) override;
+    virtual Receiver* createReceiver() override { return nullptr; }
 
-    virtual bool pairWith(const NodeDescription& descr);
+    virtual bool pairWith(const NodeDescription& descr) override;
 
-    virtual bool isAcceptableForDiscovery(BLEAdvertisedDevice advertisedDevice);
-    virtual bool acceptsPairingRequests() { return false; }
+    virtual bool isAcceptableForDiscovery(BLEAdvertisedDevice advertisedDevice) override;
+    virtual bool acceptsPairingRequests() override { return false; }
 
     virtual bool syncInputs(const NodeDescription& descr);
 
@@ -35,7 +36,7 @@ public:
     bool transmitCommand(const Command &cmd, uint8_t *payload, uint8_t len);
 
 protected:
-    virtual bool connect(const NodeAddr& addr);
+    virtual bool connect(const NodeAddr& addr) override;
     bool initialWrites();
 
     BLERemoteCharacteristic *pInitialChar_, *pControlChar_;
@@ -44,5 +45,5 @@ protected:
 };
 };
 
-#endif // CONFIG_IDF_TARGET_ESP32S2
+#endif // BBR_HAS_BLE
 #endif // #define BBRSPHEROPROTOCOL_H

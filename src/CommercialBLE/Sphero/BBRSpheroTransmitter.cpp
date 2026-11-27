@@ -1,6 +1,7 @@
 #include <Arduino.h>
 
-#if !CONFIG_IDF_TARGET_ESP32S2 && !ARDUINO_SAMD_MKRWIFI1010
+#include "BBRConfig.h"
+#if BBR_HAS_BLE
 
 #include "BBRSpheroTransmitter.h"
 #include "BBRSpheroProtocol.h"
@@ -21,9 +22,6 @@ static const SpheroProtocol::Command CMD_DOME = {0x0a, 0x17, 0x0f};   // 4 bytes
 static const SpheroProtocol::Command CMD_HOLO = {0x0a, 0x1a, 0x0e};   // 3 bytes: 0x00, 0x80, intensity
 
 
-static const std::string EmptyString = "";
-static std::string invalidAxisName = "INVALID";
-
 SpheroTransmitter::SpheroTransmitter(SpheroProtocol *proto): TransmitterBase<SpheroProtocol>(proto) {
     lastEmote0_ = 0;
     lastEmote1_ = 0;
@@ -32,7 +30,6 @@ SpheroTransmitter::SpheroTransmitter(SpheroProtocol *proto): TransmitterBase<Sph
     lastEmote4_ = 0;
 
     sleeping_ = true;
-    connected_ = false;
     turnAngle_ = 0;
 }
 
@@ -144,4 +141,4 @@ void SpheroTransmitter::floatToBuf(float f, uint8_t *buf) {
     buf[3] = ((uint8_t*)&f)[0];
 }
 
-#endif // !CONFIG_IDF_TARGET_ESP32S2
+#endif // BBR_HAS_BLE

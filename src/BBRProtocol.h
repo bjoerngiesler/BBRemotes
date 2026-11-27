@@ -4,6 +4,8 @@
 #include <sys/types.h>
 #include <string>
 #include <vector>
+#include <map>
+#include <functional>
 
 #include "BBRTransmitter.h"
 #include "BBRReceiver.h"
@@ -80,6 +82,8 @@ public:
 
     //! Return the number of transmitter types a protocol can have
     virtual uint8_t numTransmitterTypes() = 0;
+    //! Return the number of channels (on-the-wire axes) the given transmitter type provides, or 0 if the protocol has a dynamic number of axes.
+    virtual uint8_t numChannels(uint8_t transmitterType) { return 0; }
     //! Create a transmitter. Can return `nullptr` if the protocol does not support it.
     virtual Transmitter* createTransmitter(uint8_t transmitterType=0);
     //! Return a transmitter that must have been created before.
