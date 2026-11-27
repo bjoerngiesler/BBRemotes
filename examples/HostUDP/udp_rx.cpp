@@ -20,8 +20,9 @@ int main(int argc, char** argv) {
 
     MUDPProtocol protocol;
     // Loopback by default: works on one computer without network or macOS "Local Network" permission.
-    // Set BBR_UDP_LAN=1 to use the LAN instead (e.g. to talk to an ESP32).
-    if(getenv("BBR_UDP_LAN") == nullptr) protocol.setInterface("127.0.0.1");
+    // BBR_UDP_LAN=1 uses the LAN instead (e.g. to talk to an ESP32); BBR_UDP_IF=<ip> picks the interface.
+    if(getenv("BBR_UDP_IF") != nullptr) protocol.setInterface(getenv("BBR_UDP_IF"));
+    else if(getenv("BBR_UDP_LAN") == nullptr) protocol.setInterface("127.0.0.1");
     if(!protocol.init(name)) return 1;
     Receiver* rx = protocol.createReceiver();
     InputID turnI = rx->addInput("turn", turn);

@@ -24,6 +24,7 @@ using namespace bb;
 using namespace bb::rmt;
 
 const char* const MUDPProtocol::DEFAULT_GROUP = "239.255.66.82";
+std::function<bool(MUDPProtocol&)> MUDPProtocol::networkSetupCB_ = nullptr;
 
 static void setNonBlocking(int sock) {
     int flags = fcntl(sock, F_GETFL, 0);
@@ -68,6 +69,11 @@ void MUDPProtocol::deinit() {
 bool MUDPProtocol::init(const std::string& nodeName) {
     nodeName_ = nodeName;
     if(initialized_) return true;
+
+    if(networkSetupCB_ != nullptr && networkSetupCB_(*this) == false) {
+        bb::rmt::printf("UDP: network setup failed\n");
+        return false;
+    }
 
     // Find the IP of the interface that multicast goes out on: "connect" a scratch socket to the group
     // (sends nothing) and read back the local address. Falls back to loopback if there is no route.

@@ -41,6 +41,11 @@ public:
     //! nullptr: the interface the route to the multicast group goes through, i.e. the LAN.
     void setInterface(const char* ip) { interfaceSetting_ = ip ? inet_addr_(ip) : 0; }
 
+    //! Called at the start of every init(), before any socket is opened: the place to bring up the network
+    //! (e.g. connect to WiFi or start an access point) and to call setInterface(). Returning false makes
+    //! init() fail. Static, because protocols are also created and initialized by the ProtocolFactory.
+    static void setNetworkSetupCallback(std::function<bool(MUDPProtocol&)> cb) { networkSetupCB_ = cb; }
+
     virtual bool init(const std::string& nodeName) override;
     virtual void deinit() override;
 
@@ -78,6 +83,7 @@ protected:
     uint16_t localPortSetting_ = 0;
     uint32_t interfaceSetting_ = 0; // network byte order, 0 = automatic
     static uint32_t inet_addr_(const char* ip);
+    static std::function<bool(MUDPProtocol&)> networkSetupCB_;
     uint32_t localIP_ = 0;          // network byte order
     NodeAddr localAddr_ = {};
     bool initialized_ = false;

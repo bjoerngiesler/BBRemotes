@@ -28,7 +28,7 @@ Any number of receivers and transmitters can run at the same time; a transmitter
 
 Each node has its own unicast socket (address shown as `ip:port`, e.g. `127.0.0.1:52701`). Broadcast packets (discovery, come-alive) go to the multicast group `239.255.66.82:7701`, with multicast loopback on, so all nodes on the same computer see each other.
 
-The examples use the loopback interface by default: that works without a network and without the macOS "Local Network" permission. Set `BBR_UDP_LAN=1` to use the LAN interface instead, e.g. to reach an ESP32 running `MUDPProtocol` on the same WiFi. On macOS the terminal app then needs the Local Network permission (System Settings → Privacy & Security → Local Network); without it, sending fails with "No route to host".
+The examples use the loopback interface by default: that works without a network and without the macOS "Local Network" permission. To reach an ESP32 running `MUDPProtocol` on the same WiFi, set `BBR_UDP_LAN=1` to use the LAN interface (the one the multicast route goes through), or `BBR_UDP_IF=<the Mac's IP>` to pick the interface explicitly, e.g. when the Mac is on the remote's access point and also on Ethernet. On macOS the terminal app then needs the Local Network permission (System Settings → Privacy & Security → Local Network); without it, sending fails with "No route to host".
 
 ## Host build of the library
 
