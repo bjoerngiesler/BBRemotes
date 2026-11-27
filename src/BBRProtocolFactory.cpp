@@ -168,7 +168,7 @@ Protocol* ProtocolFactory::loadProtocol(const std::string& name) {
     }
 
     if(protocol->deserialize(storage_.blocks[i]) == false) {
-        printf("Warning: Could not deserialize block %d into protocol\n");
+        printf("Warning: Could not deserialize block %d into protocol\n", i);
     }
 
     protocol->setStorageName(name);
@@ -309,11 +309,11 @@ void ProtocolFactory::printStorage() {
             printf("    Input: %d\n", block.mapping[j].input);
             printf("    Mix type: %d\n", block.mapping[j].mix.mixType);
             printf("    Axis 1: %d\n", block.mapping[j].mix.axis1);
-            printf("    Axis 1 Interp: %d-%d-%d-%d\n", 
+            printf("    Axis 1 Interp: %d-%d-%d-%d-%d\n", 
                    block.mapping[j].mix.interp1.i0, block.mapping[j].mix.interp1.i25, block.mapping[j].mix.interp1.i50,
                    block.mapping[j].mix.interp1.i75, block.mapping[j].mix.interp1.i100);
-            printf("    Axis 2: %s\n", block.mapping[j].mix.axis2);
-            printf("    Axis 2 Interp: %d-%d-%d-%d\n", 
+            printf("    Axis 2: %d\n", block.mapping[j].mix.axis2);
+            printf("    Axis 2 Interp: %d-%d-%d-%d-%d\n", 
                    block.mapping[j].mix.interp2.i0, block.mapping[j].mix.interp2.i25, block.mapping[j].mix.interp2.i50,
                    block.mapping[j].mix.interp2.i75, block.mapping[j].mix.interp2.i100);
         }

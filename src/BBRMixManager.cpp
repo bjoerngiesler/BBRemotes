@@ -48,13 +48,13 @@ void MixManager::printDescription() const {
         if(m.axis1 == AXIS_INVALID) bb::rmt::printf("\tAxis 1: INVALID\n");
         else {
             bb::rmt::printf("\tAxis 1: %d ", m.axis1);
-            bb::rmt::printf("Curve: 0\%->%d 25\%->%d 50\%->%d 75\%->%d 100\%->%d\n", 
+            bb::rmt::printf("Curve: 0%%->%d 25%%->%d 50%%->%d 75%%->%d 100%%->%d\n", 
                             m.interp1.i0, m.interp1.i25, m.interp1.i50, m.interp1.i75, m.interp1.i100);
         }
         if(m.axis2 == AXIS_INVALID) bb::rmt::printf("\t\tAxis 2: INVALID\n");
         else {
             bb::rmt::printf("\t\tAxis 2: %d ", m.axis2);
-            bb::rmt::printf("Curve: 0\%->%d 25\%->%d 50\%->%d 75\%->%d 100\%->%d\n", 
+            bb::rmt::printf("Curve: 0%%->%d 25%%->%d 50%%->%d 75%%->%d 100%%->%d\n", 
                             m.interp2.i0, m.interp2.i25, m.interp2.i50, m.interp2.i75, m.interp2.i100);
         }
 

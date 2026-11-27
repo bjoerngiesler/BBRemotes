@@ -360,7 +360,7 @@ bool MXBProtocol::changeBPSTo(uint32_t bps, bool stayInAT) {
 	default:     paramVal = bps; break;
 	}
 
-	printf("Sending ATBD=%x\n", paramVal);
+	printf("Sending ATBD=%x\n", (unsigned int)paramVal);
 	if(sendStringAndWaitForOK(String("ATBD=")+String(paramVal, HEX)) == false) return false;
 
 	if(stayInAT == false) leaveATMode();
@@ -921,7 +921,7 @@ bool MXBProtocol::receive(APIFrame& frame) {
 		byte = uart_->read();
 		if(byte == 0x7e) {
 			if(garbageBytes != 0) {
-				printf("Read %d garbage bytes\n", garbageBytes);
+				printf("Read %lu garbage bytes\n", garbageBytes);
 				garbageBytes = 0;
 			}
 			break;

@@ -22,6 +22,8 @@ inline int vprintf(const char* format, va_list args) {
     return len;
 }
 
+// Declared with the format attribute so the compiler checks format strings against their arguments.
+inline int printf(const char* format, ...) __attribute__((format(printf, 1, 2)));
 inline int printf(const char* format, ...) {
     int retval;
     va_list args;
