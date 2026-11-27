@@ -11,6 +11,7 @@ using namespace bb::rmt;
 BLEProtocol::BLEProtocol() {
     pBLEScan_ = nullptr;
     myDevice_ = nullptr;
+    pRemoteCharacteristic_ = nullptr;
     pClient_ = nullptr;
     connected_ = false;
     initialized_ = false;
@@ -64,7 +65,7 @@ void BLEProtocol::onResult(BLEAdvertisedDevice advertisedDevice) {
         Serial.printf("Found node %s\n", advertisedDevice.toString().c_str());
         Serial.printf("Address type 0x%x\n", advertisedDevice.getAddressType());
 
-        NodeDescription descr;
+        NodeDescription descr = {};
         descr.addr.fromMACAddress(*addr);
         descr.name = advertisedDevice.getName();
         descr.isReceiver = true;

@@ -340,12 +340,14 @@ struct __attribute__ ((packed)) MPacket {
 	mutable uint8_t crc : 8;
 
 	MPacket(PacketType t, PacketSource s, unsigned long seq) {
+		memset((void*)this, 0, sizeof(MPacket));
 		type = t;
 		source = s;
 		seqnum = seq%8;
 		reserved = 0;
 	}
-	MPacket() { }
+	// Zero everything so reserved bits and unused payload bytes never carry stack garbage onto the wire.
+	MPacket() { memset((void*)this, 0, sizeof(MPacket)); }
 	uint8_t calculateCRC() const;
 };
 

@@ -31,6 +31,7 @@ SpheroTransmitter::SpheroTransmitter(SpheroProtocol *proto): TransmitterBase<Sph
 
     sleeping_ = true;
     turnAngle_ = 0;
+    domeAngle_ = 0;
 }
 
 bool SpheroTransmitter::transmit() {

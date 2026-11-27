@@ -28,6 +28,10 @@ bb::rmt::MXBProtocol::MXBProtocol() {
 	packetBufPos_ = 0;
 	apiMode_ = false;
 	initialized_ = false;
+	stayInAT_ = false;
+	chan_ = DEFAULT_RCHAN;
+	pan_ = DEFAULT_RPAN;
+	hwAddress_.fromXBeeAddress(0, 0);
 }
 
 void bb::rmt::MXBProtocol::setChannel(uint16_t channel) {

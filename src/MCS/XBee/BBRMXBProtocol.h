@@ -118,7 +118,8 @@ protected:
 	HardwareSerial* uart_;
 	int currentBPS_;
 	bool apiMode_;
-	uint8_t chan_, pan_;
+	uint8_t chan_;
+	uint16_t pan_;
 	bool initialized_;
 
 	NodeAddr hwAddress_;

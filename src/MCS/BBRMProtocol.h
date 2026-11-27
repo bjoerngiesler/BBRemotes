@@ -80,8 +80,8 @@ protected:
     std::function<void(const NodeAddr&, const MPairingPacket&)> nodeCameAliveCB_;
 
     uint32_t pairingSecret_;
-	MPacket::PacketSource source_;
-    bool primary_;
+	MPacket::PacketSource source_ = MPacket::PACKET_SOURCE_LEFT_REMOTE;
+    bool primary_ = true;
     bool sentComealive_;
 };
 

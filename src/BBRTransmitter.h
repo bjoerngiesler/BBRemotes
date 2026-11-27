@@ -128,7 +128,7 @@ public:
 
 protected:
     std::vector<Axis> axes_;
-    bool primary_;
+    bool primary_ = true;
 };
 
 template <typename P> class TransmitterBase: public Transmitter {

@@ -190,7 +190,7 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 
 		bb::rmt::printf("Received PAIRING_DISCOVERY_REPLY packet from %s\n", addr.toString().c_str());
 
-		NodeDescription descr;
+		NodeDescription descr = {};
 		descr.addr = addr;
 		descr.isConfigurator = packet.pairingPayload.discovery.isConfigurator;
 		descr.isTransmitter = packet.pairingPayload.discovery.isTransmitter;
@@ -254,7 +254,7 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 			}
 		}
 
-		NodeDescription descr;
+		NodeDescription descr = {};
 		descr.addr = addr;
 		descr.name = packet.pairingPayload.request.name;
 		descr.isConfigurator = packet.pairingPayload.request.pairAsConfigurator;
@@ -281,7 +281,7 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 }
 
 bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, const MStatePacket& s) {
-	Telemetry telem;
+	Telemetry telem = {};
 
 	telem.batteryStatus = s.battStatus;
 	telem.driveStatus = s.driveStatus;

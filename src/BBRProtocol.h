@@ -235,15 +235,15 @@ protected:
 
     std::function<void(Protocol*,float)> commTimeoutWD_;
     std::function<void(Protocol*, const NodeAddr&, uint8_t seqnum, const Telemetry&)> telemReceivedCB_;
-    float commTimeoutSeconds_;
-    unsigned long lastCommHappenedMS_;
-    unsigned long usLastTransmit_;
+    float commTimeoutSeconds_ = 0;
+    unsigned long lastCommHappenedMS_ = 0;
+    unsigned long usLastTransmit_ = 0;
 
     bool commTimeoutWDCalled_;
 
-    uint8_t builderId_, stationId_, stationDetail_;
+    uint8_t builderId_ = 0, stationId_ = 0, stationDetail_ = 0;
 
-    uint8_t seqnum_;
+    uint8_t seqnum_ = 0;
 };
 
 };
