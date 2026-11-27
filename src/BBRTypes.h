@@ -98,7 +98,8 @@ public:
     AxisMix(AxisID ax1, Interpolator ip1 = INTERP_LIN_CENTERED, 
             AxisID ax2=AXIS_INVALID, Interpolator ip2 = INTERP_ZERO, 
             MixType mix=MIX_NONE);
-    bool isValid();
+    //! Returns true if the mix uses at least one axis.
+    bool isValid() const;
     float compute(float a1, float min1, float max1, float a2, float min2, float max2) const;
 };
 

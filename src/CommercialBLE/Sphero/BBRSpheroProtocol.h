@@ -30,17 +30,23 @@ public:
 
     virtual bool syncInputs(const NodeDescription& descr);
 
+    // Sphero droids have a fixed set of inputs.
+    virtual uint8_t numInputs(const NodeAddr& addr) override;
+    virtual const std::string& inputName(const NodeAddr& addr, InputID input) override;
+    virtual InputID inputWithName(const NodeAddr& addr, const std::string& name) override;
+
     struct Command {
         uint8_t byte1, byte2, byte3;
     };
     bool transmitCommand(const Command &cmd, uint8_t *payload, uint8_t len);
+    //! Wake the droid up (true) or send it to sleep (false).
+    bool setAwake(bool awake);
 
 protected:
     virtual bool connect(const NodeAddr& addr) override;
     bool initialWrites();
 
     BLERemoteCharacteristic *pInitialChar_, *pControlChar_;
-    uint8_t seqnum_;
 };
 };
 };

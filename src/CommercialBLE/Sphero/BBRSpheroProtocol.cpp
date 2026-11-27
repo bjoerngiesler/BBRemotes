@@ -52,6 +52,29 @@ bool SpheroProtocol::syncInputs(const NodeDescription& descr) {
     return true;
 }
 
+static const std::string EMPTY("");
+
+uint8_t SpheroProtocol::numInputs(const NodeAddr& addr) {
+    return inputNames_.size();
+}
+
+const std::string& SpheroProtocol::inputName(const NodeAddr& addr, InputID input) {
+    if(input < inputNames_.size()) return inputNames_[input];
+    return EMPTY;
+}
+
+InputID SpheroProtocol::inputWithName(const NodeAddr& addr, const std::string& name) {
+    for(unsigned int i=0; i<inputNames_.size(); i++) if(inputNames_[i] == name) return i;
+    return INPUT_INVALID;
+}
+
+static const SpheroProtocol::Command CMD_WAKEUP = {0x0a, 0x13, 0x0d}; // no args
+static const SpheroProtocol::Command CMD_SLEEP  = {0x0a, 0x13, 0x01}; // no args
+
+bool SpheroProtocol::setAwake(bool awake) {
+    return transmitCommand(awake ? CMD_WAKEUP : CMD_SLEEP, nullptr, 0);
+}
+
 
 bool SpheroProtocol::pairWith(const NodeDescription& descr) {
     if(isPaired(descr.addr)) {
@@ -85,7 +108,10 @@ bool SpheroProtocol::connect(const NodeAddr& addr) {
     
     // Connect to the remove BLE Server.
     Serial.printf("Connecting to %s\n", addr.toString().c_str());
-    pClient_->connect(BLEAddress(addr.toString().c_str()), 1);
+    if(pClient_->connect(BLEAddress(addr.toString().c_str()), 1) == false) {
+        Serial.printf("Connecting failed\n");
+        return false;
+    }
     Serial.printf(" - Connected to server\n");
     pClient_->setMTU(46); //set client to request maximum MTU from server (default is 23 otherwise)
   
@@ -129,7 +155,7 @@ bool SpheroProtocol::connect(const NodeAddr& addr) {
     Serial.printf("done.\n");
 
     Serial.printf(" - Waking up from sleep... ");
-    sleep(false);
+    setAwake(true); // was sleep(false), which called the POSIX sleep() instead
     Serial.printf("done.\n");
 
     return true;

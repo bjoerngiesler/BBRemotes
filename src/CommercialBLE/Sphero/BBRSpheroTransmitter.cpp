@@ -13,8 +13,6 @@
 using namespace bb;
 using namespace bb::rmt;
 
-static const SpheroProtocol::Command CMD_WAKEUP = {0x0a, 0x13, 0x0d}; // no args
-static const SpheroProtocol::Command CMD_SLEEP = {0x0a, 0x13, 0x01};  // no args
 static const SpheroProtocol::Command CMD_MOVE = {0x0a, 0x16, 0x07};   // 6 bytes: uint8_t speed, float32 degree, 0x00
 static const SpheroProtocol::Command CMD_ANIM = {0x0a, 0x17, 0x05};   // 2 bytes: 0x00, num
 static const SpheroProtocol::Command CMD_232 = {0x0a, 0x17, 0x0d};    // 0x01 -- 3-leg mode, 0x02 -- 2-leg mode
@@ -124,13 +122,8 @@ bool SpheroTransmitter::transmit() {
 bool SpheroTransmitter::sleep(bool onoff) {
     SpheroProtocol* p = (SpheroProtocol*)protocol_;
 
-    if(onoff) {
-        p->transmitCommand(CMD_SLEEP, nullptr, 0);
-        sleeping_ = true;
-    } else {
-        p->transmitCommand(CMD_WAKEUP, nullptr, 0);
-        sleeping_ = false;
-    }
+    p->setAwake(!onoff);
+    sleeping_ = onoff;
     
     return true;
 }

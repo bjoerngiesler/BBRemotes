@@ -208,8 +208,9 @@ AxisMix::AxisMix(AxisID ax1, Interpolator ip1, AxisID ax2, Interpolator ip2, Mix
     mixType = mix;
 }
 
-bool AxisMix::isValid() { 
-    return axis1 != AXIS_INVALID && axis2 != AXIS_INVALID && mixType != MIX_NONE; 
+bool AxisMix::isValid() const { 
+    // A single-axis mix (axis2 invalid, MIX_NONE) is perfectly valid -- that's the common case.
+    return axis1 != AXIS_INVALID || axis2 != AXIS_INVALID; 
 }
 
 float AxisMix::compute(float a1, float min1, float max1, float a2, float min2, float max2) const {
