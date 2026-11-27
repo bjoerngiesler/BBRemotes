@@ -370,10 +370,16 @@ bool MProtocol::pairWith(const NodeDescription& descr) {
 	printf("Received PACKET_TYPE_PAIRING reply from %s.\n", addr.toString().c_str());
 	const MPairingPacket::PairingReply& r = pairingReplyPacket.payload.pairing.pairingPayload.reply;
 
-	if(r.res != MPairingPacket::PAIRING_REPLY_OK) {
+	if(r.res == MPairingPacket::PAIRING_REPLY_ALREADY_PAIRED) {
+		// The node already has us paired (e.g. we lost our storage, it didn't). Treat as success.
+		printf("Node reports it is already paired with us.\n");
+	} else if(r.res != MPairingPacket::PAIRING_REPLY_OK) {
 		printf("Pairing reply: Error %d.\n", r.res);
-		return true;
-	} 
+		return false;
+	}
+
+	// Re-pairing a node we already know (e.g. loaded from storage, so not in the discovery list).
+	if(isPaired(addr)) return true;
 
 	for(auto& n: discoveredNodes_) {
 		if(n.addr == addr) {
