@@ -30,7 +30,7 @@ public:
      * is reserved for error handling or cases in which no input ID is given.
      * */
     
-    //! Add an input, directly setting a float. Returns input id if OK, INPUT_INVALID if an input for the given name / id exists.
+    //! Add an input, directly setting a float. Returns input id if OK, INPUT_INVALID if an input with the given name exists or there are too many inputs.
     virtual InputID addInput(const std::string& name, float& variable);
     //! Add an input, calling a callback. Returns input id if OK, INPUT_INVALID if an input for the given name / id exists.
     virtual InputID addInput(const std::string& name, std::function<void(float)> callback);

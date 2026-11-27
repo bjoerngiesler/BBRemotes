@@ -10,7 +10,8 @@ uint8_t Receiver::numInputs(){
 }
 
 InputID Receiver::addInput(const std::string& name, std::function<void(float)> callback) {
-    if(inputWithName(name) != INPUT_INVALID) return false;
+    if(inputWithName(name) != INPUT_INVALID) return INPUT_INVALID; // was "return false", i.e. input ID 0
+    if(inputs_.size() >= INPUT_INVALID) return INPUT_INVALID;      // IDs 0..254 only
 
     Input input;
     input.name = name;
