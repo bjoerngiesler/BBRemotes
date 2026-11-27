@@ -250,7 +250,6 @@ bool MXBProtocol::setAPIMode(bool onoff) {
 }
 
 bool MXBProtocol::enterATModeIfNecessary() {
-	debug_ = DEBUG_PROTOCOL;
 	if(isInATMode()) {
 		return true;
 	}
@@ -705,7 +704,7 @@ static uint8_t *allocBlock(uint32_t size, const char *loc="unknown") {
 }
 
 static void freeBlock(uint8_t *block, uint32_t size, const char *loc="unknown") {
-	delete block;
+	delete[] block; // allocated with new[]
 	total -= size;
 #if defined(MEMDEBUG)
 	bb::printf("Deleted block 0x%x, size %d, total %d from \"%s\"\n", block, size, total, loc);
@@ -873,6 +872,8 @@ static inline int writeEscapedByte(HardwareSerial* uart, uint8_t byte) {
 static inline uint8_t readEscapedByte(HardwareSerial* uart) {
 	uint8_t byte = uart->read();
 	if(byte != 0x7d) return byte;
+	// Escaped byte: the second half may not have arrived yet. Wait for it like for any other byte.
+	for(int i=0; i<200 && !uart->available(); i++) delayMicroseconds(1);
 	return (uart->read()^0x20);
 }
 
@@ -959,6 +960,13 @@ bool MXBProtocol::receive(APIFrame& frame) {
 	}
 
 	uint16_t length = (lengthMSB << 8) | lengthLSB;
+	// Our longest frames are RX packets (11 + sizeof(MPacket) bytes) and short AT responses. A larger length
+	// means line noise -- don't allocate up to 64 KB for it.
+	static const uint16_t MAX_FRAME_LENGTH = 100;
+	if(length == 0 || length > MAX_FRAME_LENGTH) {
+		printf("Ignoring API frame with implausible length %d\n", length);
+		return false;
+	}
 	frame = APIFrame(length);
 	uint8_t *buf = frame.data();
 	for(uint16_t i=0; i<length; i++) {
