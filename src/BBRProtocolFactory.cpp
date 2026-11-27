@@ -117,7 +117,7 @@ Protocol* ProtocolFactory::getOrCreateProtocol(ProtocolType type) {
 }
 
 bool ProtocolFactory::destroyProtocol(Protocol** proto) {
-    if(proto == nullptr) {
+    if(proto == nullptr || *proto == nullptr) {
         printf("Refuse to destroy a NULL protocol\n");
         return false;
     }
@@ -162,7 +162,11 @@ Protocol* ProtocolFactory::loadProtocol(const std::string& name) {
         return nullptr;
     }
 
-    if(protocol->init(name) == false) {
+    // Initialize with the node name stored with the protocol, not the storage name. Fall back to the
+    // storage name for blocks stored without a node name.
+    std::string nodeName = storage_.blocks[i].nodeName;
+    if(nodeName.empty()) nodeName = name;
+    if(protocol->init(nodeName) == false) {
         printf("Warning: Init returned false\n");
         return nullptr;
     }

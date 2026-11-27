@@ -19,8 +19,9 @@ BLEProtocol::BLEProtocol() {
 
 bool BLEProtocol::init(const std::string& nodeName) {
     if(initialized_) {
+        // Not an error: e.g. ProtocolFactory::loadProtocol() on a protocol that is already in use.
         bb::rmt::printf("Already initialized\n");
-        return false;
+        return true;
     }
 
     bb::rmt::printf("Initializing BLE device\n");
