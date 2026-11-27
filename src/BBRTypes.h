@@ -233,7 +233,13 @@ struct Telemetry {
  * The actual limits per board live in BBRConfig.h and can be overridden with build flags.
  */
 
-//! Storage block to store information for one protocol.
+/**
+ * Storage block to store information for one protocol.
+ *
+ * Each block is read and written separately (see `ProtocolFactory::setMemoryReadFunction()`), so only one
+ * block at a time needs to be in RAM. The block carries its own CRC: a corrupted block only loses that
+ * one protocol. Which slot holds which protocol is recorded in the `StorageDirectory`.
+ */
 struct __attribute__ ((packed)) StorageBlock {
     // Limits are configured per board in BBRConfig.h.
     static const uint8_t MAX_NUM_NODES = BBR_MAX_NUM_NODES;
@@ -247,45 +253,57 @@ struct __attribute__ ((packed)) StorageBlock {
     uint8_t numMappings;
     NodeInputMixMapping mapping[MAX_NUM_MAPPINGS];  // 21 bytes each = 5334 bytes
     uint8_t protocolSpecific[100];              // 100 bytes
+    uint32_t crc;                               // CRC32 over everything before this field
+
+    //! Compute and store the CRC. Call before writing to NVM.
+    void seal();
+    //! Returns true if the CRC matches. If `reason` is given, it is set to a human-readable explanation on failure.
+    bool isValid(const char** reason = nullptr) const;
+    //! Compute the CRC over everything before the crc field.
+    uint32_t computeCRC() const;
 }; 
 
 /**
- * Storage block to maintain the full number of protocols a node can hold in NVM.
+ * Storage directory: which storage slot holds which protocol, plus the last used protocol.
  *
- * The struct starts with a header (magic, version, size, CRC) so that data written by a
- * different library version, with different storage limits, or corrupted in flash is
- * detected on load instead of being interpreted as garbage. `ProtocolFactory` calls
- * `seal()` before handing the struct to the memory write function, and `isValid()` after
- * the memory read function returns.
+ * Stored separately from the blocks, at `ProtocolFactory::STORAGE_DIRECTORY_INDEX`. It is small (about
+ * 200 bytes), so it's the only storage structure kept in RAM permanently. The header (magic, version,
+ * block size, slot count) makes data written by a different library version, with different storage
+ * limits, or corrupted in flash get detected on load instead of interpreted as garbage.
  *
- * **Bump `STORAGE_VERSION` whenever the layout of `ProtocolStorage`, `StorageBlock`, or any struct
- * they contain changes.** The `size` field catches most such changes, but not all
- * (e.g. reordering fields of equal size).
+ * **Bump `STORAGE_VERSION` whenever the layout of `StorageDirectory`, `StorageBlock`, or any struct
+ * they contain changes.** The size fields catch most such changes, but not all (e.g. reordering
+ * fields of equal size).
  */
-struct __attribute__ ((packed)) ProtocolStorage {
+struct __attribute__ ((packed)) StorageDirectory {
     static const uint32_t STORAGE_MAGIC = 0x53524242;   // "BBRS" in memory (little endian)
-    static const uint16_t STORAGE_VERSION = 1;
+    static const uint16_t STORAGE_VERSION = 2;          // 2: per-block storage
     static const uint8_t MAX_NUM_PROTOCOLS = BBR_MAX_NUM_PROTOCOLS;
 
-    // Header
     uint32_t magic;
     uint16_t version;
-    uint32_t size;      // sizeof(ProtocolStorage) at the time of writing
-    uint32_t crc;       // CRC32 over everything following this field
+    uint16_t blockSize;                          // sizeof(StorageBlock) at the time of writing
+    uint8_t numSlots;                            // MAX_NUM_PROTOCOLS at the time of writing
+    MaxlenString last;                           // last used protocol
+    MaxlenString slotName[MAX_NUM_PROTOCOLS];    // storage name per slot; empty = free slot
+    uint8_t slotType[MAX_NUM_PROTOCOLS];         // ProtocolType per slot
+    uint32_t crc;                                // CRC32 over everything before this field
 
-    // Payload
-    uint8_t num;
-    MaxlenString last;
-    StorageBlock blocks[MAX_NUM_PROTOCOLS];
-
-    //! Reset to an empty storage with a valid header.
+    //! Reset to an empty directory with a valid header.
     void initialize();
     //! Fill in the header fields and CRC. Call before writing to NVM.
     void seal();
     //! Returns true if header and CRC match. If `reason` is given, it is set to a human-readable explanation on failure.
     bool isValid(const char** reason = nullptr) const;
-    //! Compute the CRC over the payload.
+    //! Compute the CRC over everything before the crc field.
     uint32_t computeCRC() const;
+
+    //! Slot holding the given storage name, or -1.
+    int findSlot(const std::string& name) const;
+    //! First free slot, or -1.
+    int freeSlot() const;
+    //! Number of used slots.
+    unsigned int numUsed() const;
 };
 
 /**
