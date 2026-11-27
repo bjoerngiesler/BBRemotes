@@ -165,33 +165,68 @@ static uint32_t crc32(const uint8_t* data, size_t len) {
     return ~crc;
 }
 
-uint32_t ProtocolStorage::computeCRC() const {
-    const uint8_t* payload = (const uint8_t*)&num;
-    return crc32(payload, sizeof(ProtocolStorage) - (payload - (const uint8_t*)this));
+uint32_t StorageBlock::computeCRC() const {
+    return crc32((const uint8_t*)this, sizeof(StorageBlock) - sizeof(crc));
 }
 
-void ProtocolStorage::initialize() {
-    memset((void*)this, 0, sizeof(ProtocolStorage));
-    seal();
-}
-
-void ProtocolStorage::seal() {
-    magic = STORAGE_MAGIC;
-    version = STORAGE_VERSION;
-    size = sizeof(ProtocolStorage);
+void StorageBlock::seal() {
     crc = computeCRC();
 }
 
-bool ProtocolStorage::isValid(const char** reason) const {
+bool StorageBlock::isValid(const char** reason) const {
     const char* r = nullptr;
-    if(magic != STORAGE_MAGIC) r = "no BBRemotes storage signature (empty, or written by a library version before storage headers)";
-    else if(version != STORAGE_VERSION) r = "storage format version mismatch";
-    else if(size != sizeof(ProtocolStorage)) r = "storage size mismatch (storage limits changed)";
-    else if(crc != computeCRC()) r = "CRC mismatch (corrupted data)";
-    else if(num > MAX_NUM_PROTOCOLS) r = "protocol count out of range";
+    if(crc != computeCRC()) r = "CRC mismatch (corrupted data)";
+    else if(numPairedNodes > MAX_NUM_NODES) r = "paired node count out of range";
+    else if(numMappings > MAX_NUM_MAPPINGS) r = "mapping count out of range";
 
     if(reason != nullptr) *reason = r;
     return r == nullptr;
+}
+
+uint32_t StorageDirectory::computeCRC() const {
+    return crc32((const uint8_t*)this, sizeof(StorageDirectory) - sizeof(crc));
+}
+
+void StorageDirectory::initialize() {
+    memset((void*)this, 0, sizeof(StorageDirectory));
+    seal();
+}
+
+void StorageDirectory::seal() {
+    magic = STORAGE_MAGIC;
+    version = STORAGE_VERSION;
+    blockSize = sizeof(StorageBlock);
+    numSlots = MAX_NUM_PROTOCOLS;
+    crc = computeCRC();
+}
+
+bool StorageDirectory::isValid(const char** reason) const {
+    const char* r = nullptr;
+    if(magic != STORAGE_MAGIC) r = "no BBRemotes storage signature (empty, or written by an older library version)";
+    else if(version != STORAGE_VERSION) r = "storage format version mismatch";
+    else if(blockSize != sizeof(StorageBlock)) r = "storage block size mismatch (storage limits changed)";
+    else if(numSlots != MAX_NUM_PROTOCOLS) r = "storage slot count mismatch (storage limits changed)";
+    else if(crc != computeCRC()) r = "CRC mismatch (corrupted data)";
+
+    if(reason != nullptr) *reason = r;
+    return r == nullptr;
+}
+
+int StorageDirectory::findSlot(const std::string& name) const {
+    if(name.empty()) return -1;
+    for(int i=0; i<MAX_NUM_PROTOCOLS; i++) if(slotName[i] == name) return i;
+    return -1;
+}
+
+int StorageDirectory::freeSlot() const {
+    for(int i=0; i<MAX_NUM_PROTOCOLS; i++) if(slotName[i] == std::string()) return i;
+    return -1;
+}
+
+unsigned int StorageDirectory::numUsed() const {
+    unsigned int n = 0;
+    for(int i=0; i<MAX_NUM_PROTOCOLS; i++) if(!(slotName[i] == std::string())) n++;
+    return n;
 }
 
 AxisMix::AxisMix() { 
