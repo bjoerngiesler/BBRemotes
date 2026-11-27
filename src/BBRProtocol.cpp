@@ -88,16 +88,17 @@ bool Protocol::deserialize(StorageBlock& block) {
         return false;
     }
 
+    unsigned int numNodes = block.numPairedNodes < StorageBlock::MAX_NUM_NODES ? block.numPairedNodes : StorageBlock::MAX_NUM_NODES;
     pairedNodes_.clear();
-    for(unsigned int i=0; i<block.numPairedNodes; i++) {
+    for(unsigned int i=0; i<numNodes; i++) {
         pairedNodes_.push_back(block.pairedNodes[i]);
     }
 
-    mixManagers_.clear();
-    for(unsigned int i=0; i<block.numMappings; i++) {
-        if(&mixManager(block.mapping[i].addr) == &MixManager::InvalidManager) {
-            mixManagers_[block.mapping[i].addr] = MixManager();
-        }
+    // Empty the existing managers in place instead of destroying them: callers may hold references to
+    // them (std::map elements keep their address), e.g. a UI editing mixes.
+    for(auto& m: mixManagers_) m.second.clearMixes();
+    unsigned int numMappings = block.numMappings < StorageBlock::MAX_NUM_MAPPINGS ? block.numMappings : StorageBlock::MAX_NUM_MAPPINGS;
+    for(unsigned int i=0; i<numMappings; i++) {
         mixManager(block.mapping[i].addr).setMix(block.mapping[i].input, block.mapping[i].mix);
     }
 
@@ -256,7 +257,12 @@ MixManager& Protocol::mixManager(const NodeAddr& addr) {
 }
 
 MixManager& Protocol::mixManager() {
-    if(pairedNodes_.size() != 1)  return invalidMgr;
+    if(pairedNodes_.size() != 1) {
+        // Not exactly one paired node: hand out an empty dummy. Clear it every time, so whatever a caller
+        // wrote into it last time neither survives nor leaks into another protocol.
+        invalidMgr.clearMixes();
+        return invalidMgr;
+    }
     return mixManager(pairedNodes_[0].addr);
 }
 
