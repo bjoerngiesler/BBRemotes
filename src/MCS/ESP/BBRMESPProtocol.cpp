@@ -123,11 +123,14 @@ bool MESPProtocol::step() {
     enterPairingModeIfNecessary();
     cleanupTempPeers();
 
+    std::deque<AddrAndPacket> queue;
+    unsigned int dropped;
     packetQueueMutex_.lock();
-    //bb::rmt::printf("%d packets in queue\n", packetQueue_.size());
-    std::deque<AddrAndPacket> queue = packetQueue_;
-    packetQueue_.clear();
+    queue.swap(packetQueue_);
+    dropped = droppedPackets_;
+    droppedPackets_ = 0;
     packetQueueMutex_.unlock();
+    if(dropped != 0) bb::rmt::printf("Receive queue full, dropped %u packets\n", dropped);
 
     while(queue.size()) {
         AddrAndPacket ap = queue.front();
@@ -285,7 +288,12 @@ void MESPProtocol::cleanupTempPeers() {
 }
 
 void MESPProtocol::enqueuePacket(const NodeAddr& addr, const MPacket& packet) {
+    // Called from the WiFi task -- no logging here.
     packetQueueMutex_.lock();
+    if(packetQueue_.size() >= MAX_QUEUE_LENGTH) {
+        packetQueue_.pop_front(); // drop the oldest; fresh control data matters more
+        droppedPackets_++;
+    }
     packetQueue_.push_back({addr, packet});
     packetQueueMutex_.unlock();
 }
@@ -293,24 +301,32 @@ void MESPProtocol::enqueuePacket(const NodeAddr& addr, const MPacket& packet) {
 bool MESPProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)> fn, 
                                  NodeAddr& addr, MPacket& packet, 
                                  bool handleOthers, float timeout) {
-    bool retval = false;
-
     while(true) {
+        std::deque<AddrAndPacket> queue;
         packetQueueMutex_.lock();
-        while(packetQueue_.size()) {
-            AddrAndPacket ap = packetQueue_.front();
-            packetQueue_.pop_front();
+        queue.swap(packetQueue_);
+        packetQueueMutex_.unlock();
+
+        // Handle packets without holding the lock: handlers can call user callbacks, send packets, or
+        // take long (e.g. a flash write), and the WiFi task must be able to keep enqueueing meanwhile.
+        while(queue.size()) {
+            AddrAndPacket ap = queue.front();
+            queue.pop_front();
 
             if(fn(ap.packet, ap.addr) == true) {
                 addr = ap.addr;
                 packet = ap.packet;
-                retval = true;
+                // Put the rest back in front of whatever arrived meanwhile, so step() handles it in order.
+                if(queue.size()) {
+                    packetQueueMutex_.lock();
+                    packetQueue_.insert(packetQueue_.begin(), queue.begin(), queue.end());
+                    packetQueueMutex_.unlock();
+                }
+                return true;
             } else if(handleOthers == true) {
                 incomingPacket(ap.addr, ap.packet);
             }
         }
-        packetQueueMutex_.unlock();
-        if(retval == true) return true;
         timeout -= .01;
         if(timeout < 0) break;
         delay(10);

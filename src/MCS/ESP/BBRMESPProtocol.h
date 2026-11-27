@@ -66,7 +66,10 @@ protected:
         NodeAddr addr;
         MPacket packet;
     };
+    // Filled by the WiFi task (onDataReceived), drained by step() / waitForPacket(). Bounded, oldest dropped first.
+    static const size_t MAX_QUEUE_LENGTH = 32;
     std::deque<AddrAndPacket> packetQueue_;
+    unsigned int droppedPackets_ = 0;
     std::mutex packetQueueMutex_;
 }; 
 }; // rmt
