@@ -252,12 +252,15 @@ bool ProtocolFactory::eraseProtocol(const std::string& name) {
     }
     if(i >= storage_.num) {
         printf("Can't erase protocol %s -- can't find it.\n", name.c_str());
+        return false;
     }
 
-    if(i+1 <= storage_.num) {
-        memcpy(&(storage_.blocks[i]), &(storage_.blocks[i+1]), sizeof(StorageBlock)*(storage_.num - i - 1));
-    }
+    // Close the gap. The regions overlap, so this must be memmove, not memcpy.
+    memmove(&(storage_.blocks[i]), &(storage_.blocks[i+1]), sizeof(StorageBlock)*(storage_.num - i - 1));
     storage_.num--;
+    memset((void*)&(storage_.blocks[storage_.num]), 0, sizeof(StorageBlock));
+
+    if(storage_.last == name) storage_.last = "";
 
     printf("Erased OK\n");
     return true;
