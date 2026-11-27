@@ -25,7 +25,15 @@ bool MSatProtocol::step() {
     // otherwise the comm timeout watchdog never fires when the link goes silent.
 	while(ser_->available()) {
 		char b = ser_->read();
-		serialRecStr_ = serialRecStr_ + b;
+		// '[' always starts a packet (it can't occur inside one -- the body is hex). That resyncs after
+		// garbage. Bytes outside a packet are ignored, and the buffer never grows beyond one packet.
+		if(b == '[') serialRecStr_.clear();
+		else if(serialRecStr_.empty()) continue;
+		serialRecStr_ += b;
+		if(serialRecStr_.size() > 2*sizeof(MPacket)+2) {
+			serialRecStr_.clear();
+			continue;
+		}
 		if(b == ']') {
 			MPacket packet;
 			if(deserializePacket(packet, serialRecStr_)) {

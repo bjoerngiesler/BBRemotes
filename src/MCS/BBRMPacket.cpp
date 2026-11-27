@@ -12,7 +12,6 @@ std::string bb::rmt::serializePacket(const MPacket& packet) {
         retval += buf;
     }
     retval += "]";
-    Serial.print("Serialized Packet: "); Serial.println(retval.c_str());
     return retval;
 }
 
