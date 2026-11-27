@@ -9,6 +9,10 @@
     "url": "https://github.com/bjoerngiesler/Droids"
   },
   "frameworks": "arduino",
+  "export":
+  {
+    "exclude": ["test"]
+  },
   "platforms":
   [
     "mbed_nano",
