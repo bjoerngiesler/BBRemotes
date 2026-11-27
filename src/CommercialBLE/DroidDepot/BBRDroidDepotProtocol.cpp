@@ -134,7 +134,12 @@ bool DroidDepotProtocol::pairWith(const NodeDescription& node) {
         return false;
     }
     
-    return Protocol::pairWith(node);
+    if(Protocol::pairWith(node) == false) return false;
+
+    // DroidDepot mixes live on our side. Give a freshly paired droid the default mixes.
+    MixManager& mgr = mixManager(node.addr);
+    if(mgr.numMixes() == 0) DroidDepotTransmitter::setDefaultMixes(mgr);
+    return true;
 }
 
 bool DroidDepotProtocol::transmitCommand(uint8_t *payload, uint8_t len) {

@@ -26,8 +26,12 @@ public:
     virtual bool canAddAxes() override { return true; }
     virtual bool transmit() override;
 
+    //! Set the default speed / turn / dome mixes.
+    static void setDefaultMixes(MixManager& mgr);
+
 protected:
     float inputVals_[DroidDepotProtocol::NUM_INPUTS];
+    bool soundPressed_[3] = {false, false, false};
 };
 }; // rmt
 }; // bb

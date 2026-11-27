@@ -12,7 +12,15 @@ using namespace bb;
 using namespace bb::rmt;
 
 DroidDepotTransmitter::DroidDepotTransmitter(DroidDepotProtocol *proto): TransmitterBase<DroidDepotProtocol>(proto) {
-    MixManager& mgr = proto->mixManager();
+    // If we're already paired (e.g. loaded from storage), make sure there are mixes -- but don't overwrite
+    // stored ones. If we're not paired yet, DroidDepotProtocol::pairWith() sets the defaults.
+    if(proto->pairedNodes().size() == 1) {
+        MixManager& mgr = proto->mixManager();
+        if(mgr.numMixes() == 0) setDefaultMixes(mgr);
+    }
+}
+
+void DroidDepotTransmitter::setDefaultMixes(MixManager& mgr) {
     mgr.setMix(DroidDepotProtocol::INPUT_SPEED,     AxisMix(0, INTERP_LIN_CENTERED));
     mgr.setMix(DroidDepotProtocol::INPUT_TURN,      AxisMix(1, INTERP_LIN_CENTERED));
     mgr.setMix(DroidDepotProtocol::INPUT_DOME,      AxisMix(2, INTERP_LIN_CENTERED));
@@ -23,8 +31,6 @@ DroidDepotTransmitter::DroidDepotTransmitter(DroidDepotProtocol *proto): Transmi
 }
 
 bool DroidDepotTransmitter::transmit() {
-    static bool soundPressed[] = {false, false, false};
-
     const MixManager& mgr = protocol_->mixManager();
     //mgr.printDescription();
     for(int i=0; i<DroidDepotProtocol::NUM_INPUTS; i++) {
@@ -36,14 +42,11 @@ bool DroidDepotTransmitter::transmit() {
         inputVals_[i] = computeMix(mgr.mixForInput(i));
     }
 
-    float mot0 = (inputVals_[DroidDepotProtocol::INPUT_SPEED]-inputVals_[DroidDepotProtocol::INPUT_TURN]);
-    float mot1 = (inputVals_[DroidDepotProtocol::INPUT_SPEED]+inputVals_[DroidDepotProtocol::INPUT_TURN]);
+    // Speed and turn are each in [-1, 1], so their sum and difference are in [-2, 2]. Clamp, or the
+    // power bytes below overflow at full speed plus full turn.
+    float mot0 = constrain(inputVals_[DroidDepotProtocol::INPUT_SPEED]-inputVals_[DroidDepotProtocol::INPUT_TURN], -1.0f, 1.0f);
+    float mot1 = constrain(inputVals_[DroidDepotProtocol::INPUT_SPEED]+inputVals_[DroidDepotProtocol::INPUT_TURN], -1.0f, 1.0f);
     float dome = inputVals_[DroidDepotProtocol::INPUT_DOME];
-    float sound1 = inputVals_[DroidDepotProtocol::INPUT_DOME];
-    float sound2 = inputVals_[DroidDepotProtocol::INPUT_DOME];
-    float sound3 = inputVals_[DroidDepotProtocol::INPUT_DOME];
-    float accessory = inputVals_[DroidDepotProtocol::INPUT_DOME];
-
 
     uint8_t mot0DirByte = (mot0 < 0 ? 0x80 : 0x00) | 0;
     uint8_t mot1DirByte = (mot1 < 0 ? 0x80 : 0x00) | 1;
@@ -60,12 +63,12 @@ bool DroidDepotTransmitter::transmit() {
     protocol_->transmitCommand(motCmd, sizeof(motCmd));
 
     for(uint8_t i=0; i<3; i++) {
-        if(soundPressed[i] == false && inputVals_[DroidDepotProtocol::INPUT_SOUND1+i] > 0.5) {
+        if(soundPressed_[i] == false && inputVals_[DroidDepotProtocol::INPUT_SOUND1+i] > 0.5) {
             bb::rmt::printf("Playing sound %d\n", i);
-            soundPressed[i] = true;
+            soundPressed_[i] = true;
             uint8_t sndCmd[] = {0x27, 0x42, 0x0F, 0x44, 0x44, 0x00, 0x1F, 0x00, 0x27, 0x42, 0x0F, 0x44, 0x44, 0x00, 0x18, i};
             protocol_->transmitCommand(sndCmd, sizeof(sndCmd));
-        } else if(inputVals_[DroidDepotProtocol::INPUT_SOUND1+i] <= 127) soundPressed[i] = false;
+        } else if(inputVals_[DroidDepotProtocol::INPUT_SOUND1+i] <= 0.5) soundPressed_[i] = false; // released
     }
 
     return true;
