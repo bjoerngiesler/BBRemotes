@@ -21,10 +21,8 @@ bool MSatProtocol::init(HardwareSerial* ser) {
 bool MSatProtocol::step() {
     if(ser_ == nullptr) return false;
 
-    if(ser_->available() == false) {
-        return false;
-    }
-
+    // Note: no early return when no data is available -- MProtocol::step() must always run,
+    // otherwise the comm timeout watchdog never fires when the link goes silent.
 	while(ser_->available()) {
 		char b = ser_->read();
 		serialRecStr_ = serialRecStr_ + b;
@@ -35,7 +33,7 @@ bool MSatProtocol::step() {
                 // if(packet.type == MPacket::PACKET_TYPE_CONTROL) {
                 //     bb::rmt::printf("Axis 0: %f\n", packet.payload.control.getAxis(0));
                 //}
-				NodeAddr addr;
+				NodeAddr addr = {};
 				incomingPacket(addr, packet);
 			}
 			serialRecStr_ = "";
