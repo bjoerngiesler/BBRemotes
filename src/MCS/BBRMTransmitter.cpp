@@ -42,8 +42,9 @@ bool MTransmitter::transmit(){
             //printf("MTransmitter: Sending packet to %s\n", n.addr.toString().c_str());
             protocol_->sendPacket(n.addr, packet, false);
         }
-        protocol_->bumpSeqnum();
     }
+    // One sequence number per control frame, the same for every receiver.
+    protocol_->bumpSeqnum();
 
     return true;
 }
@@ -59,5 +60,6 @@ bool MTransmitter::transmitRawControlPacket(const MControlPacket& p) {
             protocol_->sendPacket(n.addr, packet, false);
         }
     }
+    protocol_->bumpSeqnum();
     return true;
 }

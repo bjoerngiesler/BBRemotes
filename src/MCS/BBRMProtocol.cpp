@@ -442,14 +442,15 @@ bool MProtocol::retrieveInputs(const NodeDescription& descr) {
 
 		sendPacket(descr.addr, packet);
 		
-		std::function<bool(const MPacket&, const NodeAddr&)> fnName = [addr](const MPacket& p, const NodeAddr& a) {
+		std::function<bool(const MPacket&, const NodeAddr&)> fnName = [addr, i](const MPacket& p, const NodeAddr& a) {
 			return a == addr && 
 			       p.type == p.PACKET_TYPE_CONFIG && 
 				   p.payload.config.type == MConfigPacket::CONFIG_GET_INPUT_NAME &&
-				   p.payload.config.reply == MConfigPacket::CONFIG_REPLY_OK;
+				   p.payload.config.reply == MConfigPacket::CONFIG_REPLY_OK &&
+				   p.payload.config.cfgPayload.name.index == i; // not a late reply for another input
 		};
 		if(waitForPacket(fnName, replyAddr, replyPacket, true, 0.5) == false) {
-			printf("Timed out waiting for num inputs reply.\n");
+			printf("Timed out waiting for name of input %d.\n", i);
 			return false;
 		}
 		
@@ -463,19 +464,21 @@ bool MProtocol::retrieveInputs(const NodeDescription& descr) {
 
 		sendPacket(descr.addr, packet);
 		
-		std::function<bool(const MPacket&, const NodeAddr&)> fnMix = [addr](const MPacket& p, const NodeAddr& a) {
+		std::function<bool(const MPacket&, const NodeAddr&)> fnMix = [addr, i](const MPacket& p, const NodeAddr& a) {
 			return a == addr && 
 			       p.type == p.PACKET_TYPE_CONFIG && 
 				   p.payload.config.type == MConfigPacket::CONFIG_GET_MIX &&
-				   p.payload.config.reply == MConfigPacket::CONFIG_REPLY_OK;
+				   p.payload.config.reply == MConfigPacket::CONFIG_REPLY_OK &&
+				   p.payload.config.cfgPayload.mix.input == i; // not a late reply for another input
 		};
 		if(waitForPacket(fnMix, replyAddr, replyPacket, true, 0.5) == false) {
-			printf("Timed out waiting for num inputs reply.\n");
+			printf("Timed out waiting for mix of input %d.\n", i);
 			return false;
 		}
 
 		AxisMix mix;
-		mixPacketToAxisMix(replyPacket.payload.config.cfgPayload.mix, i, mix);
+		InputID replyInput; // == i, checked above. Don't let it overwrite the loop variable.
+		mixPacketToAxisMix(replyPacket.payload.config.cfgPayload.mix, replyInput, mix);
 
 		printf("got (%d %d/%d/%d/%d/%d & %d %d/%d/%d/%d/%d type %d)\n",
 		       mix.axis1, mix.interp1.i0, mix.interp1.i25, mix.interp1.i50, mix.interp1.i75, mix.interp1.i100,

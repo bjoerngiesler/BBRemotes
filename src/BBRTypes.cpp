@@ -213,12 +213,21 @@ bool AxisMix::isValid() const {
     return axis1 != AXIS_INVALID || axis2 != AXIS_INVALID; 
 }
 
+// Clamp to [0, 1]; NaN (e.g. min == max) becomes 0. Without this, out-of-range input matched none of the
+// interpolation segments and reused the previous axis's interpolation values.
+static float clampFrac(float frac) {
+    if(!(frac >= 0)) return 0;
+    if(frac > 1) return 1;
+    return frac;
+}
+
 float AxisMix::compute(float a1, float min1, float max1, float a2, float min2, float max2) const {
     float i0=0, i1=0, frac=0, b1=0, b2=0;
     
     if(axis1 == AXIS_INVALID && axis2 == AXIS_INVALID) return 0;
 
     frac = (a1-min1)/(max1-min1);
+    frac = clampFrac(frac);
     if(frac >= 0 && frac <= 0.25) {
         i0 = float(interp1.i0)/100.0f;
         i1 = float(interp1.i25)/100.0f;
@@ -239,6 +248,7 @@ float AxisMix::compute(float a1, float min1, float max1, float a2, float min2, f
     b1 = i0 + (i1-i0)*frac;
 
     frac = (a2-min2)/(max2-min2);
+    frac = clampFrac(frac);
     if(frac >= 0 && frac <= 0.25) {
         i0 = float(interp2.i0)/100.0f;
         i1 = float(interp2.i25)/100.0f;

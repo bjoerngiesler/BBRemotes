@@ -35,7 +35,7 @@ public:
     BLEClient* getClient() { return pClient_; }
 
     virtual bool requiresConnection() override { return true; }
-    virtual bool isConnected() override { bb::rmt::printf("Connected: %d\n", connected_); return connected_; }
+    virtual bool isConnected() override { return connected_; }
 
     virtual bool connect() override;
 

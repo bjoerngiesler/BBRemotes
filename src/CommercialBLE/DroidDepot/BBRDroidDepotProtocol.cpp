@@ -63,8 +63,7 @@ bool DroidDepotProtocol::connect(const NodeAddr& addr) {
     Serial.printf("Connecting to %s\n", addr.toString().c_str());
     if(pClient_->connect(BLEAddress(addr.toString().c_str()), 1) == false) {
         Serial.printf("Connecting failed\n");
-        pClient_ = nullptr;
-        return false;
+        return false; // keep pClient_ for the next attempt -- setting it to nullptr leaked it
     }
 
     Serial.printf(" - Connected to server\n");

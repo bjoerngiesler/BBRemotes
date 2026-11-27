@@ -103,7 +103,7 @@ bool SpheroTransmitter::transmit() {
     emote = computeMix(mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_EMOTE_3)));
     if(emote > 0.5 && emote != lastEmote3_) {
         emoteBuf[0] = 0; 
-        emoteBuf[1] = 0;
+        emoteBuf[1] = 3;
         protocol_->transmitCommand(CMD_ANIM, emoteBuf, 2);
     }
     lastEmote3_ = emote;
@@ -111,7 +111,7 @@ bool SpheroTransmitter::transmit() {
     emote = computeMix(mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_EMOTE_4)));
     if(emote > 0.5 && emote != lastEmote4_) {
         emoteBuf[0] = 0; 
-        emoteBuf[1] = 0;
+        emoteBuf[1] = 4;
         protocol_->transmitCommand(CMD_ANIM, emoteBuf, 2);
     }
     lastEmote4_ = emote;
