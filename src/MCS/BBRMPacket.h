@@ -228,7 +228,7 @@ struct __attribute__ ((packed)) MStatePacket {
 	uint8_t reserved1       : 5; // bit 11..15 -- add another two status thingies?
 
 	// byte 3
-	int16_t speed           : 12; // bit 16..27, unit mm/s, range -4095..4095 or -14.7kph..14.7kph.
+	int16_t speed           : 12; // bit 16..27, unit mm/s, range -2048..2047 (about +/-7.4 km/h)
 	
 	uint16_t pitch          : 10; // bit 28..37, in 360/1024 deg steps
 	uint16_t roll           : 10; // bit 38..47, in 360/1024 deg steps

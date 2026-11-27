@@ -3,6 +3,7 @@
 #include "BBRMTransmitter.h"
 
 #include <limits.h> // for ULONG_MAX
+#include <math.h>
 
 using namespace bb;
 using namespace bb::rmt;
@@ -547,6 +548,21 @@ bool MProtocol::sendTelemetry(const Telemetry& telem) {
 	return Protocol::sendTelemetry(telem);
 }
 
+// Telemetry wire encoding helpers. All clamp to the field's range instead of overflowing.
+static long clampRound(float v, long lo, long hi) {
+	if(isnan(v)) return 0;
+	long r = lroundf(constrain(v, float(lo), float(hi)));
+	return constrain(r, lo, hi);
+}
+
+// Degrees (any value) to 10 bit, 360/1024 deg per step.
+static uint16_t encodeAngle10(float deg) {
+	if(isnan(deg) || isinf(deg)) return 0;
+	float a = fmodf(deg, 360.0f);
+	if(a < 0) a += 360.0f;                              // [0, 360)
+	return uint16_t(lroundf(a * 1024.0f / 360.0f)) & 0x3ff; // 360 deg rounds to 1024, which is 0 deg
+}
+
 bool MProtocol::sendTelemetry(const NodeAddr& configuratorAddr, const Telemetry& telem) {
 	MPacket packet;
 	packet.source = source_;
@@ -559,18 +575,12 @@ bool MProtocol::sendTelemetry(const NodeAddr& configuratorAddr, const Telemetry&
 	s.droidStatus = telem.overallStatus;
 	s.driveMode = telem.driveMode;
 
-	s.speed = int16_t(telem.speed*1000);
-	s.pitch = uint16_t(telem.imuPitch < 0     ? uint16_t(((telem.imuPitch+360)*1024.0)/360.0) : uint16_t((telem.imuPitch*1024.0)/360.0));
-	s.roll = uint16_t(telem.imuRoll < 0       ? uint16_t(((telem.imuRoll+360)*1024.0)/360.0) : uint16_t((telem.imuRoll*1024.0)/360.0));
-	s.heading = uint16_t(telem.imuHeading < 0 ? uint16_t(((telem.imuHeading+360)*1024.0)/360.0) : uint16_t((telem.imuHeading*1024.0)/360.0));
-
-	if(telem.batteryCurrent < 0) s.battCurrent = 0;
-	else if(telem.batteryCurrent > 6.3) s.battCurrent = 63;
-	else s.battCurrent = uint8_t(telem.batteryCurrent / 0.1);
-
-	if(telem.batteryVoltage < 0) s.battVoltage = 0;
-	else if(telem.batteryVoltage > 255) s.battVoltage = 255;
-	else s.battVoltage = uint8_t((telem.batteryVoltage-3) / 0.1);
+	s.speed = int16_t(clampRound(telem.speed*1000.0f, -2048, 2047));      // 12 bit signed, mm/s
+	s.pitch = encodeAngle10(telem.imuPitch);
+	s.roll = encodeAngle10(telem.imuRoll);
+	s.heading = encodeAngle10(telem.imuHeading);
+	s.battCurrent = uint8_t(clampRound(telem.batteryCurrent*10.0f, 0, 63));        // 0.1 A steps, 0..6.3 A
+	s.battVoltage = uint8_t(clampRound((telem.batteryVoltage-3.0f)*10.0f, 0, 255)); // 0.1 V steps from 3 V, 3..28.5 V
 
 	//bb::rmt::printf("Sending telemetry to %s\n", configuratorAddr.toString().c_str());
 	return sendPacket(configuratorAddr, packet);
