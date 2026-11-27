@@ -38,7 +38,9 @@ public:
     //! This is the main handler function. Call this regularly from your `loop()` function.
     virtual bool step();
 
-    //! Specify the frequency with which `transmit()` methods should be called from `step()`.
+    //! Default for `setTransmitFrequencyHz()`.
+    static const uint8_t DEFAULT_TRANSMIT_FREQUENCY_HZ = 25;
+    //! Specify the frequency with which `transmit()` methods should be called from `step()`. Default 25 Hz.
     static void setTransmitFrequencyHz(uint8_t transmitFrequencyHz);
 
     /**

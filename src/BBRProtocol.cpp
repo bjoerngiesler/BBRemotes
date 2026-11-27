@@ -10,13 +10,17 @@ using namespace rmt;
 
 static const std::string EMPTY("");
 
-static unsigned long transmitUSGap_ = 40;
+static unsigned long transmitUSGap_ = 1000000 / Protocol::DEFAULT_TRANSMIT_FREQUENCY_HZ;
 
 // Default-constructed, not copied from MixManager::InvalidManager: that one lives in another
 // translation unit and may not be constructed yet when this one is (static initialization order).
 static MixManager invalidMgr;
 
 void Protocol::setTransmitFrequencyHz(uint8_t transmitFrequencyHz) {
+    if(transmitFrequencyHz == 0) {
+        printf("Transmit frequency must not be 0 -- ignoring.\n");
+        return;
+    }
     transmitUSGap_ = 1000000 / transmitFrequencyHz;
 }
 
