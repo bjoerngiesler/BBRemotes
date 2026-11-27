@@ -16,6 +16,9 @@ public:
     static Protocol* getOrCreateProtocol(ProtocolType type);
     static bool destroyProtocol(Protocol** proto);
     
+    //! Number of protocols that can be stored on this board. Use this instead of compile-time constants -- the
+    //! limit depends on the board (see BBRConfig.h) and may become a runtime value.
+    static uint8_t maxProtocolSlots();
     static std::vector<std::string> storedProtocolNames();
     static std::string lastUsedProtocolName();
     static bool setLastUsedProtocolName(const std::string& last);

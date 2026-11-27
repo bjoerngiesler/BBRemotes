@@ -217,6 +217,10 @@ Protocol* ProtocolFactory::loadProtocol(const std::string& name) {
     return protocol;
 }
 
+uint8_t ProtocolFactory::maxProtocolSlots() {
+    return StorageDirectory::MAX_NUM_PROTOCOLS;
+}
+
 std::vector<std::string> ProtocolFactory::storedProtocolNames() {
     ensureRead();
 
