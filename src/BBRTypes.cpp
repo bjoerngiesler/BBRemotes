@@ -112,8 +112,30 @@ void NodeAddr::fromMACAddress(const uint8_t addr[6]) {
     byte[6] = byte[7] = 0;
 }
 
+void NodeAddr::fromIPAddress(const uint8_t ip[4], uint16_t p) {
+    for(int i=0; i<4; i++) byte[i] = ip[i];
+    byte[4] = p >> 8;
+    byte[5] = p & 0xff;
+    byte[6] = UDP_MARKER0;
+    byte[7] = UDP_MARKER1;
+}
+
+bool NodeAddr::isIPAddress() const {
+    return byte[6] == UDP_MARKER0 && byte[7] == UDP_MARKER1;
+}
+
+uint16_t NodeAddr::port() const {
+    return isIPAddress() ? (uint16_t(byte[4]) << 8) | byte[5] : 0;
+}
+
 void NodeAddr::fromString(const std::string& str) {
-    if(str.length() == 17 && 
+    unsigned int ip[4], p;
+    char rest;
+    if(sscanf(str.c_str(), "%u.%u.%u.%u:%u%c", &ip[0], &ip[1], &ip[2], &ip[3], &p, &rest) == 5 &&
+       ip[0] < 256 && ip[1] < 256 && ip[2] < 256 && ip[3] < 256 && p < 65536) { // UDP address, as written by toString()
+        uint8_t b[4] = {uint8_t(ip[0]), uint8_t(ip[1]), uint8_t(ip[2]), uint8_t(ip[3])};
+        fromIPAddress(b, uint16_t(p));
+    } else if(str.length() == 17 && 
         str[2] == ':' && str[5] == ':' && str[8] == ':' && str[11] == ':' && str[14] == ':') { // MAC address
         // Scan into full-size unsigned ints -- %x writes an unsigned int, not a byte.
         unsigned int v[6];
@@ -137,8 +159,10 @@ void NodeAddr::fromString(const std::string& str) {
 }
 
 std::string NodeAddr::toString() const {
-    char buf[20] = "";
-    if(byte[6] == 0 && byte[7] == 0) {
+    char buf[24] = "";
+    if(isIPAddress()) {
+        sprintf(buf, "%u.%u.%u.%u:%u", byte[0], byte[1], byte[2], byte[3], (unsigned int)port());
+    } else if(byte[6] == 0 && byte[7] == 0) {
         sprintf(buf, "%02x:%02x:%02x:%02x:%02x:%02x", byte[0], byte[1], byte[2], byte[3], byte[4], byte[5]);
     } else {
         // Zero-padded, so the result always has 17 characters and fromString() can read it back.

@@ -34,6 +34,16 @@
 #  endif
 #endif
 
+//! UDP transport (Monaco over UDP/IP). Uses BSD sockets: lwIP on the ESP32 (needs a WiFi network
+//! connection), the operating system on a PC (host builds, see host/).
+#if !defined(BBR_HAS_UDP)
+#  if defined(ESP32) || defined(BBR_HOST)
+#    define BBR_HAS_UDP 1
+#  else
+#    define BBR_HAS_UDP 0
+#  endif
+#endif
+
 // ---------------------------------------------------------------------------
 // Non-volatile storage limits (see the "storage" group in BBRTypes.h)
 //

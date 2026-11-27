@@ -1,0 +1,95 @@
+#if !defined(BBRMUDPPROTOCOL_H)
+#define BBRMUDPPROTOCOL_H
+
+#include "BBRConfig.h"
+#if BBR_HAS_UDP
+
+#include "../BBRMProtocol.h"
+#include <deque>
+
+namespace bb {
+namespace rmt {
+
+/**
+ * Monaco-over-UDP Protocol.
+ *
+ * Every node has its own unicast socket (address = IPv4 address + port, see NodeAddr::fromIPAddress()).
+ * Broadcast packets (discovery, come-alive) go to an IPv4 multicast group instead of a broadcast address,
+ * with multicast loopback enabled, so that any number of nodes can run as processes on the same computer
+ * as well as on different machines in the same network. All nodes that should see each other must use
+ * the same group and group port.
+ *
+ * On the ESP32 the WiFi network connection must be up before init() (WiFi.begin() and wait for
+ * WL_CONNECTED). On a PC, see host/ for building the library without Arduino.
+ */
+class MUDPProtocol: public MProtocol {
+public:
+    static const uint16_t DEFAULT_GROUP_PORT = 7701;
+    static const char* const DEFAULT_GROUP; // "239.255.66.82"
+
+    MUDPProtocol();
+    virtual ~MUDPProtocol() override;
+
+    virtual ProtocolType protocolType() override { return MONACO_UDP; }
+
+    //! Call before init(). Group and group port must be the same on all nodes; default DEFAULT_GROUP:DEFAULT_GROUP_PORT.
+    void setMulticastGroup(const char* group, uint16_t groupPort);
+    //! Call before init(). Unicast port of this node; 0 (default) lets the OS pick a free one.
+    void setLocalPort(uint16_t port) { localPortSetting_ = port; }
+    //! Call before init(). IPv4 address of the interface to use, e.g. "127.0.0.1" to keep everything on
+    //! this computer (works without network and without macOS "Local Network" permission). Default
+    //! nullptr: the interface the route to the multicast group goes through, i.e. the LAN.
+    void setInterface(const char* ip) { interfaceSetting_ = ip ? inet_addr_(ip) : 0; }
+
+    virtual bool init(const std::string& nodeName) override;
+    virtual void deinit() override;
+
+    //! This node's own address (valid after init()).
+    const NodeAddr& localAddress() const { return localAddr_; }
+
+    virtual bool acceptsPairingRequests() override;
+
+    virtual bool step() override;
+
+    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true) override;
+    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true) override;
+
+    virtual bool waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)> fn,
+                               NodeAddr& addr, MPacket& packet,
+                               bool handleOthers, float timeout) override;
+
+    virtual void printInfo() override;
+
+protected:
+    struct AddrAndPacket {
+        NodeAddr addr;
+        MPacket packet;
+    };
+
+    void closeSockets();
+    //! Reads one valid packet from either socket. Returns false if none is waiting.
+    bool receiveOne(AddrAndPacket& ap);
+    bool receiveFrom(int sock, AddrAndPacket& ap);
+    bool sendTo(uint32_t ipNetOrder, uint16_t port, MPacket& packet, bool bumpS);
+
+    int unicastSock_ = -1, groupSock_ = -1;
+    uint32_t groupIP_;              // network byte order
+    uint16_t groupPort_ = DEFAULT_GROUP_PORT;
+    uint16_t localPortSetting_ = 0;
+    uint32_t interfaceSetting_ = 0; // network byte order, 0 = automatic
+    static uint32_t inet_addr_(const char* ip);
+    uint32_t localIP_ = 0;          // network byte order
+    NodeAddr localAddr_ = {};
+    bool initialized_ = false;
+
+    // Packets that arrived during waitForPacket(handleOthers=false) and didn't match; handled by the next step().
+    static const size_t MAX_QUEUE_LENGTH = 32;
+    std::deque<AddrAndPacket> pending_;
+    unsigned int badPackets_ = 0;
+};
+
+}; // rmt
+}; // bb
+
+#endif // BBR_HAS_UDP
+#endif // BBRMUDPPROTOCOL_H
