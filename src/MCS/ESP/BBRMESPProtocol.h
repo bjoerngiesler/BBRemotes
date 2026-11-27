@@ -61,6 +61,7 @@ protected:
     };
     std::vector<TempPeer> tempPeers_; 
     bool broadcastAdded_;
+    bool espNowInitialized_ = false;
 
     struct AddrAndPacket {
         NodeAddr addr;

@@ -30,14 +30,23 @@ MESPProtocol::MESPProtocol() {
 }
 
 MESPProtocol::~MESPProtocol() {
-    Serial.printf("Shutting down ESP-NOW.\n");
-    esp_now_unregister_recv_cb();
-    esp_now_unregister_send_cb();
-    esp_now_deinit();
-    Serial.printf("ESP-NOW shutdown successful.\n");
+    // Only tear down what init() set up -- calling into ESP-NOW without esp_now_init() crashes.
+    if(espNowInitialized_) {
+        Serial.printf("Shutting down ESP-NOW.\n");
+        esp_now_unregister_recv_cb();
+        esp_now_unregister_send_cb();
+        esp_now_deinit();
+        Serial.printf("ESP-NOW shutdown successful.\n");
+    }
+    if(proto == this) proto = nullptr;
 }
 
 bool MESPProtocol::init(const std::string& nodeName) {
+    if(espNowInitialized_) {
+        nodeName_ = nodeName;
+        return true;
+    }
+
     Serial.printf("Initializing ESP-NOW... ");
 
     WiFi.mode(WIFI_STA);
@@ -47,6 +56,7 @@ bool MESPProtocol::init(const std::string& nodeName) {
     }
     esp_now_register_send_cb(esp_now_send_cb_t(onDataSent));
     esp_now_register_recv_cb(esp_now_recv_cb_t(onDataReceived));
+    espNowInitialized_ = true;
 
     Serial.printf("success.\n");
     Serial.printf("MAC address: ");
