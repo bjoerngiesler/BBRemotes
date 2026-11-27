@@ -1,4 +1,5 @@
 #include "BBRTypes.h"
+#include <inttypes.h>
 
 using namespace bb;
 using namespace bb::rmt;
@@ -114,15 +115,22 @@ void NodeAddr::fromMACAddress(const uint8_t addr[6]) {
 void NodeAddr::fromString(const std::string& str) {
     if(str.length() == 17 && 
         str[2] == ':' && str[5] == ':' && str[8] == ':' && str[11] == ':' && str[14] == ':') { // MAC address
-        uint8_t m[6];
-        sscanf(str.c_str(), "%x:%x:%x:%x:%x:%x", 
-                (unsigned int*)&m[0], (unsigned int*)&m[1], (unsigned int*)&m[2], 
-                (unsigned int*)&m[3], (unsigned int*)&m[4], (unsigned int*)&m[5]);
-        fromMACAddress(m);
-    } else if(str.length() == 17 && str[8] == ':' && str[2] != ':') {
+        // Scan into full-size unsigned ints -- %x writes an unsigned int, not a byte.
+        unsigned int v[6];
+        if(sscanf(str.c_str(), "%x:%x:%x:%x:%x:%x", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5]) == 6) {
+            uint8_t m[6];
+            for(int i=0; i<6; i++) m[i] = uint8_t(v[i]);
+            fromMACAddress(m);
+        } else {
+            for(int i=0; i<8; i++) byte[i] = 0;
+        }
+    } else if(str.length() == 17 && str[8] == ':' && str[2] != ':') { // XBee address, as written by toString()
         uint32_t hi, lo;
-        sscanf(str.c_str(), "%lx:%lx", &hi, &lo);
-        fromXBeeAddress(hi, lo);
+        if(sscanf(str.c_str(), "%" SCNx32 ":%" SCNx32, &hi, &lo) == 2) {
+            fromXBeeAddress(hi, lo);
+        } else {
+            for(int i=0; i<8; i++) byte[i] = 0;
+        }
     } else {
         for(int i=0; i<8; i++) byte[i] = 0;
     }
@@ -133,7 +141,8 @@ std::string NodeAddr::toString() const {
     if(byte[6] == 0 && byte[7] == 0) {
         sprintf(buf, "%02x:%02x:%02x:%02x:%02x:%02x", byte[0], byte[1], byte[2], byte[3], byte[4], byte[5]);
     } else {
-        sprintf(buf, "%lx:%lx", addrHi(), addrLo());
+        // Zero-padded, so the result always has 17 characters and fromString() can read it back.
+        sprintf(buf, "%08" PRIx32 ":%08" PRIx32, addrHi(), addrLo());
     }
     return buf;
 }
