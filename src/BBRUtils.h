@@ -14,12 +14,17 @@ inline int printfFinal(const char* str) {
 }
 
 inline int vprintf(const char* format, va_list args) {
-    int len = vsnprintf(NULL, 0, format, args) + 1;
-    char *buf = new char[len];
-    vsnprintf(buf, len, format, args);
+    // The first vsnprintf() consumes the va_list; the second one needs its own copy.
+    va_list args2;
+    va_copy(args2, args);
+    int len = vsnprintf(NULL, 0, format, args);
+    if(len < 0) { va_end(args2); return len; }
+    char *buf = new char[len+1];
+    vsnprintf(buf, len+1, format, args2);
+    va_end(args2);
     printfFinal(buf);
     delete[] buf;
-    return len;
+    return len; // like printf: number of characters, without the terminating 0
 }
 
 // Declared with the format attribute so the compiler checks format strings against their arguments.
