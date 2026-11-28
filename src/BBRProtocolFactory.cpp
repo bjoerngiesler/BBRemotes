@@ -178,6 +178,47 @@ Protocol* ProtocolFactory::loadLastUsedProtocol() {
 }
 
 
+bool ProtocolFactory::describeStoredProtocol(const std::string& name, ProtocolDescription& desc) {
+    ensureRead();
+
+    int slot = directory_.findSlot(name);
+    if(slot < 0) return false;
+
+    StorageBlock* block = allocBlock();
+    if(block == nullptr) return false;
+    if(readBlock(slot, *block) == false) {
+        delete block;
+        return false;
+    }
+
+    desc = ProtocolDescription();
+    desc.storageName = name;
+    desc.nodeName = block->nodeName;
+    desc.type = block->type;
+    desc.isLive = false;
+    // Clamped like Protocol::deserialize()
+    unsigned int numNodes = block->numPairedNodes < StorageBlock::MAX_NUM_NODES ? block->numPairedNodes : StorageBlock::MAX_NUM_NODES;
+    for(unsigned int i=0; i<numNodes; i++) desc.pairedNodes.push_back(block->pairedNodes[i]);
+    unsigned int numMappings = block->numMappings < StorageBlock::MAX_NUM_MAPPINGS ? block->numMappings : StorageBlock::MAX_NUM_MAPPINGS;
+    for(unsigned int i=0; i<numMappings; i++) desc.mappings.push_back(block->mapping[i]);
+
+    // Protocol-specific settings, decoded by the class that defines their format (static, no instance).
+    switch(block->type) {
+    case MONACO_XBEE:
+    case MONACO_ESPNOW:
+    case MONACO_UDP:
+    case MONACO_SAT:
+    case MONACO_BLE:
+        MProtocol::describeStored(block->protocolSpecific, desc.details);
+        break;
+    default: // Sphero, DroidDepot, Spektrum: nothing stored
+        break;
+    }
+
+    delete block;
+    return true;
+}
+
 Protocol* ProtocolFactory::loadProtocol(const std::string& name) {
     ensureRead();
 

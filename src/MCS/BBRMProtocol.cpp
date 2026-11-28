@@ -23,16 +23,48 @@ MProtocol::MProtocol(): packetReceivedCB_(nullptr) {
     seqnum_ = 0;
 }
 
+static_assert(sizeof(MProtocol::StoredSettings) <= sizeof(StorageBlock::protocolSpecific), "protocolSpecific too small");
+
 bool MProtocol::serialize(StorageBlock& block) {
-	block.protocolSpecific[0] = source_;
-	block.protocolSpecific[1] = primary_;
+	StoredSettings s = {};
+	s.source = source_;
+	s.primary = primary_ ? 1 : 0;
+	memcpy(block.protocolSpecific, &s, sizeof(s));
 	return Protocol::serialize(block);
 }
     
 bool MProtocol::deserialize(StorageBlock& block) {
-	source_ = (MPacket::PacketSource)block.protocolSpecific[0];
-	primary_ = (block.protocolSpecific[1] != 0);
+	StoredSettings s;
+	memcpy(&s, block.protocolSpecific, sizeof(s));
+	source_ = (MPacket::PacketSource)s.source;
+	primary_ = (s.primary != 0);
 	return Protocol::deserialize(block);
+}
+
+static const char* packetSourceName(uint8_t source) {
+	switch(source) {
+	case MPacket::PACKET_SOURCE_LEFT_REMOTE:  return "left remote";
+	case MPacket::PACKET_SOURCE_RIGHT_REMOTE: return "right remote";
+	case MPacket::PACKET_SOURCE_DROID:        return "droid";
+	case MPacket::PACKET_SOURCE_TEST_ONLY:    return "test only";
+	default:                                  return "invalid";
+	}
+}
+
+static void describeSettings(uint8_t source, bool primary, std::vector<std::pair<std::string,std::string>>& details) {
+	details.push_back({"Packet source", packetSourceName(source)});
+	details.push_back({"Primary", primary ? "yes" : "no"});
+}
+
+void MProtocol::describeStored(const uint8_t* protocolSpecific, std::vector<std::pair<std::string,std::string>>& details) {
+	StoredSettings s;
+	memcpy(&s, protocolSpecific, sizeof(s));
+	describeSettings(s.source, s.primary != 0, details);
+}
+
+void MProtocol::describe(ProtocolDescription& desc) {
+	Protocol::describe(desc);
+	describeSettings(source_, primary_, desc.details);
 }
 
 
@@ -629,11 +661,7 @@ bool MProtocol::isPairedAsConfigurator(const NodeAddr& addr) {
 	return false;
 }
 
-void MProtocol::printInfo() {
-	Protocol::printInfo();
-	if(primary_) bb::rmt::printf("This protocol is primary.\n");
-	else bb::rmt::printf("This protocol is secondary.\n");
-}
+
 
 void MProtocol::sendComealive() {
 	if(sentComealive_ == true) return;

@@ -69,7 +69,16 @@ public:
                                NodeAddr& addr, MPacket& packet, 
                                bool handleOthers, float timeout) = 0;
 
-    virtual void printInfo() override;
+    virtual void describe(ProtocolDescription& desc) override;
+
+    //! MProtocol's part of StorageBlock::protocolSpecific -- the single definition of its format, used by
+    //! serialize(), deserialize() and describeStored(). Subclasses store nothing beyond this (so far).
+    struct __attribute__ ((packed)) StoredSettings {
+        uint8_t source;   // byte 0: MPacket::PacketSource
+        uint8_t primary;  // byte 1: transmitters are primary (0/1)
+    };
+    //! Decodes the protocol-specific bytes of a stored Monaco protocol into `details`, without an instance.
+    static void describeStored(const uint8_t* protocolSpecific, std::vector<std::pair<std::string,std::string>>& details);
 
     using Protocol::sendMixes;
     virtual bool sendMixes(const NodeDescription& descr) override;

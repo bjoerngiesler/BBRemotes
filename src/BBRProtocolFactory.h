@@ -24,6 +24,13 @@ public:
     static bool setLastUsedProtocolName(const std::string& last);
     static Protocol* loadProtocol(const std::string& name);
     static Protocol* loadLastUsedProtocol();
+    /**
+     * Describes a stored protocol straight from its storage block, without creating, initializing or
+     * deserializing a Protocol (so no hardware is touched and the live instance of that type is left alone).
+     * Fills the same fields as Protocol::describe() except the live-only ones; `details` holds the decoded
+     * protocol-specific settings. Returns false if there is no such protocol or its block can't be read.
+     */
+    static bool describeStoredProtocol(const std::string& name, ProtocolDescription& desc);
     static bool storeProtocol(const std::string& name, Protocol* proto);
     static bool eraseProtocol(const std::string& name);
     static bool eraseAll();

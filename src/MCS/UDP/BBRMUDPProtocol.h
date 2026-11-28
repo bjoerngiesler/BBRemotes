@@ -68,7 +68,7 @@ public:
                                NodeAddr& addr, MPacket& packet,
                                bool handleOthers, float timeout) override;
 
-    virtual void printInfo() override;
+    virtual void describe(ProtocolDescription& desc) override;
 
 protected:
     struct AddrAndPacket {

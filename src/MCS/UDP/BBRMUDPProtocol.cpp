@@ -281,10 +281,13 @@ bool MUDPProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAd
     return false;
 }
 
-void MUDPProtocol::printInfo() {
-    bb::rmt::printf("Monaco over UDP, %s, local address %s, group %s:%u\n", initialized_ ? "initialized" : "not initialized",
-                    localAddr_.toString().c_str(), inet_ntoa(*(in_addr*)&groupIP_), (unsigned int)groupPort_);
-    MProtocol::printInfo();
+void MUDPProtocol::describe(ProtocolDescription& desc) {
+    MProtocol::describe(desc);
+    char group[32];
+    snprintf(group, sizeof(group), "%s:%u", inet_ntoa(*(in_addr*)&groupIP_), (unsigned int)groupPort_);
+    desc.details.push_back({"UDP", initialized_ ? "initialized" : "not initialized"});
+    desc.details.push_back({"Local address", localAddr_.toString()});
+    desc.details.push_back({"Multicast group", group});
 }
 
 #endif // BBR_HAS_UDP

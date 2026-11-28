@@ -11,6 +11,7 @@
 #include "BBRReceiver.h"
 #include "BBRMixManager.h"
 #include "BBRTypes.h"
+#include "BBRProtocolDescription.h"
 
 namespace bb {
 namespace rmt {
@@ -222,6 +223,9 @@ public:
     virtual void setUnpairingCallback(std::function<void(Protocol*,const NodeDescription&)> fn) { unpairingCB_ = fn; }
 
     //! Print protocol info.
+    //! Fills a description of this (live) protocol. Subclasses call the base and append their `details`.
+    virtual void describe(ProtocolDescription& desc);
+    //! Prints describe() to the console.
     virtual void printInfo();
 
     //! Return the current packet sequence number.

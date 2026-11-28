@@ -358,32 +358,77 @@ static void printNodeDescription(const NodeDescription& nd, std::string linePref
     bb::rmt::printf("protocol specific: 0x%x.\n", nd.protoSpecific);
 }
 
+void Protocol::describe(ProtocolDescription& desc) {
+    desc = ProtocolDescription();
+    desc.storageName = storageName_;
+    desc.nodeName = nodeName_;
+    desc.type = protocolType();
+    desc.isLive = true;
+    desc.pairedNodes = pairedNodes_;
+    // Same order as serialize() writes them, so a stored description lists them identically.
+    for(auto& mm: mixManagers_) {
+        for(auto& m: mm.second.mixes()) {
+            NodeInputMixMapping nm;
+            nm.addr = mm.first;
+            nm.input = m.first;
+            nm.mix = m.second;
+            desc.mappings.push_back(nm);
+        }
+    }
+    desc.discoveredNodes = discoveredNodes_;
+    desc.hasTransmitter = (transmitter_ != nullptr);
+    desc.hasReceiver = (receiver_ != nullptr);
+    desc.hasConfigurator = (configurator_ != nullptr);
+    desc.details.push_back({"Input lists", std::to_string(inputs_.size())});
+    desc.details.push_back({"Mix managers", std::to_string(mixManagers_.size())});
+    desc.details.push_back({"Destroy callbacks", std::to_string(destroyCBs_.size())});
+}
+
 void Protocol::printInfo() {
-    bb::rmt::printf("Info on protocol type %c, node name \"%s\":\n", 
-        protocolType(), nodeName_.c_str());
-    if(pairedNodes_.size() == 0) {
+    ProtocolDescription desc;
+    describe(desc);
+    printProtocolDescription(desc);
+}
+
+static void printInterpolator(const Interpolator& i) {
+    bb::rmt::printf("[%d/%d/%d/%d/%d]", i.i0, i.i25, i.i50, i.i75, i.i100);
+}
+
+void bb::rmt::printProtocolDescription(const ProtocolDescription& desc) {
+    bb::rmt::printf("Info on protocol type %c, node name \"%s\", stored as \"%s\"%s:\n",
+                    desc.type, desc.nodeName.c_str(), desc.storageName.c_str(), desc.isLive ? "" : " (from storage, not loaded)");
+    if(desc.pairedNodes.size() == 0) {
         bb::rmt::printf("\tNo paired nodes\n");
     } else {
-        bb::rmt::printf("\t%d paired nodes:\n", pairedNodes_.size());
-        for(auto &nd: pairedNodes_) {
-            printNodeDescription(nd, "\t\t");
+        bb::rmt::printf("\t%d paired nodes:\n", (int)desc.pairedNodes.size());
+        for(auto& nd: desc.pairedNodes) printNodeDescription(nd, "\t\t");
+    }
+    if(desc.isLive) {
+        if(desc.discoveredNodes.size() == 0) {
+            bb::rmt::printf("\tNo discovered nodes\n");
+        } else {
+            bb::rmt::printf("\t%d discovered nodes:\n", (int)desc.discoveredNodes.size());
+            for(auto& nd: desc.discoveredNodes) printNodeDescription(nd, "\t\t");
         }
     }
-    if(discoveredNodes_.size() == 0) {
-        bb::rmt::printf("\tNo discovered nodes\n");
+    if(desc.mappings.size() == 0) {
+        bb::rmt::printf("\tNo input mappings\n");
     } else {
-        bb::rmt::printf("\t%d discovered nodes:\n", discoveredNodes_.size());
-        for(auto &nd: discoveredNodes_) {
-            printNodeDescription(nd, "\t\t");
+        bb::rmt::printf("\t%d input mappings:\n", (int)desc.mappings.size());
+        for(auto& m: desc.mappings) {
+            bb::rmt::printf("\t\tNode %s input %d: axis %d ", m.addr.toString().c_str(), m.input, m.mix.axis1);
+            printInterpolator(m.mix.interp1);
+            if(m.mix.axis2 != AXIS_INVALID) {
+                bb::rmt::printf(" & axis %d ", m.mix.axis2);
+                printInterpolator(m.mix.interp2);
+            }
+            bb::rmt::printf(", mix type %d\n", m.mix.mixType);
         }
     }
-    if(transmitter_ != nullptr) bb::rmt::printf("This protocol has a / is a transmitter.\n");
-    if(receiver_ != nullptr) bb::rmt::printf("This protocol has a / is a receiver.\n");
-    if(configurator_ != nullptr) bb::rmt::printf("This protocol is a configurator.\n");
-
-    bb::rmt::printf("This protocol has %d inputs and %d mix managers.\n", inputs_.size(), mixManagers_.size());
-    bb::rmt::printf("This protocol has %d registered destroy callbacks.\n", destroyCBs_.size());
-    bb::rmt::printf("This protocol is stored as \"%s\".\n", storageName_.c_str());
+    for(auto& d: desc.details) bb::rmt::printf("\t%s: %s\n", d.first.c_str(), d.second.c_str());
+    if(desc.hasTransmitter) bb::rmt::printf("This protocol has a / is a transmitter.\n");
+    if(desc.hasReceiver) bb::rmt::printf("This protocol has a / is a receiver.\n");
+    if(desc.hasConfigurator) bb::rmt::printf("This protocol is a configurator.\n");
 }
 
 void Protocol::setCommTimeoutWatchdog(float seconds, std::function<void(Protocol*,float)> commTimeoutWD) {
