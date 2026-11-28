@@ -21,6 +21,7 @@ static const uint8_t SECONDARY_ADD = 19;
 	- Pairing requests are sent from configurators to discovered nodes
 	- Pairing replies are sent from nodes receiving a pairing request
 	- Pairing introductions are sent from paired configurators to nodes to introduce them to other nodes
+	- Unpair infos are sent to a paired node before unpairing from it, without a reply (see Protocol::unpairFrom())
 */
 
 struct __attribute__ ((packed)) MPairingPacket {
@@ -30,7 +31,8 @@ struct __attribute__ ((packed)) MPairingPacket {
 		PAIRING_REQUEST             = 2,
 		PAIRING_REPLY               = 3,
 		PAIRING_INTRODUCTION        = 4,
-		PAIRING_COMEALIVE           = 5
+		PAIRING_COMEALIVE           = 5,
+		PAIRING_UNPAIR_INFO			= 6
 	};
 
 	enum PairingReplyResult {
@@ -66,10 +68,17 @@ struct __attribute__ ((packed)) MPairingPacket {
 		PairingReplyResult res: 8;
 	};
 
+	struct __attribute__ ((packed)) UnpairInfo {
+		bool asConfigurator : 1; // byte 1 bit 0 -- the sender's roles to lift, as in PairingRequest
+		bool asTransmitter  : 1; // byte 1 bit 1
+		bool asReceiver     : 1; // byte 1 bit 2
+	};
+
 	union {
 		PairingDiscovery discovery;
 		PairingRequest   request;
 		PairingReply     reply;
+		UnpairInfo       unpairInfo;
 	} pairingPayload;
 };
 

@@ -182,6 +182,38 @@ bool Protocol::pairWith(const NodeDescription& node) {
     return true;
 }
 
+bool Protocol::unpairFrom(const NodeDescription& node, bool asTransmitter, bool asReceiver, bool asConfigurator) {
+    // Our role as transmitter pairs with the node's role as receiver and vice versa. Our configurator role has
+    // no flag in the node's entry here; it only counts for the complete removal.
+    return removePairedNodeRoles(node.addr, asReceiver, asTransmitter, false, asTransmitter && asReceiver && asConfigurator);
+}
+
+bool Protocol::removePairedNodeRoles(const NodeAddr& addr, bool clearTransmitter, bool clearReceiver, bool clearConfigurator, bool removeAll) {
+    for(auto it = pairedNodes_.begin(); it != pairedNodes_.end(); ++it) {
+        if(it->addr != addr) continue;
+        NodeDescription before = *it;
+        bool changes = removeAll || (clearTransmitter && it->isTransmitter) || (clearReceiver && it->isReceiver) ||
+                       (clearConfigurator && it->isConfigurator);
+        if(!changes) return true; // e.g. a repeated unpair info -- nothing to do, no callback
+        if(clearTransmitter) it->isTransmitter = false;
+        if(clearReceiver) it->isReceiver = false;
+        if(clearConfigurator) it->isConfigurator = false;
+        if(removeAll || (!it->isTransmitter && !it->isReceiver && !it->isConfigurator)) {
+            printf("Unpaired from %s (\"%s\")\n", addr.toString().c_str(), std::string(before.name).c_str());
+            pairedNodes_.erase(it);
+            mixManager(addr).clearMixes(); // keep the manager object, callers may hold references to it
+            auto in = inputs_.find(addr);
+            if(in != inputs_.end()) in->second.clear();
+        } else {
+            printf("Partly unpaired from %s (configurator: %s receiver: %s transmitter: %s)\n", addr.toString().c_str(),
+                   it->isConfigurator ? "yes" : "no", it->isReceiver ? "yes" : "no", it->isTransmitter ? "yes" : "no");
+        }
+        if(unpairingCB_ != nullptr) unpairingCB_(this, before);
+        return true;
+    }
+    return false;
+}
+
 bool Protocol::rePairWithConnected(bool receivers, bool transmitters, bool configurators) {
     bool success = true;
     for(auto& n: pairedNodes_) {

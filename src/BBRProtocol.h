@@ -117,6 +117,18 @@ public:
     virtual bool isPaired(const NodeAddr& node);
     virtual bool acceptsPairingRequests() = 0;
 
+    /**
+     * Lift (part of) the pairing with a paired node. The flags name *our* roles towards the node, like
+     * pairWith() does: asTransmitter ends "we transmit to it" (the node is no longer our receiver),
+     * asReceiver ends "it transmits to us" (no longer our transmitter), asConfigurator ends "we configure it".
+     * With all three (the default), the node is removed completely; otherwise it is removed once it has no
+     * role left. Its mixes and input names are dropped with it. Protocols that can, tell the node first
+     * (Monaco: PAIRING_UNPAIR_INFO), without waiting for a reply -- the node may not be reachable, and we
+     * unpair either way. Returns false if the node isn't paired. Store the protocol afterwards to persist.
+     */
+    virtual bool unpairFrom(const NodeDescription& node, bool asTransmitter, bool asReceiver, bool asConfigurator);
+    virtual bool unpairFrom(const NodeDescription& node) { return unpairFrom(node, true, true, true); }
+
     const std::vector<NodeDescription>& pairedNodes() { return pairedNodes_; }
 
     /**
@@ -205,6 +217,9 @@ public:
 
     //! Register a callback this protocol will call when a node gets paired.
     virtual void setPairingCallback(std::function<void(Protocol*,const NodeDescription&)> fn);
+    //! Called when a node was (partly) unpaired, by us or by the node itself; with the node as it was before.
+    //! E.g. to store the protocol, as after pairing.
+    virtual void setUnpairingCallback(std::function<void(Protocol*,const NodeDescription&)> fn) { unpairingCB_ = fn; }
 
     //! Print protocol info.
     virtual void printInfo();
@@ -234,6 +249,11 @@ protected:
     std::map<NodeAddr,MixManager> mixManagers_;
     std::vector<std::function<void(Protocol*)>> destroyCBs_;
     std::function<void(Protocol*,const NodeDescription&)> pairingCB_;
+    std::function<void(Protocol*,const NodeDescription&)> unpairingCB_;
+
+    //! Clears the given roles of a paired node; removes it (with its mixes and input names) if removeAll is
+    //! set or no role is left. Calls the unpairing callback. Returns false if addr isn't paired.
+    bool removePairedNodeRoles(const NodeAddr& addr, bool clearTransmitter, bool clearReceiver, bool clearConfigurator, bool removeAll);
 
     std::function<void(Protocol*,float)> commTimeoutWD_;
     std::function<void(Protocol*, const NodeAddr&, uint8_t seqnum, const Telemetry&)> telemReceivedCB_;

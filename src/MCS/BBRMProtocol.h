@@ -30,6 +30,8 @@ public:
 
     virtual bool discoverNodes(float timeout = 5) override;
     virtual bool pairWith(const NodeDescription& descr) override;
+    using Protocol::unpairFrom;
+    virtual bool unpairFrom(const NodeDescription& node, bool asTransmitter, bool asReceiver, bool asConfigurator) override;
 
     virtual bool receiverSideMixing() override { return true; }
     using Protocol::retrieveInputs;

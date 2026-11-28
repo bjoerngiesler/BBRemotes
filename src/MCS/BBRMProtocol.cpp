@@ -269,6 +269,17 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 		return true;
 	}
 
+	if(packet.type == MPairingPacket::PAIRING_UNPAIR_INFO) {
+		// The sender lifts its pairing with us in the given roles -- its roles, as in a pairing request. Only
+		// paired nodes can do that, and only for their own entry. It may arrive several times (see unpairFrom()).
+		const MPairingPacket::UnpairInfo& u = packet.pairingPayload.unpairInfo;
+		if(!isPaired(addr)) return true; // unknown, or a repeat of an info we already handled
+		bb::rmt::printf("Received UNPAIR_INFO from %s (as configurator: %d transmitter: %d receiver: %d)\n",
+		                addr.toString().c_str(), u.asConfigurator, u.asTransmitter, u.asReceiver);
+		return removePairedNodeRoles(addr, u.asTransmitter, u.asReceiver, u.asConfigurator,
+		                             u.asTransmitter && u.asReceiver && u.asConfigurator);
+	}
+
 	if(packet.type == MPairingPacket::PAIRING_COMEALIVE) {
 		bb::rmt::printf("Received COMEALIVE packet from %s\n", addr.toString().c_str());
 		if(nodeCameAliveCB_ != nullptr) {
@@ -337,6 +348,28 @@ bool MProtocol::discoverNodes(float timeout) {
 	}
 
 	return true;
+}
+
+bool MProtocol::unpairFrom(const NodeDescription& node, bool asTransmitter, bool asReceiver, bool asConfigurator) {
+	if(!isPaired(node.addr)) return false;
+
+	// Tell the node, so it can drop us too. No reply: it may be switched off or out of range, and we unpair
+	// either way. The info is idempotent, so send it a few times against packet loss.
+	MPacket packet;
+	packet.source = source_;
+	packet.type = MPacket::PACKET_TYPE_PAIRING;
+	MPairingPacket& p = packet.payload.pairing;
+	p.type = MPairingPacket::PAIRING_UNPAIR_INFO;
+	p.pairingPayload.unpairInfo.asConfigurator = asConfigurator;
+	p.pairingPayload.unpairInfo.asTransmitter = asTransmitter;
+	p.pairingPayload.unpairInfo.asReceiver = asReceiver;
+	printf("Sending UNPAIR_INFO to %s\n", node.addr.toString().c_str());
+	for(int i=0; i<3; i++) {
+		sendPacket(node.addr, packet);
+		delay(5);
+	}
+
+	return Protocol::unpairFrom(node, asTransmitter, asReceiver, asConfigurator);
 }
 
 bool MProtocol::pairWith(const NodeDescription& descr) {
