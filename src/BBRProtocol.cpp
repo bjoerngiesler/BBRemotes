@@ -414,8 +414,8 @@ static void appendInterpolator(std::string& out, const Interpolator& i) {
 
 std::string bb::rmt::protocolDescriptionToString(const ProtocolDescription& desc) {
     std::string out;
-    appendf(out, "Info on protocol type %c, node name \"%s\", stored as \"%s\"%s:\n",
-            desc.type, desc.nodeName.c_str(), desc.storageName.c_str(), desc.isLive ? "" : " (from storage, not loaded)");
+    appendf(out, "Info on protocol type [%s], node name \"%s\", stored as \"%s\"%s:\n",
+            protocolTypeName(desc.type), desc.nodeName.c_str(), desc.storageName.c_str(), desc.isLive ? "" : " (from storage, not loaded)");
     if(desc.pairedNodes.size() == 0) {
         out += "\tNo paired nodes\n";
     } else {

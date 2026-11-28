@@ -51,6 +51,21 @@ enum ProtocolType {
     INVALID_PROTOCOL  = '-'
 };
 
+//! Human-readable name of a protocol type, e.g. "Monaco over UDP".
+inline const char* protocolTypeName(ProtocolType type) {
+    switch(type) {
+    case MONACO_XBEE: return "Monaco over XBee";
+    case MONACO_ESPNOW: return "Monaco over ESPNow";
+    case MONACO_BLE: return "Monaco over BLE";
+    case MONACO_UDP: return "Monaco over UDP";
+    case MONACO_SAT: return "Monaco Satellite";
+    case SPHERO_BLE: return "Sphero over BLE";
+    case DROIDDEPOT_BLE: return "DroidDepot over BLE";
+    case SPEKTRUM_DSSS: return "Spektrum DSSS";
+    default: return "Unknown";
+    }
+}
+
 //! Typedef for input IDs. Valid input IDs go from 0 to 254.
 typedef uint8_t InputID;
 //! Invalid input ID definition.
