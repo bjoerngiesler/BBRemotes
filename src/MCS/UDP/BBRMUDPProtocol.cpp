@@ -103,9 +103,15 @@ bool MUDPProtocol::init(const std::string& nodeName) {
     sockaddr_in local = {};
     local.sin_family = AF_INET;
     local.sin_addr.s_addr = htonl(INADDR_ANY);
-    local.sin_port = htons(localPortSetting_);
-    if(::bind(unicastSock_, (sockaddr*)&local, sizeof(local)) != 0) {
-        bb::rmt::printf("UDP: could not bind to port %u\n", (unsigned int)localPortSetting_);
+    // Stable address: the default port, or the next free one if another node on this computer has it.
+    int tries = (localPortSetting_ == DEFAULT_LOCAL_PORT) ? 10 : 1;
+    bool bound = false;
+    for(int i=0; i<tries && !bound; i++) {
+        local.sin_port = htons(localPortSetting_ == 0 ? 0 : localPortSetting_ + i);
+        bound = (::bind(unicastSock_, (sockaddr*)&local, sizeof(local)) == 0);
+    }
+    if(!bound) {
+        bb::rmt::printf("UDP: could not bind to port %u%s\n", (unsigned int)localPortSetting_, tries > 1 ? " or the next 9" : "");
         closeSockets();
         return false;
     }

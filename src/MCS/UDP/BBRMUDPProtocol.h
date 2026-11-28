@@ -25,6 +25,9 @@ namespace rmt {
 class MUDPProtocol: public MProtocol {
 public:
     static const uint16_t DEFAULT_GROUP_PORT = 7701;
+    //! Default unicast port. A node must keep its address across restarts, because paired peers store it.
+    //! If it is taken (another node on the same computer), the next free one up to +9 is used.
+    static const uint16_t DEFAULT_LOCAL_PORT = 7710;
     static const char* const DEFAULT_GROUP; // "239.255.66.82"
 
     MUDPProtocol();
@@ -34,7 +37,9 @@ public:
 
     //! Call before init(). Group and group port must be the same on all nodes; default DEFAULT_GROUP:DEFAULT_GROUP_PORT.
     void setMulticastGroup(const char* group, uint16_t groupPort);
-    //! Call before init(). Unicast port of this node; 0 (default) lets the OS pick a free one.
+    //! Call before init(). Unicast port of this node. Default DEFAULT_LOCAL_PORT (or the next free one); an
+    //! explicit port must be free. 0 lets the OS pick one, which changes on every start -- peers that paired
+    //! before can't reach the node then.
     void setLocalPort(uint16_t port) { localPortSetting_ = port; }
     //! Call before init(). IPv4 address of the interface to use, e.g. "127.0.0.1" to keep everything on
     //! this computer (works without network and without macOS "Local Network" permission). Default
@@ -80,7 +85,7 @@ protected:
     int unicastSock_ = -1, groupSock_ = -1;
     uint32_t groupIP_;              // network byte order
     uint16_t groupPort_ = DEFAULT_GROUP_PORT;
-    uint16_t localPortSetting_ = 0;
+    uint16_t localPortSetting_ = DEFAULT_LOCAL_PORT;
     uint32_t interfaceSetting_ = 0; // network byte order, 0 = automatic
     static uint32_t inet_addr_(const char* ip);
     static std::function<bool(MUDPProtocol&)> networkSetupCB_;

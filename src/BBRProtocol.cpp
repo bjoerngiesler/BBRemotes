@@ -149,6 +149,28 @@ bool Protocol::pairWith(const NodeDescription& node) {
         return true; // already paired
     }
 
+    // A node that comes back at a new address and pairs again -- e.g. a UDP process restarted on another port,
+    // or a new DHCP lease -- replaces its old entry instead of piling up unreachable ones. Its mixes and input
+    // names move to the new address. Only for IP addresses with the same IP and name: MAC and XBee addresses
+    // are fixed per device, and two different droids may share a name.
+    if(node.addr.isIPAddress()) {
+        for(auto it = pairedNodes_.begin(); it != pairedNodes_.end(); ) {
+            if(it->addr.isIPAddress() && memcmp(it->addr.byte, node.addr.byte, 4) == 0 &&
+               std::string(it->name) == std::string(node.name)) {
+                printf("Replacing stale entry %s for \"%s\"\n", it->addr.toString().c_str(), std::string(node.name).c_str());
+                MixManager& oldMgr = mixManager(it->addr);
+                MixManager& newMgr = mixManager(node.addr);
+                for(auto& m: oldMgr.mixes()) newMgr.setMix(m.first, m.second);
+                oldMgr.clearMixes(); // keep the manager object, callers may hold references to it
+                auto in = inputs_.find(it->addr);
+                if(in != inputs_.end()) { inputs_[node.addr] = in->second; in->second.clear(); }
+                it = pairedNodes_.erase(it);
+            } else {
+                ++it;
+            }
+        }
+    }
+
     printf("Now paired with %s (configurator: %s receiver: %s transmitter: %s)\n", 
             node.addr.toString().c_str(), 
             node.isConfigurator ? "yes" : "no", 
