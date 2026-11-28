@@ -3,6 +3,7 @@
 #include <new>
 #include "MCS/XBee/BBRMXBProtocol.h"
 #include "MCS/Sat/BBRMSatProtocol.h"
+#include "MCS/UDP/BBRMUDPProtocol.h"
 #if BBR_HAS_ESPNOW
 #include "MCS/ESP/BBRMESPProtocol.h"
 #endif
@@ -108,9 +109,13 @@ Protocol* ProtocolFactory::getOrCreateProtocol(ProtocolType type) {
 #endif
 
     case MONACO_UDP:
-        printf("Error creating Protocol: MONACO_UDP not yet implemented\n");
-        return nullptr;
+#if BBR_HAS_UDP
+        proto = new MUDPProtocol;
         break;
+#else
+        printf("Error creating Protocol: Target does not support UDP\n");
+        return nullptr;
+#endif
 
     case MONACO_BLE:
         printf("Error creating Protocol: MONACO_BLE not yet implemented\n");

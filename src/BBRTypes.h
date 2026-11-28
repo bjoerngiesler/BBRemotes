@@ -25,6 +25,13 @@ struct __attribute__ ((packed)) NodeAddr {
     void fromXBeeAddress(uint32_t addrHi, uint32_t addrLo);
     void fromMACAddress(const uint8_t addr[6]);
 
+    //! UDP: IPv4 address (bytes in network order, e.g. {192,168,1,5}) and port. Stored as
+    //! byte[0..3] = IP, byte[4..5] = port (big endian), byte[6..7] = UDP_MARKER.
+    void fromIPAddress(const uint8_t ip[4], uint16_t port);
+    bool isIPAddress() const;
+    uint16_t port() const;
+    static const uint8_t UDP_MARKER0 = 0x55, UDP_MARKER1 = 0xff; // XBee addresses never start with 0xff55
+
     void fromString(const std::string& str);
 
     std::string toString() const;
