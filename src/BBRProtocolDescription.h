@@ -36,7 +36,9 @@ struct ProtocolDescription {
     bool hasTransmitter = false, hasReceiver = false, hasConfigurator = false;
 };
 
-//! Prints a description to the console, in the style of Protocol::printInfo() (which uses it).
+//! Formats a description as printable, multi-line text ("\n" line ends), e.g. for a console stream.
+std::string protocolDescriptionToString(const ProtocolDescription& desc);
+//! Prints protocolDescriptionToString() to the console (Serial). Protocol::printInfo() uses it.
 void printProtocolDescription(const ProtocolDescription& desc);
 
 }; // rmt

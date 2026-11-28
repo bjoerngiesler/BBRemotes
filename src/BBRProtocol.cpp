@@ -1,5 +1,6 @@
 #include "BBRProtocol.h"
 #include <limits.h> // for ULONG_MAX
+#include <stdarg.h>
 
 using namespace bb;
 using namespace rmt;
@@ -350,12 +351,29 @@ void Protocol::setPairingCallback(std::function<void(Protocol*,const NodeDescrip
     pairingCB_ = fn;
 }
 
-static void printNodeDescription(const NodeDescription& nd, std::string linePrefix = "") {
-    bb::rmt::printf("%sNode \"%s\" at %s: ", linePrefix.c_str(), std::string(nd.name).c_str(), nd.addr.toString().c_str());
-    if(nd.isTransmitter) bb::rmt::printf("transmitter, ");
-    if(nd.isReceiver) bb::rmt::printf("receiver, ");
-    if(nd.isConfigurator) bb::rmt::printf("configurator, ");
-    bb::rmt::printf("protocol specific: 0x%x.\n", nd.protoSpecific);
+// printf-style append to a std::string, for building printable descriptions.
+static void appendf(std::string& out, const char* format, ...) __attribute__((format(printf, 2, 3)));
+static void appendf(std::string& out, const char* format, ...) {
+    va_list args, args2;
+    va_start(args, format);
+    va_copy(args2, args);
+    int len = vsnprintf(nullptr, 0, format, args);
+    va_end(args);
+    if(len > 0) {
+        size_t old = out.size();
+        out.resize(old + len + 1);
+        vsnprintf(&out[old], len + 1, format, args2);
+        out.resize(old + len);
+    }
+    va_end(args2);
+}
+
+static void appendNodeDescription(std::string& out, const NodeDescription& nd, const char* linePrefix) {
+    appendf(out, "%sNode \"%s\" at %s: ", linePrefix, std::string(nd.name).c_str(), nd.addr.toString().c_str());
+    if(nd.isTransmitter) out += "transmitter, ";
+    if(nd.isReceiver) out += "receiver, ";
+    if(nd.isConfigurator) out += "configurator, ";
+    appendf(out, "protocol specific: 0x%x.\n", nd.protoSpecific);
 }
 
 void Protocol::describe(ProtocolDescription& desc) {
@@ -390,45 +408,51 @@ void Protocol::printInfo() {
     printProtocolDescription(desc);
 }
 
-static void printInterpolator(const Interpolator& i) {
-    bb::rmt::printf("[%d/%d/%d/%d/%d]", i.i0, i.i25, i.i50, i.i75, i.i100);
+static void appendInterpolator(std::string& out, const Interpolator& i) {
+    appendf(out, "[%d/%d/%d/%d/%d]", i.i0, i.i25, i.i50, i.i75, i.i100);
 }
 
-void bb::rmt::printProtocolDescription(const ProtocolDescription& desc) {
-    bb::rmt::printf("Info on protocol type %c, node name \"%s\", stored as \"%s\"%s:\n",
-                    desc.type, desc.nodeName.c_str(), desc.storageName.c_str(), desc.isLive ? "" : " (from storage, not loaded)");
+std::string bb::rmt::protocolDescriptionToString(const ProtocolDescription& desc) {
+    std::string out;
+    appendf(out, "Info on protocol type %c, node name \"%s\", stored as \"%s\"%s:\n",
+            desc.type, desc.nodeName.c_str(), desc.storageName.c_str(), desc.isLive ? "" : " (from storage, not loaded)");
     if(desc.pairedNodes.size() == 0) {
-        bb::rmt::printf("\tNo paired nodes\n");
+        out += "\tNo paired nodes\n";
     } else {
-        bb::rmt::printf("\t%d paired nodes:\n", (int)desc.pairedNodes.size());
-        for(auto& nd: desc.pairedNodes) printNodeDescription(nd, "\t\t");
+        appendf(out, "\t%d paired nodes:\n", (int)desc.pairedNodes.size());
+        for(auto& nd: desc.pairedNodes) appendNodeDescription(out, nd, "\t\t");
     }
     if(desc.isLive) {
         if(desc.discoveredNodes.size() == 0) {
-            bb::rmt::printf("\tNo discovered nodes\n");
+            out += "\tNo discovered nodes\n";
         } else {
-            bb::rmt::printf("\t%d discovered nodes:\n", (int)desc.discoveredNodes.size());
-            for(auto& nd: desc.discoveredNodes) printNodeDescription(nd, "\t\t");
+            appendf(out, "\t%d discovered nodes:\n", (int)desc.discoveredNodes.size());
+            for(auto& nd: desc.discoveredNodes) appendNodeDescription(out, nd, "\t\t");
         }
     }
     if(desc.mappings.size() == 0) {
-        bb::rmt::printf("\tNo input mappings\n");
+        out += "\tNo input mappings\n";
     } else {
-        bb::rmt::printf("\t%d input mappings:\n", (int)desc.mappings.size());
+        appendf(out, "\t%d input mappings:\n", (int)desc.mappings.size());
         for(auto& m: desc.mappings) {
-            bb::rmt::printf("\t\tNode %s input %d: axis %d ", m.addr.toString().c_str(), m.input, m.mix.axis1);
-            printInterpolator(m.mix.interp1);
+            appendf(out, "\t\tNode %s input %d: axis %d ", m.addr.toString().c_str(), m.input, m.mix.axis1);
+            appendInterpolator(out, m.mix.interp1);
             if(m.mix.axis2 != AXIS_INVALID) {
-                bb::rmt::printf(" & axis %d ", m.mix.axis2);
-                printInterpolator(m.mix.interp2);
+                appendf(out, " & axis %d ", m.mix.axis2);
+                appendInterpolator(out, m.mix.interp2);
             }
-            bb::rmt::printf(", mix type %d\n", m.mix.mixType);
+            appendf(out, ", mix type %d\n", m.mix.mixType);
         }
     }
-    for(auto& d: desc.details) bb::rmt::printf("\t%s: %s\n", d.first.c_str(), d.second.c_str());
-    if(desc.hasTransmitter) bb::rmt::printf("This protocol has a / is a transmitter.\n");
-    if(desc.hasReceiver) bb::rmt::printf("This protocol has a / is a receiver.\n");
-    if(desc.hasConfigurator) bb::rmt::printf("This protocol is a configurator.\n");
+    for(auto& d: desc.details) appendf(out, "\t%s: %s\n", d.first.c_str(), d.second.c_str());
+    if(desc.hasTransmitter) out += "This protocol has a / is a transmitter.\n";
+    if(desc.hasReceiver) out += "This protocol has a / is a receiver.\n";
+    if(desc.hasConfigurator) out += "This protocol is a configurator.\n";
+    return out;
+}
+
+void bb::rmt::printProtocolDescription(const ProtocolDescription& desc) {
+    bb::rmt::printfFinal(protocolDescriptionToString(desc).c_str()); // as is -- no format parsing, no length limit
 }
 
 void Protocol::setCommTimeoutWatchdog(float seconds, std::function<void(Protocol*,float)> commTimeoutWD) {
