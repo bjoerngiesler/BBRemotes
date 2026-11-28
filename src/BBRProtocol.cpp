@@ -195,6 +195,18 @@ bool Protocol::setRemoteParameter(const NodeDescription& node, const std::string
     return false;
 }
 
+bool Protocol::setRemoteStringParameter(const NodeDescription& node, const std::string& group, const std::string& name, const std::string& value) {
+    const std::vector<RemoteParameterGroup>& groups = remoteParameters(node.addr);
+    for(size_t g=0; g<groups.size(); g++) {
+        if(groups[g].name != group) continue;
+        for(size_t i=0; i<groups[g].parameters.size(); i++) {
+            if(groups[g].parameters[i].name == name) return setRemoteStringParameter(node, uint8_t(g), uint8_t(i), value);
+        }
+    }
+    printf("Unknown parameter %s.%s on %s (retrieve parameters first)\n", group.c_str(), name.c_str(), node.addr.toString().c_str());
+    return false;
+}
+
 bool Protocol::unpairFrom(const NodeDescription& node, bool asTransmitter, bool asReceiver, bool asConfigurator) {
     // Our role as transmitter pairs with the node's role as receiver and vice versa. Our configurator role has
     // no flag in the node's entry here; it only counts for the complete removal.

@@ -242,6 +242,9 @@ public:
     //! not a paired configurator there. On success, the cache holds the new value.
     virtual bool setRemoteParameter(const NodeDescription& node, uint8_t group, uint8_t index, double value) { return false; }
     bool setRemoteParameter(const NodeDescription& node, const std::string& group, const std::string& name, double value);
+    //! Same for string parameters.
+    virtual bool setRemoteStringParameter(const NodeDescription& node, uint8_t group, uint8_t index, const std::string& value) { return false; }
+    bool setRemoteStringParameter(const NodeDescription& node, const std::string& group, const std::string& name, const std::string& value);
     //! Ask the node to save its parameters (explicit; e.g. when the user presses "OK").
     virtual bool saveRemoteParameters(const NodeDescription& node) { return false; }
     const std::vector<RemoteParameterGroup>& remoteParameters(const NodeAddr& addr) { return remoteParameters_[addr]; }

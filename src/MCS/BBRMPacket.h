@@ -259,8 +259,10 @@ struct __attribute__ ((packed)) MConfigPacket {
 		// Parameters (see BBRParameters.h). Every request asks for one item and is answered in one packet.
 		CONFIG_GET_NUM_PARAMS           = 8,  // ParamCountPacket     group -> count of parameters in it
 		CONFIG_GET_PARAM_NAME           = 9,  // ParamNamePacket      group, index -> name
-		CONFIG_GET_PARAM_VALUE          = 10, // ParamValuePacket     group, index -> type, value
+		CONFIG_GET_PARAM_VALUE          = 10, // ParamValuePacket     group, index -> type, value (ERROR for secret parameters)
+		                                      // ParamStringPacket    strings: group, index, offset -> one chunk
 		CONFIG_SET_PARAM_VALUE          = 11, // ParamValuePacket     group, index, type, value -> OK/ERROR (configurators only)
+		                                      // ParamStringPacket    strings: one chunk per request, applied after the last
 		CONFIG_GET_NUM_PARAM_GROUPS     = 12, // CountPacket          -> number of groups
 		CONFIG_GET_PARAM_GROUP_NAME     = 13, // ParamGroupNamePacket group -> name
 		CONFIG_GET_PARAM_INFO           = 14, // ParamInfoPacket      group, index -> type, flags, min, max, step
@@ -300,13 +302,13 @@ struct __attribute__ ((packed)) MConfigPacket {
 
 	struct __attribute__ ((packed)) ParamGroupNamePacket {
 		uint8_t group;
-		FixedString<MAX_GROUP_NAME_LEN> name;   // fills the packet
+		PackedName<GROUP_NAME_BYTES> name;      // 18 chars, 6 bits each; fills the packet
 	};
 
 	struct __attribute__ ((packed)) ParamNamePacket {
 		uint8_t group;
 		uint8_t index;
-		FixedString<MAX_PARAM_NAME_LEN> name;   // fills the packet
+		PackedName<PARAM_NAME_BYTES> name;      // 17 chars, 6 bits each; fills the packet
 	};
 
 	struct __attribute__ ((packed)) ParamInfoPacket {
@@ -316,8 +318,23 @@ struct __attribute__ ((packed)) MConfigPacket {
 		bool hasMin      : 1;
 		bool hasMax      : 1;
 		bool readOnly    : 1;
-		uint8_t reserved : 2;                   // for more flags later
-		uint32_t min, max, step;                // ParameterValue::raw, in the parameter's type
+		bool secret      : 1;                   // can be set, never read
+		uint8_t reserved : 1;                   // for another flag later
+		uint32_t min, max, step;                // ParameterValue::raw, in the parameter's type; strings: max = max length
+	};
+
+	// String values travel in chunks. Every chunk carries the total length and a checksum of the whole value:
+	// readers detect a value that changed between chunks, writers' chunks are collected and the value is applied
+	// only after the last one, if the checksum matches -- a parameter never holds half a string.
+	static const uint8_t STRING_CHUNK_LEN = 9;
+	struct __attribute__ ((packed)) ParamStringPacket {
+		uint8_t group;
+		uint8_t index;
+		uint8_t type;                           // Parameter::TYPE_STRING
+		uint8_t offset;                         // of this chunk in the value
+		uint8_t totalLength;                    // of the whole value
+		uint8_t checksum;                       // of the whole value (low byte of its CRC32)
+		char data[STRING_CHUNK_LEN];            // up to 9 chars from offset, zero-padded
 	};
 
 	struct __attribute__ ((packed)) ParamValuePacket {
@@ -338,6 +355,7 @@ struct __attribute__ ((packed)) MConfigPacket {
 		ParamNamePacket paramName;
 		ParamInfoPacket paramInfo;
 		ParamValuePacket paramValue;
+		ParamStringPacket paramString;
 	} cfgPayload;
 };
 

@@ -147,24 +147,6 @@ struct __attribute__ ((packed)) MaxlenString {
     bool operator==(const String& other) const;
 };
 
-//! Fixed-size string for wire and storage structs: N chars, NUL-terminated only if shorter than N.
-//! Like MaxlenString, but with a length chosen per use (e.g. parameter names fill a packet exactly).
-template<uint8_t N> struct __attribute__ ((packed)) FixedString {
-    char buf[N];
-    void zero() { memset(buf, 0, N); }
-    FixedString& operator=(const std::string& str) {
-        zero();
-        memcpy(buf, str.data(), str.size() < N ? str.size() : N);
-        return *this;
-    }
-    operator std::string() const {
-        size_t n = 0;
-        while(n < N && buf[n] != 0) n++;
-        return std::string(buf, n);
-    }
-    static constexpr uint8_t capacity() { return N; }
-};
-
 //! Standard CRC-32 (IEEE 802.3), used for stored data.
 uint32_t crc32(const uint8_t* data, size_t len);
 

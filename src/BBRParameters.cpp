@@ -5,6 +5,14 @@
 using namespace bb;
 using namespace bb::rmt;
 
+bool bb::rmt::isValidParameterName(const std::string& name, uint8_t maxLen) {
+    if(name.empty() || name.size() > maxLen) return false;
+    for(char c: name) {
+        if(!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_')) return false;
+    }
+    return true;
+}
+
 // ------------------------------------------------------------------------------------------------
 // Parameter
 // ------------------------------------------------------------------------------------------------
@@ -14,6 +22,17 @@ Parameter::Parameter(const std::string& name, Type type,
     name_(name), type_(type), getter_(getter), setter_(setter) {
     min_.raw = max_.raw = 0;
     step_ = fromDouble(type, type == TYPE_FLOAT ? 0.1 : 1);
+}
+
+Parameter::Parameter(const std::string& name, std::function<std::string()> getter,
+                     std::function<void(const std::string&)> setter, uint8_t maxLen):
+    name_(name), type_(TYPE_STRING), stringGetter_(getter), stringSetter_(setter) {
+    if(maxLen > MAX_STRING_PARAM_LEN) maxLen = MAX_STRING_PARAM_LEN;
+    min_.raw = 0;
+    max_.i = maxLen;
+    hasMax_ = true;
+    step_.raw = 0;
+    getter_ = []{ ParameterValue v; v.raw = 0; return v; };
 }
 
 ParameterValue Parameter::fromDouble(Type type, double v) {
@@ -45,9 +64,11 @@ double Parameter::toDouble(Type type, ParameterValue v) {
     }
 }
 
-Parameter& Parameter::min(double v) { min_ = fromDouble(type_, v); hasMin_ = (type_ != TYPE_BOOL); return *this; }
-Parameter& Parameter::max(double v) { max_ = fromDouble(type_, v); hasMax_ = (type_ != TYPE_BOOL); return *this; }
-Parameter& Parameter::step(double v) { step_ = fromDouble(type_, v); return *this; }
+// Bounds and step don't apply to bools; for strings the maximum length is fixed at registration.
+Parameter& Parameter::min(double v) { if(type_ != TYPE_STRING) { min_ = fromDouble(type_, v); hasMin_ = (type_ != TYPE_BOOL); } return *this; }
+Parameter& Parameter::max(double v) { if(type_ != TYPE_STRING) { max_ = fromDouble(type_, v); hasMax_ = (type_ != TYPE_BOOL); } return *this; }
+Parameter& Parameter::step(double v) { if(type_ != TYPE_STRING) step_ = fromDouble(type_, v); return *this; }
+Parameter& Parameter::secret(bool s) { secret_ = s; return *this; }
 Parameter& Parameter::help(const std::string& h) { help_ = h; return *this; }
 Parameter& Parameter::readOnly(bool ro) { readOnly_ = ro; return *this; }
 Parameter& Parameter::onChange(std::function<void(Parameter&, Source)> cb) { changeCB_ = cb; return *this; }
@@ -57,6 +78,7 @@ int32_t Parameter::asInt() const { ParameterValue v = value(); return type_ == T
 bool Parameter::asBool() const { return toDouble(type_, value()) != 0; }
 
 bool Parameter::inBounds(ParameterValue v) const {
+    if(type_ == TYPE_STRING) return false; // strings are set with setString()
     if(type_ == TYPE_FLOAT && (isnan(v.f) || isinf(v.f))) return false;
     double d = toDouble(type_, v);
     if(hasMin_ && d < toDouble(type_, min_)) return false;
@@ -81,7 +103,20 @@ bool Parameter::set(double v, Source source) {
     return setValue(fromDouble(type_, v), source);
 }
 
+std::string Parameter::stringValue() const {
+    return (type_ == TYPE_STRING && stringGetter_) ? stringGetter_() : valueString();
+}
+
+bool Parameter::setString(const std::string& str, Source source) {
+    if(type_ != TYPE_STRING || readOnly_ || str.size() > maxLength()) return false;
+    stringSetter_(str);
+    if(changeCB_) changeCB_(*this, source);
+    if(registryCB_) registryCB_(*this, source);
+    return true;
+}
+
 bool Parameter::setFromString(const std::string& str, Source source) {
+    if(type_ == TYPE_STRING) return setString(str, source);
     if(type_ == TYPE_BOOL) {
         if(str == "true" || str == "yes" || str == "on" || str == "1") return set(1, source);
         if(str == "false" || str == "no" || str == "off" || str == "0") return set(0, source);
@@ -105,11 +140,20 @@ static std::string formatValue(Parameter::Type type, ParameterValue v) {
 }
 
 std::string Parameter::valueString() const {
+    if(type_ == TYPE_STRING) return stringGetter_ ? stringGetter_() : "";
     return formatValue(type_, value());
 }
 
 std::string Parameter::description() const {
-    std::string s = valueString();
+    std::string s = secret_ ? "****" : (type_ == TYPE_STRING ? "\"" + valueString() + "\"" : valueString());
+    if(type_ == TYPE_STRING) {
+        char buf[24];
+        snprintf(buf, sizeof(buf), " (max %d chars)", maxLength());
+        s += buf;
+        if(readOnly_) s += " (read-only)";
+        if(!help_.empty()) s += ": " + help_;
+        return s;
+    }
     if(hasMin_ || hasMax_) {
         s += " [";
         s += hasMin_ ? formatValue(type_, min_) : "-inf";
@@ -134,8 +178,8 @@ static Parameter& dummyParameter() {
 }
 
 Parameter& ParameterGroup::addParameter(std::unique_ptr<Parameter> p) {
-    if(p->name().empty() || p->name().size() > MAX_PARAM_NAME_LEN) {
-        bb::rmt::printf("Error: parameter name \"%s\" in group \"%s\" is empty or longer than %d characters -- not registered\n",
+    if(!isValidParameterName(p->name(), MAX_PARAM_NAME_LEN)) {
+        bb::rmt::printf("Error: parameter name \"%s\" in group \"%s\" must be 1..%d characters of [A-Za-z0-9_] -- not registered\n",
                         p->name().c_str(), name_.c_str(), MAX_PARAM_NAME_LEN);
         return dummyParameter();
     }
@@ -182,6 +226,16 @@ Parameter& ParameterGroup::add(const std::string& name, float& var) {
         [v]{ ParameterValue pv; pv.f = *v; return pv; }, [v](ParameterValue pv){ *v = pv.f; })));
 }
 
+Parameter& ParameterGroup::add(const std::string& name, std::string& var, uint8_t maxLen) {
+    std::string* v = &var;
+    return addParameter(std::unique_ptr<Parameter>(new Parameter(name, [v]{ return *v; }, [v](const std::string& s){ *v = s; }, maxLen)));
+}
+
+Parameter& ParameterGroup::addString(const std::string& name, std::function<std::string()> get,
+                                     std::function<void(const std::string&)> set, uint8_t maxLen) {
+    return addParameter(std::unique_ptr<Parameter>(new Parameter(name, get, set, maxLen)));
+}
+
 Parameter& ParameterGroup::addBool(const std::string& name, std::function<bool()> get, std::function<void(bool)> set) {
     return addParameter(std::unique_ptr<Parameter>(new Parameter(name, Parameter::TYPE_BOOL,
         [get]{ ParameterValue pv; pv.i = get() ? 1 : 0; return pv; }, [set](ParameterValue pv){ set(pv.i != 0); })));
@@ -214,8 +268,8 @@ ParameterRegistry& ParameterRegistry::global() {
 ParameterGroup& ParameterRegistry::group(const std::string& name) {
     ParameterGroup* g = findGroup(name);
     if(g != nullptr) return *g;
-    if(name.empty() || name.size() > MAX_GROUP_NAME_LEN || groups_.size() >= 255) {
-        bb::rmt::printf("Error: parameter group \"%s\" is empty, longer than %d characters, or there are too many groups -- not created\n",
+    if(!isValidParameterName(name, MAX_GROUP_NAME_LEN) || groups_.size() >= 255) {
+        bb::rmt::printf("Error: parameter group \"%s\" must be 1..%d characters of [A-Za-z0-9_] (or there are too many groups) -- not created\n",
                         name.c_str(), MAX_GROUP_NAME_LEN);
         static ParameterGroup dummy("<invalid>", nullptr);
         return dummy;
@@ -235,8 +289,9 @@ Parameter* ParameterRegistry::find(const std::string& group, const std::string& 
 }
 
 // Stored format per group: header, records, CRC32 over both. Records are matched by name on load.
+// Record: packed name, type, length, then `length` bytes (4 for numbers: ParameterValue::raw; strings: chars).
 static const uint32_t PARAM_STORAGE_MAGIC = 0x50524242; // "BBRP"
-static const uint8_t PARAM_STORAGE_VERSION = 1;
+static const uint8_t PARAM_STORAGE_VERSION = 2;
 
 struct __attribute__ ((packed)) ParamStorageHeader {
     uint32_t magic;
@@ -244,13 +299,18 @@ struct __attribute__ ((packed)) ParamStorageHeader {
     uint8_t count;
 };
 
-struct __attribute__ ((packed)) ParamStorageRecord {
-    FixedString<MAX_PARAM_NAME_LEN> name;
+struct __attribute__ ((packed)) ParamStorageRecordHeader {
+    PackedName<PARAM_NAME_BYTES> name;
     uint8_t type;
-    uint32_t value;
+    uint8_t length;
 };
 
-static const size_t PARAM_STORAGE_MAX_SIZE = sizeof(ParamStorageHeader) + 255 * sizeof(ParamStorageRecord) + sizeof(uint32_t);
+static const size_t PARAM_STORAGE_MAX_SIZE = sizeof(ParamStorageHeader) +
+    255 * (sizeof(ParamStorageRecordHeader) + MAX_STRING_PARAM_LEN) + sizeof(uint32_t);
+
+static void appendBytes(std::vector<uint8_t>& buf, const void* data, size_t len) {
+    buf.insert(buf.end(), (const uint8_t*)data, (const uint8_t*)data + len);
+}
 
 bool ParameterRegistry::save() {
     if(writeFn_ == nullptr) {
@@ -259,20 +319,29 @@ bool ParameterRegistry::save() {
     }
     bool ok = true;
     for(auto& g: groups_) {
-        std::vector<uint8_t> buf(sizeof(ParamStorageHeader) + g->numParameters() * sizeof(ParamStorageRecord) + sizeof(uint32_t));
+        std::vector<uint8_t> buf;
         ParamStorageHeader h = {PARAM_STORAGE_MAGIC, PARAM_STORAGE_VERSION, g->numParameters()};
-        memcpy(buf.data(), &h, sizeof(h));
+        appendBytes(buf, &h, sizeof(h));
         for(uint8_t i=0; i<g->numParameters(); i++) {
             Parameter* p = g->parameterAt(i);
-            ParamStorageRecord r;
+            ParamStorageRecordHeader r;
             r.name = p->name();
             r.type = p->type();
-            r.value = p->value().raw;
-            memcpy(buf.data() + sizeof(h) + i * sizeof(r), &r, sizeof(r));
+            if(p->type() == Parameter::TYPE_STRING) {
+                std::string v = p->stringValue();
+                r.length = uint8_t(v.size());
+                appendBytes(buf, &r, sizeof(r));
+                appendBytes(buf, v.data(), v.size());
+            } else {
+                uint32_t raw = p->value().raw;
+                r.length = sizeof(raw);
+                appendBytes(buf, &r, sizeof(r));
+                appendBytes(buf, &raw, sizeof(raw));
+            }
         }
-        uint32_t crc = crc32(buf.data(), buf.size() - sizeof(uint32_t));
-        memcpy(buf.data() + buf.size() - sizeof(uint32_t), &crc, sizeof(crc));
-        if(!writeFn_(g->name(), buf.data(), buf.size())) {
+        uint32_t crc = crc32(buf.data(), buf.size());
+        appendBytes(buf, &crc, sizeof(crc));
+        if(!writeFn_(storageKey(g->name()), buf.data(), buf.size())) {
             bb::rmt::printf("Error: could not save parameter group \"%s\"\n", g->name().c_str());
             ok = false;
         }
@@ -287,29 +356,46 @@ bool ParameterRegistry::load(bool notify) {
     }
     std::vector<uint8_t> buf(PARAM_STORAGE_MAX_SIZE);
     for(auto& g: groups_) {
-        int n = readFn_(g->name(), buf.data(), buf.size());
+        int n = readFn_(storageKey(g->name()), buf.data(), buf.size());
         if(n < 0) continue; // never saved
         ParamStorageHeader h;
-        if(n < int(sizeof(h) + sizeof(uint32_t))) {
+        uint32_t crc;
+        if(n < int(sizeof(h) + sizeof(crc))) {
             bb::rmt::printf("Warning: stored parameter group \"%s\" too short, ignored\n", g->name().c_str());
             continue;
         }
         memcpy(&h, buf.data(), sizeof(h));
-        size_t expected = sizeof(h) + h.count * sizeof(ParamStorageRecord) + sizeof(uint32_t);
-        uint32_t crc;
-        memcpy(&crc, buf.data() + n - sizeof(uint32_t), sizeof(crc));
-        if(h.magic != PARAM_STORAGE_MAGIC || h.version != PARAM_STORAGE_VERSION || size_t(n) != expected ||
-           crc != crc32(buf.data(), n - sizeof(uint32_t))) {
-            bb::rmt::printf("Warning: stored parameter group \"%s\" invalid (magic, version, size or CRC), ignored\n", g->name().c_str());
+        memcpy(&crc, buf.data() + n - sizeof(crc), sizeof(crc));
+        size_t end = n - sizeof(crc);
+        if(h.magic != PARAM_STORAGE_MAGIC || h.version != PARAM_STORAGE_VERSION || crc != crc32(buf.data(), end)) {
+            bb::rmt::printf("Warning: stored parameter group \"%s\" invalid (magic, version or CRC), ignored\n", g->name().c_str());
             continue;
         }
+        size_t pos = sizeof(h);
         for(uint8_t i=0; i<h.count; i++) {
-            ParamStorageRecord r;
-            memcpy(&r, buf.data() + sizeof(h) + i * sizeof(r), sizeof(r));
+            ParamStorageRecordHeader r;
+            if(pos + sizeof(r) > end) break;
+            memcpy(&r, buf.data() + pos, sizeof(r));
+            pos += sizeof(r);
+            if(pos + r.length > end) break;
+            const uint8_t* data = buf.data() + pos;
+            pos += r.length;
+
             Parameter* p = g->find(std::string(r.name));
             if(p == nullptr || p->type() != r.type) continue; // removed or changed type: keep the default
+            if(p->type() == Parameter::TYPE_STRING) {
+                std::string v((const char*)data, r.length);
+                if(v.size() > p->maxLength()) {
+                    bb::rmt::printf("Warning: stored value of %s.%s is too long, keeping the default\n", g->name().c_str(), p->name().c_str());
+                    continue;
+                }
+                if(notify && !p->isReadOnly()) p->setString(v, Parameter::SOURCE_LOCAL);
+                else p->assignStringSilently(v);
+                continue;
+            }
+            if(r.length != sizeof(uint32_t)) continue;
             ParameterValue v;
-            v.raw = r.value;
+            memcpy(&v.raw, data, sizeof(v.raw));
             if(!p->inBounds(v)) {
                 bb::rmt::printf("Warning: stored value of %s.%s is out of bounds, keeping %s\n",
                                 g->name().c_str(), p->name().c_str(), p->valueString().c_str());
@@ -320,6 +406,13 @@ bool ParameterRegistry::load(bool notify) {
         }
     }
     return true;
+}
+
+std::string ParameterRegistry::storageKey(const std::string& groupName) {
+    if(groupName.size() <= 15) return groupName;
+    char hex[9];
+    snprintf(hex, sizeof(hex), "%08lx", (unsigned long)crc32((const uint8_t*)groupName.data(), groupName.size()));
+    return groupName.substr(0, 7) + hex;
 }
 
 std::string ParameterRegistry::toString() const {

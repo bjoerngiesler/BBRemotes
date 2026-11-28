@@ -227,6 +227,7 @@ bool MProtocol::handleParameterRequest(const NodeAddr& addr, MConfigPacket& pack
 		i.hasMin = p->hasMin();
 		i.hasMax = p->hasMax();
 		i.readOnly = p->isReadOnly();
+		i.secret = p->isSecret();
 		i.reserved = 0;
 		i.min = p->minValue().raw;
 		i.max = p->maxValue().raw;
@@ -240,11 +241,13 @@ bool MProtocol::handleParameterRequest(const NodeAddr& addr, MConfigPacket& pack
 		ParameterGroup* g = reg->groupAt(v.group);
 		Parameter* p = g ? g->parameterAt(v.index) : nullptr;
 		if(p == nullptr) return false;
+		if(packet.type == MConfigPacket::CONFIG_SET_PARAM_VALUE && !isPairedAsConfigurator(addr)) {
+			printf("Rejecting parameter change from %s: not a paired configurator\n", addr.toString().c_str());
+			return false;
+		}
+		if(packet.type == MConfigPacket::CONFIG_GET_PARAM_VALUE && p->isSecret()) return false; // never leaves the node
+		if(p->type() == Parameter::TYPE_STRING) return handleStringRequest(addr, packet, *g, *p);
 		if(packet.type == MConfigPacket::CONFIG_SET_PARAM_VALUE) {
-			if(!isPairedAsConfigurator(addr)) {
-				printf("Rejecting parameter change from %s: not a paired configurator\n", addr.toString().c_str());
-				return false;
-			}
 			if(v.type != p->type()) return false;
 			ParameterValue nv;
 			nv.raw = v.value;
@@ -266,6 +269,115 @@ bool MProtocol::handleParameterRequest(const NodeAddr& addr, MConfigPacket& pack
 	default:
 		return false;
 	}
+}
+
+static uint8_t stringChecksum(const std::string& s) {
+	return uint8_t(crc32((const uint8_t*)s.data(), s.size()) & 0xff);
+}
+
+bool MProtocol::handleStringRequest(const NodeAddr& addr, MConfigPacket& packet, ParameterGroup& g, Parameter& p) {
+	MConfigPacket::ParamStringPacket& s = packet.cfgPayload.paramString;
+	const uint8_t CHUNK = MConfigPacket::STRING_CHUNK_LEN;
+
+	if(packet.type == MConfigPacket::CONFIG_GET_PARAM_VALUE) {
+		std::string v = p.stringValue();
+		if(s.offset > v.size()) return false;
+		s.type = Parameter::TYPE_STRING;
+		s.totalLength = uint8_t(v.size());
+		s.checksum = stringChecksum(v);
+		memset(s.data, 0, CHUNK);
+		size_t n = v.size() - s.offset < CHUNK ? v.size() - s.offset : CHUNK;
+		memcpy(s.data, v.data() + s.offset, n);
+		return true;
+	}
+
+	// SET: collect chunks in order; a repeated chunk (lost reply) is acknowledged again without effect.
+	if(s.type != Parameter::TYPE_STRING || p.isReadOnly() || s.totalLength > p.maxLength() || s.offset > s.totalLength) return false;
+	StringStaging& st = stringStaging_[uint16_t(s.group) << 8 | s.index];
+	bool sameValue = st.totalLength == s.totalLength && st.checksum == s.checksum;
+	// An applied value only counts as "repeated" while the parameter still holds it -- if the node changed it
+	// meanwhile, the same value sent again is a new change.
+	if(st.applied && p.stringValue() != st.buf) sameValue = false;
+	if(s.offset == 0 && !(sameValue && (st.applied || !st.buf.empty()))) {
+		st = StringStaging();               // start of a new value
+		st.totalLength = s.totalLength;
+		st.checksum = s.checksum;
+	}
+	if(!sameValue && s.offset != 0) return false;                 // chunk of a value we didn't see start
+	if(s.offset < st.buf.size() || st.applied) return true;      // repeat
+	if(s.offset > st.buf.size()) return false;                    // gap: a chunk is missing
+	size_t n = st.totalLength - s.offset < CHUNK ? st.totalLength - s.offset : CHUNK;
+	st.buf.append(s.data, n);
+	if(st.buf.size() < st.totalLength) return true;              // more to come
+
+	if(stringChecksum(st.buf) != st.checksum) { st = StringStaging(); return false; }
+	if(!p.setString(st.buf, Parameter::SOURCE_NETWORK)) { st = StringStaging(); return false; }
+	st.applied = true;
+	printf("Parameter %s.%s set by %s\n", g.name().c_str(), p.name().c_str(), addr.toString().c_str());
+	return true;
+}
+
+bool MProtocol::readRemoteString(const NodeAddr& addr, uint8_t group, uint8_t index, std::string& value) {
+	const uint8_t CHUNK = MConfigPacket::STRING_CHUNK_LEN;
+	for(int attempt=0; attempt<3; attempt++) {
+		std::string v;
+		uint8_t total = 0, checksum = 0;
+		bool consistent = true;
+		for(uint8_t off=0; consistent; off += CHUNK) {
+			MConfigPacket req = {}, rep = {};
+			req.type = MConfigPacket::CONFIG_GET_PARAM_VALUE;
+			req.cfgPayload.paramString.group = group;
+			req.cfgPayload.paramString.index = index;
+			req.cfgPayload.paramString.type = Parameter::TYPE_STRING;
+			req.cfgPayload.paramString.offset = off;
+			if(!configRequest(addr, req, [group, index, off](const MConfigPacket& c) {
+				return c.cfgPayload.paramString.group == group && c.cfgPayload.paramString.index == index &&
+				       c.cfgPayload.paramString.offset == off; }, rep)) return false;
+			const MConfigPacket::ParamStringPacket& s = rep.cfgPayload.paramString;
+			if(off == 0) { total = s.totalLength; checksum = s.checksum; }
+			else if(s.totalLength != total || s.checksum != checksum) { consistent = false; break; } // changed meanwhile
+			size_t n = total - off < CHUNK ? total - off : CHUNK;
+			v.append(s.data, n);
+			if(v.size() >= total) break;
+		}
+		if(consistent && v.size() == total && stringChecksum(v) == checksum) { value = v; return true; }
+	}
+	printf("String parameter %d/%d on %s kept changing while reading it\n", group, index, addr.toString().c_str());
+	return false;
+}
+
+bool MProtocol::setRemoteStringParameter(const NodeDescription& node, uint8_t group, uint8_t index, const std::string& value) {
+	const uint8_t CHUNK = MConfigPacket::STRING_CHUNK_LEN;
+	std::vector<RemoteParameterGroup>& groups = remoteParameters_[node.addr];
+	if(group >= groups.size() || index >= groups[group].parameters.size()) {
+		printf("Unknown parameter %d/%d on %s (retrieve parameters first)\n", group, index, node.addr.toString().c_str());
+		return false;
+	}
+	RemoteParameter& p = groups[group].parameters[index];
+	if(p.type != Parameter::TYPE_STRING || value.size() > p.maxLength()) return false;
+
+	uint8_t checksum = stringChecksum(value);
+	uint8_t off = 0;
+	do {
+		MConfigPacket req = {}, rep = {};
+		req.type = MConfigPacket::CONFIG_SET_PARAM_VALUE;
+		MConfigPacket::ParamStringPacket& s = req.cfgPayload.paramString;
+		s.group = group;
+		s.index = index;
+		s.type = Parameter::TYPE_STRING;
+		s.offset = off;
+		s.totalLength = uint8_t(value.size());
+		s.checksum = checksum;
+		size_t n = value.size() - off < CHUNK ? value.size() - off : CHUNK;
+		memcpy(s.data, value.data() + off, n);
+		if(!configRequest(node.addr, req, [group, index, off](const MConfigPacket& c) {
+			return c.cfgPayload.paramString.group == group && c.cfgPayload.paramString.index == index &&
+			       c.cfgPayload.paramString.offset == off; }, rep)) return false;
+		off += CHUNK;
+	} while(off < value.size());
+
+	if(!p.secret) p.stringValue = value;
+	return true;
 }
 
 bool MProtocol::configRequest(const NodeAddr& addr, const MConfigPacket& request,
@@ -338,16 +450,23 @@ bool MProtocol::retrieveParameters(const NodeDescription& node) {
 			p.hasMin = rep.cfgPayload.paramInfo.hasMin;
 			p.hasMax = rep.cfgPayload.paramInfo.hasMax;
 			p.readOnly = rep.cfgPayload.paramInfo.readOnly;
+			p.secret = rep.cfgPayload.paramInfo.secret;
 			p.min.raw = rep.cfgPayload.paramInfo.min;
 			p.max.raw = rep.cfgPayload.paramInfo.max;
 			p.step.raw = rep.cfgPayload.paramInfo.step;
 
-			req = {};
-			req.type = MConfigPacket::CONFIG_GET_PARAM_VALUE;
-			req.cfgPayload.paramValue.group = g;
-			req.cfgPayload.paramValue.index = i;
-			if(!configRequest(addr, req, [same](const MConfigPacket& c) { return same(c.cfgPayload.paramValue.group, c.cfgPayload.paramValue.index); }, rep)) return false;
-			p.value.raw = rep.cfgPayload.paramValue.value;
+			if(p.secret) {
+				// can't be read
+			} else if(p.type == Parameter::TYPE_STRING) {
+				if(!readRemoteString(addr, g, i, p.stringValue)) return false;
+			} else {
+				req = {};
+				req.type = MConfigPacket::CONFIG_GET_PARAM_VALUE;
+				req.cfgPayload.paramValue.group = g;
+				req.cfgPayload.paramValue.index = i;
+				if(!configRequest(addr, req, [same](const MConfigPacket& c) { return same(c.cfgPayload.paramValue.group, c.cfgPayload.paramValue.index); }, rep)) return false;
+				p.value.raw = rep.cfgPayload.paramValue.value;
+			}
 
 			group.parameters.push_back(p);
 		}
@@ -362,6 +481,12 @@ bool MProtocol::retrieveParameterValues(const NodeDescription& node) {
 	std::vector<RemoteParameterGroup>& groups = remoteParameters_[node.addr];
 	for(size_t g=0; g<groups.size(); g++) {
 		for(size_t i=0; i<groups[g].parameters.size(); i++) {
+			RemoteParameter& rp = groups[g].parameters[i];
+			if(rp.secret) continue;
+			if(rp.type == Parameter::TYPE_STRING) {
+				if(!readRemoteString(node.addr, g, i, rp.stringValue)) return false;
+				continue;
+			}
 			MConfigPacket req = {}, rep = {};
 			req.type = MConfigPacket::CONFIG_GET_PARAM_VALUE;
 			req.cfgPayload.paramValue.group = g;
@@ -382,6 +507,10 @@ bool MProtocol::setRemoteParameter(const NodeDescription& node, uint8_t group, u
 		return false;
 	}
 	RemoteParameter& p = groups[group].parameters[index];
+	if(p.type == Parameter::TYPE_STRING) {
+		printf("%s is a string parameter, use setRemoteStringParameter()\n", p.name.c_str());
+		return false;
+	}
 
 	MConfigPacket req = {}, rep = {};
 	req.type = MConfigPacket::CONFIG_SET_PARAM_VALUE;
