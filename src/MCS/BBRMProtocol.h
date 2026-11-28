@@ -80,12 +80,24 @@ public:
     //! Decodes the protocol-specific bytes of a stored Monaco protocol into `details`, without an instance.
     static void describeStored(const uint8_t* protocolSpecific, std::vector<std::pair<std::string,std::string>>& details);
 
+    virtual bool retrieveParameters(const NodeDescription& node) override;
+    virtual bool retrieveParameterValues(const NodeDescription& node) override;
+    using Protocol::setRemoteParameter;
+    virtual bool setRemoteParameter(const NodeDescription& node, uint8_t group, uint8_t index, double value) override;
+    virtual bool saveRemoteParameters(const NodeDescription& node) override;
+
     using Protocol::sendMixes;
     virtual bool sendMixes(const NodeDescription& descr) override;
 
 
 protected:
     bool isPairedAsConfigurator(const NodeAddr& addr);
+    //! Answers a parameter request (server side). Returns false for an ERROR reply.
+    bool handleParameterRequest(const NodeAddr& addr, MConfigPacket& packet);
+    //! Sends a config request and waits for the reply of the same type for which `isReply` holds; retries on
+    //! timeout. Returns true for REPLY_OK, false for REPLY_ERROR (no retry) or if every try timed out.
+    bool configRequest(const NodeAddr& addr, const MConfigPacket& request,
+                       std::function<bool(const MConfigPacket&)> isReply, MConfigPacket& reply);
 
     std::function<void(const NodeAddr&, const MPacket&)> packetReceivedCB_;
     std::function<void(const NodeAddr&, const MPairingPacket&)> nodeCameAliveCB_;

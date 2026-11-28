@@ -139,6 +139,11 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 }
 
 bool MProtocol::incomingConfigPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, MConfigPacket& packet) {
+	// Parameters: anyone paired may read, only configurators may set or save (checked in the handler).
+	if(packet.type >= MConfigPacket::CONFIG_GET_NUM_PARAMS && packet.type <= MConfigPacket::CONFIG_SAVE_PARAMS) {
+		return handleParameterRequest(addr, packet);
+	}
+
 	if(!isPairedAsConfigurator(addr)) {
 		printf("Warning: Shouldn't accept config packets from %s because it's not a configurator\n", addr.toString().c_str());
 		//return false;
@@ -180,6 +185,220 @@ bool MProtocol::incomingConfigPacket(const NodeAddr& addr, MPacket::PacketSource
 	}
 
 	return false;
+}
+
+bool MProtocol::handleParameterRequest(const NodeAddr& addr, MConfigPacket& packet) {
+	ParameterRegistry* reg = parameterRegistry_;
+	if(reg == nullptr) return false;
+
+	switch(packet.type) {
+	case MConfigPacket::CONFIG_GET_NUM_PARAM_GROUPS:
+		packet.cfgPayload.count.count = reg->numGroups();
+		return true;
+
+	case MConfigPacket::CONFIG_GET_PARAM_GROUP_NAME: {
+		ParameterGroup* g = reg->groupAt(packet.cfgPayload.paramGroupName.group);
+		if(g == nullptr) return false;
+		packet.cfgPayload.paramGroupName.name = g->name();
+		return true;
+	}
+
+	case MConfigPacket::CONFIG_GET_NUM_PARAMS: {
+		ParameterGroup* g = reg->groupAt(packet.cfgPayload.paramCount.group);
+		if(g == nullptr) return false;
+		packet.cfgPayload.paramCount.count = g->numParameters();
+		return true;
+	}
+
+	case MConfigPacket::CONFIG_GET_PARAM_NAME: {
+		ParameterGroup* g = reg->groupAt(packet.cfgPayload.paramName.group);
+		Parameter* p = g ? g->parameterAt(packet.cfgPayload.paramName.index) : nullptr;
+		if(p == nullptr) return false;
+		packet.cfgPayload.paramName.name = p->name();
+		return true;
+	}
+
+	case MConfigPacket::CONFIG_GET_PARAM_INFO: {
+		MConfigPacket::ParamInfoPacket& i = packet.cfgPayload.paramInfo;
+		ParameterGroup* g = reg->groupAt(i.group);
+		Parameter* p = g ? g->parameterAt(i.index) : nullptr;
+		if(p == nullptr) return false;
+		i.type = p->type();
+		i.hasMin = p->hasMin();
+		i.hasMax = p->hasMax();
+		i.readOnly = p->isReadOnly();
+		i.reserved = 0;
+		i.min = p->minValue().raw;
+		i.max = p->maxValue().raw;
+		i.step = p->stepValue().raw;
+		return true;
+	}
+
+	case MConfigPacket::CONFIG_GET_PARAM_VALUE:
+	case MConfigPacket::CONFIG_SET_PARAM_VALUE: {
+		MConfigPacket::ParamValuePacket& v = packet.cfgPayload.paramValue;
+		ParameterGroup* g = reg->groupAt(v.group);
+		Parameter* p = g ? g->parameterAt(v.index) : nullptr;
+		if(p == nullptr) return false;
+		if(packet.type == MConfigPacket::CONFIG_SET_PARAM_VALUE) {
+			if(!isPairedAsConfigurator(addr)) {
+				printf("Rejecting parameter change from %s: not a paired configurator\n", addr.toString().c_str());
+				return false;
+			}
+			if(v.type != p->type()) return false;
+			ParameterValue nv;
+			nv.raw = v.value;
+			if(!p->setValue(nv, Parameter::SOURCE_NETWORK)) return false; // read-only or out of bounds
+			printf("Parameter %s.%s set to %s by %s\n", g->name().c_str(), p->name().c_str(), p->valueString().c_str(), addr.toString().c_str());
+		}
+		v.type = p->type();
+		v.value = p->value().raw;
+		return true;
+	}
+
+	case MConfigPacket::CONFIG_SAVE_PARAMS:
+		if(!isPairedAsConfigurator(addr)) {
+			printf("Rejecting parameter save from %s: not a paired configurator\n", addr.toString().c_str());
+			return false;
+		}
+		return reg->save();
+
+	default:
+		return false;
+	}
+}
+
+bool MProtocol::configRequest(const NodeAddr& addr, const MConfigPacket& request,
+                              std::function<bool(const MConfigPacket&)> isReply, MConfigPacket& reply) {
+	MPacket packet;
+	packet.source = source_;
+	packet.type = MPacket::PACKET_TYPE_CONFIG;
+	packet.payload.config = request;
+	packet.payload.config.reply = MConfigPacket::CONFIG_TRANSMIT_REPLY;
+	MConfigPacket::ConfigType type = request.type;
+
+	std::function<bool(const MPacket&, const NodeAddr&)> fn = [addr, type, isReply](const MPacket& p, const NodeAddr& a) {
+		return a == addr && p.type == MPacket::PACKET_TYPE_CONFIG && p.payload.config.type == type &&
+		       (p.payload.config.reply == MConfigPacket::CONFIG_REPLY_OK || p.payload.config.reply == MConfigPacket::CONFIG_REPLY_ERROR) &&
+		       isReply(p.payload.config);
+	};
+	for(int attempt=0; attempt<3; attempt++) { // requests are idempotent, so a lost reply can simply be retried
+		sendPacket(addr, packet);
+		MPacket replyPacket;
+		NodeAddr replyAddr;
+		if(waitForPacket(fn, replyAddr, replyPacket, true, 0.3)) {
+			reply = replyPacket.payload.config;
+			return reply.reply == MConfigPacket::CONFIG_REPLY_OK;
+		}
+	}
+	printf("No reply from %s to config request %d\n", addr.toString().c_str(), type);
+	return false;
+}
+
+bool MProtocol::retrieveParameters(const NodeDescription& node) {
+	const NodeAddr& addr = node.addr;
+	MConfigPacket req = {}, rep = {};
+	std::vector<RemoteParameterGroup> groups;
+
+	req.type = MConfigPacket::CONFIG_GET_NUM_PARAM_GROUPS;
+	if(!configRequest(addr, req, [](const MConfigPacket&) { return true; }, rep)) return false;
+	uint8_t numGroups = rep.cfgPayload.count.count;
+
+	for(uint8_t g=0; g<numGroups; g++) {
+		RemoteParameterGroup group;
+		req = {};
+		req.type = MConfigPacket::CONFIG_GET_PARAM_GROUP_NAME;
+		req.cfgPayload.paramGroupName.group = g;
+		if(!configRequest(addr, req, [g](const MConfigPacket& c) { return c.cfgPayload.paramGroupName.group == g; }, rep)) return false;
+		group.name = rep.cfgPayload.paramGroupName.name;
+
+		req = {};
+		req.type = MConfigPacket::CONFIG_GET_NUM_PARAMS;
+		req.cfgPayload.paramCount.group = g;
+		if(!configRequest(addr, req, [g](const MConfigPacket& c) { return c.cfgPayload.paramCount.group == g; }, rep)) return false;
+		uint8_t numParams = rep.cfgPayload.paramCount.count;
+
+		for(uint8_t i=0; i<numParams; i++) {
+			RemoteParameter p;
+			auto same = [g, i](uint8_t rg, uint8_t ri) { return rg == g && ri == i; };
+
+			req = {};
+			req.type = MConfigPacket::CONFIG_GET_PARAM_NAME;
+			req.cfgPayload.paramName.group = g;
+			req.cfgPayload.paramName.index = i;
+			if(!configRequest(addr, req, [same](const MConfigPacket& c) { return same(c.cfgPayload.paramName.group, c.cfgPayload.paramName.index); }, rep)) return false;
+			p.name = rep.cfgPayload.paramName.name;
+
+			req = {};
+			req.type = MConfigPacket::CONFIG_GET_PARAM_INFO;
+			req.cfgPayload.paramInfo.group = g;
+			req.cfgPayload.paramInfo.index = i;
+			if(!configRequest(addr, req, [same](const MConfigPacket& c) { return same(c.cfgPayload.paramInfo.group, c.cfgPayload.paramInfo.index); }, rep)) return false;
+			p.type = (Parameter::Type)rep.cfgPayload.paramInfo.type;
+			p.hasMin = rep.cfgPayload.paramInfo.hasMin;
+			p.hasMax = rep.cfgPayload.paramInfo.hasMax;
+			p.readOnly = rep.cfgPayload.paramInfo.readOnly;
+			p.min.raw = rep.cfgPayload.paramInfo.min;
+			p.max.raw = rep.cfgPayload.paramInfo.max;
+			p.step.raw = rep.cfgPayload.paramInfo.step;
+
+			req = {};
+			req.type = MConfigPacket::CONFIG_GET_PARAM_VALUE;
+			req.cfgPayload.paramValue.group = g;
+			req.cfgPayload.paramValue.index = i;
+			if(!configRequest(addr, req, [same](const MConfigPacket& c) { return same(c.cfgPayload.paramValue.group, c.cfgPayload.paramValue.index); }, rep)) return false;
+			p.value.raw = rep.cfgPayload.paramValue.value;
+
+			group.parameters.push_back(p);
+		}
+		groups.push_back(group);
+	}
+
+	remoteParameters_[addr] = groups; // only replace the cache after a complete retrieval
+	return true;
+}
+
+bool MProtocol::retrieveParameterValues(const NodeDescription& node) {
+	std::vector<RemoteParameterGroup>& groups = remoteParameters_[node.addr];
+	for(size_t g=0; g<groups.size(); g++) {
+		for(size_t i=0; i<groups[g].parameters.size(); i++) {
+			MConfigPacket req = {}, rep = {};
+			req.type = MConfigPacket::CONFIG_GET_PARAM_VALUE;
+			req.cfgPayload.paramValue.group = g;
+			req.cfgPayload.paramValue.index = i;
+			uint8_t gg = g, ii = i;
+			if(!configRequest(node.addr, req, [gg, ii](const MConfigPacket& c) {
+				return c.cfgPayload.paramValue.group == gg && c.cfgPayload.paramValue.index == ii; }, rep)) return false;
+			groups[g].parameters[i].value.raw = rep.cfgPayload.paramValue.value;
+		}
+	}
+	return true;
+}
+
+bool MProtocol::setRemoteParameter(const NodeDescription& node, uint8_t group, uint8_t index, double value) {
+	std::vector<RemoteParameterGroup>& groups = remoteParameters_[node.addr];
+	if(group >= groups.size() || index >= groups[group].parameters.size()) {
+		printf("Unknown parameter %d/%d on %s (retrieve parameters first)\n", group, index, node.addr.toString().c_str());
+		return false;
+	}
+	RemoteParameter& p = groups[group].parameters[index];
+
+	MConfigPacket req = {}, rep = {};
+	req.type = MConfigPacket::CONFIG_SET_PARAM_VALUE;
+	req.cfgPayload.paramValue.group = group;
+	req.cfgPayload.paramValue.index = index;
+	req.cfgPayload.paramValue.type = p.type;
+	req.cfgPayload.paramValue.value = Parameter::fromDouble(p.type, value).raw;
+	if(!configRequest(node.addr, req, [group, index](const MConfigPacket& c) {
+		return c.cfgPayload.paramValue.group == group && c.cfgPayload.paramValue.index == index; }, rep)) return false;
+	p.value.raw = rep.cfgPayload.paramValue.value; // the value the node actually has now
+	return true;
+}
+
+bool MProtocol::saveRemoteParameters(const NodeDescription& node) {
+	MConfigPacket req = {}, rep = {};
+	req.type = MConfigPacket::CONFIG_SAVE_PARAMS;
+	return configRequest(node.addr, req, [](const MConfigPacket&) { return true; }, rep);
 }
 
 bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, const MPairingPacket& packet) {
