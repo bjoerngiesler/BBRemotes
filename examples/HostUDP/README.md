@@ -7,7 +7,7 @@ Two small programs that run BBRemotes on macOS or Linux, without Arduino and wit
 
 They use the real protocol code (discovery, pairing, control, telemetry, mixes) over the `MUDPProtocol` transport, so they are useful for trying out protocol changes and for testing without remotes or droids.
 
-- `udp_simbridge`: SimBridge without the ESP32. A receiver named "SimBridge" with D-O's inputs and default mixes (like `examples/SimBridge`) that serves the browser simulations (D-O, BB-8: button "Network remote") over a WebSocket on `ws://localhost:7702`, with the same text lines as SimBridge's USB serial: `BBR vel=... turn=...` to the simulation, `TEL speed=... heading=...` back to the remote. Any WebSocket client can connect, e.g. an automation script. It uses the LAN interface by default (the remote is a real device); `BBR_UDP_IF=<ip>` picks one.
+- `udp_simbridge`: SimBridge without the ESP32. A receiver named "SimBridge" with D-O's inputs and default mixes (like `examples/SimBridge`) that serves the browser simulations (D-O, BB-8: button "Network remote") over a WebSocket on `ws://localhost:7702`, with the same text lines as SimBridge's USB serial: `AX L JoyH=... JoyV=...` (the raw axes of each packet, labelled with NewRemote's axis names, for working on mappings) and `BBR turn=... vel=...` (all inputs after mixing) to the simulation, `TEL speed=... heading=...` back to the remote. Formats and the input/mix table are in `../SimBridge/src/SimBridgeCore.h`, shared with the ESP32 SimBridge. Any WebSocket client can connect, e.g. an automation script. It uses the LAN interface by default (the remote is a real device); `BBR_UDP_IF=<ip>` picks one.
 
 ## Build and run
 

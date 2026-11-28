@@ -6,8 +6,9 @@
   set up for D-O works unchanged. Remotes pair with it as "SimBridge". It speaks the same line protocol
   as SimBridge, over WebSocket text messages on ws://localhost:7702 instead of USB serial:
 
-    bridge -> sim:   BBR vel=0.123 turn=-0.050 headP=0.000 headR=0.010 headH=-0.200 nod=0.000 drvVel=0 drvPos=0
-                     BBR timeout
+    bridge -> sim:   AX L JoyH=0.000 JoyV=0.512 ...              raw axes of each packet (for mappings)
+                     BBR turn=-0.050 vel=0.123 headP=0.000 ...   all inputs after mixing
+                     BBR timeout                                 (formats: ../SimBridge/src/SimBridgeCore.h)
     sim -> bridge:   TEL speed=0.42 pitch=-3.1 roll=0 heading=271.5 mode=1 [batt=11.8]
 
   Any number of WebSocket clients (simulation pages, scripts) can connect; all get the BBR lines, and
@@ -20,6 +21,7 @@
   permission.
 */
 #include <LibBBRemotes.h>
+#include "../SimBridge/src/SimBridgeCore.h"
 
 #include <sys/socket.h>
 #include <netinet/in.h>
@@ -200,34 +202,14 @@ static void wsStep() {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Receiver: same inputs and mixes as examples/SimBridge (NewDODroid's defaults, head roll/heading inverted)
+// Receiver: inputs, mixes and line formats shared with examples/SimBridge (SimBridgeCore.h)
 // ------------------------------------------------------------------------------------------------
 
 static MUDPProtocol protocol;
 
-static float turn = 0, vel = 0, headP = 0, headR = 0, headH = 0, nod = 0, vol = 0;
-static float drvVel = 0, drvPos = 0, headAnneal = 0, playGreet = 0, playHappy = 0, playSad = 0;
-static float twitch1 = 0, twitch2 = 0, twitch3 = 0;
-
 static void handleLine(char* line) {
-    if(strncmp(line, "TEL ", 4) != 0) return;
-    Telemetry t = {};
-    t.batteryStatus = Telemetry::STATUS_NA;
-    t.driveStatus = t.servoStatus = t.overallStatus = Telemetry::STATUS_OK;
-    t.driveMode = Telemetry::DRIVE_VEL;
-    for(char* tok = strtok(line + 4, " "); tok != nullptr; tok = strtok(nullptr, " ")) {
-        char* eq = strchr(tok, '=');
-        if(eq == nullptr) continue;
-        *eq = 0;
-        float v = atof(eq + 1);
-        if(!strcmp(tok, "speed")) t.speed = v;
-        else if(!strcmp(tok, "pitch")) t.imuPitch = v;
-        else if(!strcmp(tok, "roll")) t.imuRoll = v;
-        else if(!strcmp(tok, "heading")) t.imuHeading = v;
-        else if(!strcmp(tok, "mode")) t.driveMode = (Telemetry::DriveMode)constrain(int(v), 0, 7);
-        else if(!strcmp(tok, "batt")) { t.batteryVoltage = v; t.batteryStatus = Telemetry::STATUS_OK; }
-    }
-    protocol.sendTelemetry(t);
+    Telemetry t;
+    if(simbridge::parseTelemetry(line, t)) protocol.sendTelemetry(t);
 }
 
 int main(int argc, char** argv) {
@@ -239,42 +221,17 @@ int main(int argc, char** argv) {
     if(!wsListen(wsPort)) return 1;
 
     Receiver* rx = protocol.createReceiver();
-    InputID turnI = rx->addInput("turn", turn);
-    InputID velI = rx->addInput("vel", vel);
-    InputID headPI = rx->addInput("headP", headP);
-    InputID headRI = rx->addInput("headR", headR);
-    InputID headHI = rx->addInput("headH", headH);
-    InputID nodI = rx->addInput("nod", nod);
-    InputID volI = rx->addInput("vol", vol);
-    InputID drvVelI = rx->addInput("drvVel", drvVel);
-    InputID drvPosI = rx->addInput("drvPos", drvPos);
-    InputID headAnnealI = rx->addInput("headAnneal", headAnneal);
-    InputID playGreetI = rx->addInput("playGreet", playGreet);
-    InputID playHappyI = rx->addInput("playHappy", playHappy);
-    InputID playSadI = rx->addInput("playSad", playSad);
-    InputID twitch1I = rx->addInput("twitch1", twitch1);
-    rx->addInput("twitch2", twitch2);
-    rx->addInput("twitch3", twitch3);
+    simbridge::setupInputs(rx);
 
-    rx->setMix(turnI, AxisMix(0, INTERP_LIN_CENTERED));
-    rx->setMix(velI, AxisMix(1, INTERP_LIN_CENTERED));
-    rx->setMix(headPI, AxisMix(2, INTERP_LIN_CENTERED));
-    rx->setMix(headRI, AxisMix(3, INTERP_LIN_CENTERED_INV)); // inverted: remote roll sign is opposite to head roll
-    rx->setMix(headHI, AxisMix(4, INTERP_LIN_CENTERED_INV)); // inverted: remote heading is clockwise-positive
-    rx->setMix(volI, AxisMix(8, INTERP_LIN_POSITIVE));
-    rx->setMix(playGreetI, AxisMix(11, INTERP_LIN_POSITIVE));
-    rx->setMix(playHappyI, AxisMix(12, INTERP_LIN_POSITIVE));
-    rx->setMix(headAnnealI, AxisMix(13, INTERP_LIN_POSITIVE));
-    rx->setMix(playSadI, AxisMix(14, INTERP_LIN_POSITIVE));
-    rx->setMix(drvVelI, AxisMix(15, INTERP_LIN_POSITIVE));
-    rx->setMix(nodI, AxisMix(1+SECONDARY_ADD, INTERP_LIN_CENTERED));
-    rx->setMix(drvPosI, AxisMix(15+SECONDARY_ADD, INTERP_LIN_POSITIVE));
-    rx->setMix(twitch1I, AxisMix(16+SECONDARY_ADD, INTERP_LIN_POSITIVE));
-
+    rx->setDataReceivedCallback([](const NodeAddr&, uint8_t, const void* data, uint8_t len) {
+        if(len != sizeof(MControlPacket)) return;
+        char line[400];
+        simbridge::formatAxes(*(const MControlPacket*)data, line, sizeof(line));
+        wsBroadcast(line);
+    });
     rx->setDataFinishedCallback([](const NodeAddr&, uint8_t) {
-        char line[200];
-        snprintf(line, sizeof(line), "BBR vel=%.3f turn=%.3f headP=%.3f headR=%.3f headH=%.3f nod=%.3f drvVel=%.0f drvPos=%.0f",
-                 vel, turn, headP, headR, headH, nod, drvVel, drvPos);
+        char line[400];
+        simbridge::formatInputs(line, sizeof(line));
         wsBroadcast(line);
     });
     protocol.setCommTimeoutWatchdog(0.5, [](Protocol*, float) { wsBroadcast("BBR timeout"); });
