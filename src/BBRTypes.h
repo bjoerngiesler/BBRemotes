@@ -147,6 +147,9 @@ struct __attribute__ ((packed)) MaxlenString {
     bool operator==(const String& other) const;
 };
 
+//! Standard CRC-32 (IEEE 802.3), used for stored data.
+uint32_t crc32(const uint8_t* data, size_t len);
+
 //! NodeDescription - 20 bytes
 struct __attribute__ ((packed)) NodeDescription {
     NodeAddr addr;               // byte 0..7

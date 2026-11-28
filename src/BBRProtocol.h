@@ -12,6 +12,7 @@
 #include "BBRMixManager.h"
 #include "BBRTypes.h"
 #include "BBRProtocolDescription.h"
+#include "BBRParameters.h"
 
 namespace bb {
 namespace rmt {
@@ -223,6 +224,34 @@ public:
     virtual void setUnpairingCallback(std::function<void(Protocol*,const NodeDescription&)> fn) { unpairingCB_ = fn; }
 
     //! Print protocol info.
+    /**
+     * \defgroup remote_parameters Parameters of other nodes
+     * @{
+     *
+     * This node's own parameters are served from a ParameterRegistry (default: ParameterRegistry::global()).
+     * Another node's parameters are retrieved into a per-node cache and set one by one. Only paired
+     * configurators may set or save parameters on a node. Not every protocol supports this (Monaco does).
+     */
+    void setParameterRegistry(ParameterRegistry* registry) { parameterRegistry_ = registry; }
+    ParameterRegistry* parameterRegistry() { return parameterRegistry_; }
+    //! Retrieve all groups and parameters (names, info, values) of a node into the cache.
+    virtual bool retrieveParameters(const NodeDescription& node) { return false; }
+    //! Refresh only the values of the cached parameters.
+    virtual bool retrieveParameterValues(const NodeDescription& node) { return false; }
+    //! Set a parameter on a node (needs the cache for its type). Fails if out of bounds, read-only, or we are
+    //! not a paired configurator there. On success, the cache holds the new value.
+    virtual bool setRemoteParameter(const NodeDescription& node, uint8_t group, uint8_t index, double value) { return false; }
+    bool setRemoteParameter(const NodeDescription& node, const std::string& group, const std::string& name, double value);
+    //! Same for string parameters.
+    virtual bool setRemoteStringParameter(const NodeDescription& node, uint8_t group, uint8_t index, const std::string& value) { return false; }
+    bool setRemoteStringParameter(const NodeDescription& node, const std::string& group, const std::string& name, const std::string& value);
+    //! Ask the node to save its parameters (explicit; e.g. when the user presses "OK").
+    virtual bool saveRemoteParameters(const NodeDescription& node) { return false; }
+    const std::vector<RemoteParameterGroup>& remoteParameters(const NodeAddr& addr) { return remoteParameters_[addr]; }
+    /**
+     * @}
+     */
+
     //! Fills a description of this (live) protocol. Subclasses call the base and append their `details`.
     virtual void describe(ProtocolDescription& desc);
     //! Prints describe() to the console.
@@ -251,6 +280,8 @@ protected:
 
     std::map<NodeAddr,std::vector<std::string>> inputs_;
     std::map<NodeAddr,MixManager> mixManagers_;
+    std::map<NodeAddr,std::vector<RemoteParameterGroup>> remoteParameters_;
+    ParameterRegistry* parameterRegistry_ = &ParameterRegistry::global();
     std::vector<std::function<void(Protocol*)>> destroyCBs_;
     std::function<void(Protocol*,const NodeDescription&)> pairingCB_;
     std::function<void(Protocol*,const NodeDescription&)> unpairingCB_;

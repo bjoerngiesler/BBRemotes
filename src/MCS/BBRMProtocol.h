@@ -80,12 +80,36 @@ public:
     //! Decodes the protocol-specific bytes of a stored Monaco protocol into `details`, without an instance.
     static void describeStored(const uint8_t* protocolSpecific, std::vector<std::pair<std::string,std::string>>& details);
 
+    virtual bool retrieveParameters(const NodeDescription& node) override;
+    virtual bool retrieveParameterValues(const NodeDescription& node) override;
+    using Protocol::setRemoteParameter;
+    virtual bool setRemoteParameter(const NodeDescription& node, uint8_t group, uint8_t index, double value) override;
+    using Protocol::setRemoteStringParameter;
+    virtual bool setRemoteStringParameter(const NodeDescription& node, uint8_t group, uint8_t index, const std::string& value) override;
+    virtual bool saveRemoteParameters(const NodeDescription& node) override;
+
     using Protocol::sendMixes;
     virtual bool sendMixes(const NodeDescription& descr) override;
 
 
 protected:
     bool isPairedAsConfigurator(const NodeAddr& addr);
+    //! Answers a parameter request (server side). Returns false for an ERROR reply.
+    bool handleParameterRequest(const NodeAddr& addr, MConfigPacket& packet);
+    bool handleStringRequest(const NodeAddr& addr, MConfigPacket& packet, ParameterGroup& g, Parameter& p);
+    //! Reads a string parameter of another node chunk by chunk, checking that it didn't change in between.
+    bool readRemoteString(const NodeAddr& addr, uint8_t group, uint8_t index, std::string& value);
+    //! A string value being received from a configurator, applied after its last chunk (key: group << 8 | index).
+    struct StringStaging {
+        std::string buf;
+        uint8_t totalLength = 0, checksum = 0;
+        bool applied = false;
+    };
+    std::map<uint16_t, StringStaging> stringStaging_;
+    //! Sends a config request and waits for the reply of the same type for which `isReply` holds; retries on
+    //! timeout. Returns true for REPLY_OK, false for REPLY_ERROR (no retry) or if every try timed out.
+    bool configRequest(const NodeAddr& addr, const MConfigPacket& request,
+                       std::function<bool(const MConfigPacket&)> isReply, MConfigPacket& reply);
 
     std::function<void(const NodeAddr&, const MPacket&)> packetReceivedCB_;
     std::function<void(const NodeAddr&, const MPairingPacket&)> nodeCameAliveCB_;
