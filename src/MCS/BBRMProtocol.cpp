@@ -71,6 +71,7 @@ void MProtocol::describeStored(const uint8_t* protocolSpecific, std::vector<std:
 void MProtocol::describe(ProtocolDescription& desc) {
 	Protocol::describe(desc);
 	describeSettings(source_, primary_, storedChannel_, desc.details);
+	if(supportsChannelChange()) desc.details.push_back({"Current channel", std::to_string(currentChannel())});
 }
 
 
@@ -888,11 +889,18 @@ bool MProtocol::discoverNodes(float timeout) {
 
 	// Search every channel: nodes may be on another one (after a channel change we missed, or new ones).
 	// Each discovered node remembers its channel (protoSpecific); pairWith() adopts it onto ours.
+	// Our own channel first and longest: that's where paired nodes and most others are.
 	uint8_t home = currentChannel();
-	float perChannel = timeout / channels.size();
+	float evenShare = timeout / channels.size();
+	float homeDwell = timeout * 0.4f;
+	if(homeDwell > 2.0f) homeDwell = 2.0f;
+	if(homeDwell < evenShare) homeDwell = evenShare;
+	discoverOnCurrentChannel(packet, homeDwell);
+
+	float perChannel = (timeout - homeDwell) / (channels.size() - 1);
 	if(perChannel < 0.3f) perChannel = 0.3f;
 	for(uint8_t ch: channels) {
-		if(!setChannel(ch)) continue;
+		if(ch == home || !setChannel(ch)) continue;
 		discoverOnCurrentChannel(packet, perChannel);
 	}
 	setChannel(home);

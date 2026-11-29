@@ -206,6 +206,11 @@ bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan,
 
 bool MXBProtocol::step() {
 	int packetsHandled = 0;
+	while(!pendingRX_.empty()) {
+		PendingPacket pp = pendingRX_.front();
+		pendingRX_.pop_front();
+		MProtocol::incomingPacket(pp.addr, pp.packet);
+	}
 	while(available()) {
 		if(apiMode_) {
 			NodeAddr srcAddr;
@@ -482,9 +487,10 @@ bool MXBProtocol::receiveAPIMode(NodeAddr& srcAddr, uint8_t& rssi, MPacket& pack
 		//printf("receive(): failure\n");
 		return false;
 	}
+	return unpackRXFrame(frame, srcAddr, rssi, packet);
+}
 
-	//printf("Received frame of length %d, first char 0x%x\n", frame.length(), frame.data()[0]);
-
+bool MXBProtocol::unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet) {
 	if(frame.is16BitRXPacket()) { // 16bit address frame
 		printf("16bit address packet!\n");
 		if(frame.length() != sizeof(MPacket) + 5) {
@@ -529,6 +535,17 @@ bool MXBProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAdd
                                 NodeAddr& addr, MPacket& packet, 
                                 bool handleOthers, float timeout) {
     bool retval = false;
+
+    while(!pendingRX_.empty()) {
+		PendingPacket pp = pendingRX_.front();
+		pendingRX_.pop_front();
+		if(fn(pp.packet, pp.addr)) {
+			addr = pp.addr;
+			packet = pp.packet;
+			return true;
+		}
+		if(handleOthers) incomingPacket(pp.addr, pp.packet);
+    }
 
     while(true) {
 		if(!available()) {
@@ -703,7 +720,17 @@ bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t param
 	while(millis() - start < timeoutMS) {
 		if(!uart_->available()) { delay(1); continue; }
 		APIFrame reply;
-		if(!receive(reply) || !reply.isATResponse()) continue;
+		if(!receive(reply)) continue;
+		if(!reply.isATResponse()) {
+			// Data arriving meanwhile (e.g. a discovery reply during a channel switch) must not get lost.
+			PendingPacket pp;
+			uint8_t rssi;
+			if(reply.isRXPacket() && unpackRXFrame(reply, pp.addr, rssi, pp.packet)) {
+				if(pendingRX_.size() >= 32) pendingRX_.pop_front();
+				pendingRX_.push_back(pp);
+			}
+			continue;
+		}
 		const uint8_t* d = reply.data();
 		uint16_t len = reply.length();
 		if(len < 5 || d[1] != frameID || d[2] != cmd[0] || d[3] != cmd[1]) continue;

@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <vector>
 #include "../BBRMProtocol.h"
+#include <deque>
 
 // Channel table
 // ==============================
@@ -133,6 +134,9 @@ protected:
 	uint8_t chan_;
 	uint16_t pan_;
 	uint16_t scanMask_ = 0x1FFE; // ATSC: bit 0 = channel 11 (0x0B); default covers XBee and XBee-PRO
+	//! Data packets that arrived while apiCommand() waited for an AT response; handled by step() / waitForPacket().
+	struct PendingPacket { NodeAddr addr; MPacket packet; };
+	std::deque<PendingPacket> pendingRX_;
 	bool initialized_;
 
 	NodeAddr hwAddress_;
@@ -220,6 +224,8 @@ protected:
 
 	bool send(const APIFrame& frame);
 	bool receive(APIFrame& frame);
+	//! Extracts address, RSSI and packet from a received RX frame (16 or 64 bit address).
+	bool unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet);
 };
 
 }; // rmt
