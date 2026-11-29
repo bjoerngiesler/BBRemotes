@@ -20,7 +20,7 @@ Drive Monaco droids from a PC or a handheld (ROG Ally, Steam Deck) with a gamepa
 ./bbr_transmitter --fullscreen          # e.g. on a handheld, started as a non-Steam game
 ```
 
-Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests).
+Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5).
 
 ## Controls
 

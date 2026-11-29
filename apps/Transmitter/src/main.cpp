@@ -7,6 +7,8 @@
 
     bbr_transmitter [--sat <serial device>] [--if <ip> | --loopback] [--name <node name>] [--fullscreen]
     bbr_transmitter --headless [--pair <droid name>] [--seconds <n>] [transport options]   (tests, no window)
+    Window mode also takes --pair <droid> (pair at start), --demo (test signal instead of the gamepad),
+    --screenshot <file.bmp> (save the window after --screenshot-after seconds, default 5) and --seconds <n>.
 
   Controls: left stick drives, right stick moves the head, A/B/X/Y, L1/R1, left stick click, Start and the
   triggers go to the Monaco button and pot axes. View/Back (or C, or clicking the droid name) opens the connect
@@ -35,7 +37,12 @@ struct AppOptions {
     bool headless = false;
     std::string pairWith;
     float seconds = 0;
+    bool demo = false;
+    std::string screenshot;
+    float screenshotAfter = 5;
 };
+
+static ControlInput demoInput(float t);
 
 static bool parseArgs(int argc, char** argv, AppOptions& o) {
     for(int i = 1; i < argc; i++) {
@@ -50,6 +57,9 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--headless") o.headless = true;
         else if(a == "--pair" && next(v)) o.pairWith = v;
         else if(a == "--seconds" && next(v)) o.seconds = atof(v.c_str());
+        else if(a == "--demo") o.demo = true;
+        else if(a == "--screenshot" && next(v)) o.screenshot = v;
+        else if(a == "--screenshot-after" && next(v)) o.screenshotAfter = atof(v.c_str());
         else { fprintf(stderr, "Unknown option %s\n", a.c_str()); return false; }
     }
     return true;
@@ -90,10 +100,8 @@ static int runHeadless(const AppOptions& o) {
     unsigned long sendStart = millis(), lastPrint = 0;
     while(o.seconds <= 0 || millis() - sendStart < o.seconds * 1000) {
         float t = (millis() - sendStart) / 1000.0f;
-        ControlInput in;
-        in.leftY = 0.8f * sinf(t);
-        in.leftX = 0.5f * cosf(t);
-        in.buttons[ControlInput::A] = fmodf(t, 2.0f) < 1.0f;
+        ControlInput in = demoInput(t);
+        in.rightX = in.rightY = in.triggerL = 0;
         link.setInput(in);
         if(millis() - lastPrint > 1000) {
             lastPrint = millis();
@@ -254,6 +262,19 @@ static ControlInput readInput(SDL_Gamepad* pad) {
     return in;
 }
 
+// Test signal, for --demo and headless mode
+static ControlInput demoInput(float t) {
+    ControlInput in;
+    in.leftY = 0.8f * sinf(t);
+    in.leftX = 0.5f * cosf(t);
+    in.rightX = 0.6f * sinf(t * 0.7f);
+    in.rightY = 0.3f * cosf(t * 0.9f);
+    in.triggerL = 0.5f + 0.5f * sinf(t * 0.5f);
+    in.buttons[ControlInput::A] = fmodf(t, 2.0f) < 1.0f;
+    in.buttons[ControlInput::R1] = fmodf(t, 3.0f) < 1.0f;
+    return in;
+}
+
 static ImFont* loadFont(ImGuiIO& io) {
     static const char* candidates[] = {
         "/System/Library/Fonts/Supplemental/Arial.ttf",                 // macOS
@@ -320,7 +341,20 @@ int main(int argc, char** argv) {
 
     SDL_Gamepad* pad = nullptr;
     bool panelOpen = false, done = false;
+    unsigned long appStart = millis();
+    bool autoPairDiscovering = false, autoPairSawBusy = false, autoPairDone = opt.pairWith.empty(), screenshotDone = opt.screenshot.empty();
     while(!done) {
+        if(opt.seconds > 0 && millis() - appStart > opt.seconds * 1000) done = true;
+        // --pair: search once the link is up, then pair with the named droid
+        if(!autoPairDone) {
+            LinkStatus ps = link.status();
+            if(autoPairDiscovering && ps.busy) autoPairSawBusy = true;
+            if(ps.ready && !ps.busy && !autoPairDiscovering) { link.requestDiscovery(); autoPairDiscovering = true; }
+            else if(ps.ready && !ps.busy && autoPairSawBusy) {
+                for(auto& n: ps.discovered) if(n.name == opt.pairWith) link.requestPairing(n);
+                autoPairDone = true;
+            }
+        }
         SDL_Event e;
         while(SDL_PollEvent(&e)) {
             ImGui_ImplSDL3_ProcessEvent(&e);
@@ -335,7 +369,7 @@ int main(int argc, char** argv) {
         // While the connect panel is open, the gamepad navigates the menu and the droid gets neutral values.
         if(panelOpen) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
         else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
-        ControlInput in = panelOpen ? ControlInput() : readInput(pad);
+        ControlInput in = panelOpen ? ControlInput() : opt.demo ? demoInput((millis() - appStart) / 1000.0f) : readInput(pad);
         link.setInput(in);
         LinkStatus st = link.status();
 
@@ -373,7 +407,7 @@ int main(int argc, char** argv) {
         bool live = st.haveTelemetry && st.telemetryAgeMs < 1000;
         c.circle(1280 - 24 - c.textWidth(13, linkText.c_str()) - 16, 36, 5, !st.error.empty() ? ui::WARN : live ? ui::OK : ui::MUTED);
         c.text(1280 - 24 - c.textWidth(13, linkText.c_str()), 28, 13, ui::MUTED, linkText.c_str());
-        const char* inputText = pad ? SDL_GetGamepadName(pad) : "Keyboard (no gamepad)";
+        const char* inputText = opt.demo ? "Demo signal" : pad ? SDL_GetGamepadName(pad) : "Keyboard (no gamepad)";
         c.text(1280 - 24 - c.textWidth(12, inputText), 46, 12, IM_COL32(110, 122, 140, 255), inputText);
 
         // Stick cards
@@ -449,6 +483,15 @@ int main(int argc, char** argv) {
         SDL_SetRenderDrawColor(renderer, 14, 18, 24, 255);
         SDL_RenderClear(renderer);
         ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        // --screenshot: save exactly this window's contents (before presenting, while the frame is in the target)
+        if(!screenshotDone && millis() - appStart > opt.screenshotAfter * 1000) {
+            if(SDL_Surface* shot = SDL_RenderReadPixels(renderer, nullptr)) {
+                if(SDL_SaveBMP(shot, opt.screenshot.c_str())) printf("Screenshot saved to %s\n", opt.screenshot.c_str());
+                else fprintf(stderr, "Screenshot failed: %s\n", SDL_GetError());
+                SDL_DestroySurface(shot);
+            }
+            screenshotDone = true;
+        }
         SDL_RenderPresent(renderer);
     }
 
