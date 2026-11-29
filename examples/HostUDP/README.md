@@ -1,18 +1,20 @@
 # HostUDP: Monaco over UDP on a PC
 
-Two small programs that run BBRemotes on macOS or Linux, without Arduino and without hardware:
+Small programs that run BBRemotes on macOS or Linux, without Arduino:
 
 - `udp_rx`: a receiver that behaves like a small droid. It has the inputs `turn` and `vel` (default mixes from axes 0 and 1), accepts pairing, prints what it receives, and sends telemetry back at 10 Hz.
 - `udp_tx`: a transmitter. It discovers receivers, pairs with one, sends a sine on axis 1 and a cosine on axis 0 at 25 Hz, and prints the telemetry it gets back.
 
 They use the real protocol code (discovery, pairing, control, telemetry, mixes) over the `MUDPProtocol` transport, so they are useful for trying out protocol changes and for testing without remotes or droids.
 
-- `udp_simbridge`: SimBridge without the ESP32. A receiver named "SimBridge" with D-O's inputs and default mixes (like `examples/SimBridge`) that serves the browser simulations (D-O, BB-8: button "Network remote") over a WebSocket on `ws://localhost:7702`, with the same text lines as SimBridge's USB serial: `AX L JoyH=... JoyV=...` (the raw axes of each packet, labelled with NewRemote's axis names, for working on mappings) and `BBR turn=... vel=...` (all inputs after mixing) to the simulation, `TEL speed=... heading=...` back to the remote. Formats and the input/mix table are in `../SimBridge/src/SimBridgeCore.h`, shared with the ESP32 SimBridge. Any WebSocket client can connect, e.g. an automation script. It uses the LAN interface by default (the remote is a real device); `BBR_UDP_IF=<ip>` picks one.
+- `udp_simbridge`: SimBridge without the ESP32. A receiver named "SimBridge" with D-O's inputs and default mixes (like `examples/SimBridge`) that serves the browser simulations (D-O, BB-8: button "Network remote") over a WebSocket on `ws://localhost:7702`, with the same text lines as SimBridge's USB serial: `AX L JoyH=... JoyV=...` (the raw axes of each packet, labelled with NewRemote's axis names, for working on mappings) and `BBR turn=... vel=...` (all inputs after mixing) to the simulation, `TEL speed=... heading=...` back to the remote. Formats and the input/mix table are in `../SimBridge/src/SimBridgeCore.h`, shared with the ESP32 SimBridge. Any WebSocket client can connect, e.g. an automation script. It uses the LAN interface by default (the remote is a real device); `BBR_UDP_IF=<ip>` picks one. With `--sat <serial device>` it reaches the remotes through a SatBridge (`../SatBridge`, e.g. a XIAO on USB) instead of UDP, so a remote on ESP-NOW works too: `./udp_simbridge --sat /dev/cu.usbmodem2101`. It also sends `NODE paired "<name>" <address>` when a remote pairs and `LOG <text>` with the bridge's log lines.
+- `viewer.html`: the remote viewer. Open it in any browser while `udp_simbridge` runs; it connects to `ws://localhost:7702` (or `?ws=ws://host:port`) and shows each remote (left = primary, right = secondary) live: joystick, roll/pitch and heading, accelerometer, pots, battery, buttons and packet rate, plus all receiver inputs after mixing and an event log.
+- `sat_rx`: like `udp_rx`, but through a SatBridge on a serial port: `./sat_rx /dev/cu.usbmodem2101 [name]`. For testing a bridge; shows the bridge's status lines as `[bridge] ...`.
 
 ## Build and run
 
 ```
-make                 # builds udp_rx and udp_tx (library sources from ../../src, Arduino API from ../../host)
+make                 # builds all programs (library sources from ../../src, Arduino API from ../../host)
 make check           # runs a receiver and a transmitter against each other for a few seconds
 make SAN=1           # with AddressSanitizer and UBSan (run "make clean" when switching)
 ```
