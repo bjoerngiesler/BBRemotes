@@ -12,6 +12,9 @@
     NODE paired "<name>" <addr> a remote paired
     LOG <text>                  SatBridge log output
   Axis values are in [-1, 1]; buttons are -1 (up) / 1 (pressed); RotR/RotP/RotH are +-180 degrees.
+  The 3D view shows the remote's orientation as a body-axis triplet (X red, Y green, Z blue; heading, then
+  pitch, then roll) and AccX/Y/Z as a vector -- acceleration, or with incremental translation the position
+  (PosX/Y/Z on the remote; the wire carries only axis numbers, so the viewer can't tell which).
   No dependencies -- open the file in any browser.
 -->
 <style>
@@ -45,6 +48,8 @@
   .gauge { text-align: center; font-size: 12px; color: var(--muted); }
   .gauge b { display: block; color: var(--ink); font-weight: 600; font-variant-numeric: tabular-nums; font-family: ui-monospace, Menlo, monospace; font-size: 12px; }
   svg { display: block; }
+  canvas.view3d { display: block; width: 300px; height: 240px; cursor: grab; border-radius: 8px; background: var(--track); }
+  canvas.view3d:active { cursor: grabbing; }
   .bars { flex: 1; min-width: 150px; }
   .bar { display: grid; grid-template-columns: 64px 1fr 52px; align-items: center; gap: 8px; margin: 3px 0; font-size: 12px; }
   .bar .name { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -104,33 +109,15 @@ function buildRemote(key) {
         </svg>Joystick<b id="${key}joyv">–</b>
       </div>
       <div class="gauge">
-        <svg width="120" height="120" viewBox="-60 -60 120 120" aria-label="Attitude">
-          <defs><clipPath id="${key}clip"><circle r="54"/></clipPath></defs>
-          <g clip-path="url(#${key}clip)"><g id="${key}horizon">
-            <rect x="-200" y="-200" width="400" height="200" fill="var(--sky)"/>
-            <rect x="-200" y="0" width="400" height="200" fill="var(--ground)"/>
-            <line x1="-200" y1="0" x2="200" y2="0" stroke="#fff" stroke-width="1.5"/>
-          </g></g>
-          <circle r="54" fill="none" stroke="var(--line)" stroke-width="2"/>
-          <path d="M-26 0 H-8 L0 6 L8 0 H26" fill="none" stroke="var(--on)" stroke-width="3" stroke-linejoin="round"/>
-        </svg>Roll / pitch<b id="${key}att">–</b>
-      </div>
-      <div class="gauge">
-        <svg width="120" height="120" viewBox="-60 -60 120 120" aria-label="Heading">
-          <circle r="54" fill="var(--track)" stroke="var(--line)" stroke-width="2"/>
-          <text y="-40" text-anchor="middle" font-size="11" fill="var(--muted)">N</text>
-          <text x="42" y="4" text-anchor="middle" font-size="11" fill="var(--muted)">E</text>
-          <text y="48" text-anchor="middle" font-size="11" fill="var(--muted)">S</text>
-          <text x="-42" y="4" text-anchor="middle" font-size="11" fill="var(--muted)">W</text>
-          <g id="${key}needle"><path d="M0 -36 L6 0 L0 6 L-6 0 Z" fill="var(--on)"/><path d="M0 36 L5 0 L-5 0 Z" fill="var(--muted)" opacity=".5"/></g>
-        </svg>Heading<b id="${key}hdg">–</b>
+        <canvas id="${key}view" class="view3d" width="300" height="240" aria-label="Orientation and acceleration / position" title="Drag to rotate the view, double-click to reset"></canvas>
+Orientation (cube) and Acc / Pos (orange)<b id="${key}att">–</b><b id="${key}vecv">–</b>
       </div>
     </div>
     <div class="row" style="margin-top:12px">
       <div class="bars" id="${key}bars"></div>
     </div>
     <div class="buttons" id="${key}buttons">${BUTTONS.map(b => `<span class="btn" id="${key}${b}">${b.replace("Btn", "")}</span>`).join("")}</div>`;
-  const bars = [["AccX", true], ["AccY", true], ["AccZ", true], ["Pot1", false], ["Pot2", false], ["Batt", false]];
+  const bars = [["Pot1", false], ["Pot2", false], ["Batt", false]];
   $(key + "bars").innerHTML = bars.map(([n, c]) => barHTML(key + n, n, c)).join("");
 }
 
@@ -147,6 +134,147 @@ function setBar(id, v, centered, text) {
   t.textContent = text !== undefined ? text : v.toFixed(2);
 }
 
+// ---------------------------------------------------------------- 3D view
+// World frame: x forward, y left, z up (right-handed). Perspective camera orbiting the origin; drag to rotate.
+// Signs from the remote's conventions to this right-handed frame. The remote's heading is clockwise-positive
+// (seen from above), a right-handed rotation about z-up is counter-clockwise -- hence -1. Flip roll/pitch
+// here if they turn the wrong way.
+const SIGN = { roll: 1, pitch: 1, heading: -1 };
+const CAM_DEFAULT = { az: -140, el: 22 }; // degrees: camera behind-right of the remote and a bit above
+const CAM_DIST = 5.5, FOCAL = 330, CUBE = 0.38;
+const AXIS_COLORS = ["#e04545", "#3aa655", "#3f7fe0"];
+
+function rotation(rollDeg, pitchDeg, headDeg) {
+  // R = Rz(heading) * Ry(pitch) * Rx(roll); columns are the body axes in world coordinates
+  const r = rollDeg * Math.PI / 180, p = pitchDeg * Math.PI / 180, h = headDeg * Math.PI / 180;
+  const cr = Math.cos(r), sr = Math.sin(r), cp = Math.cos(p), sp = Math.sin(p), ch = Math.cos(h), sh = Math.sin(h);
+  return [
+    [ch * cp, ch * sp * sr - sh * cr, ch * sp * cr + sh * sr],
+    [sh * cp, sh * sp * sr + ch * cr, sh * sp * cr - ch * sr],
+    [-sp,     cp * sr,                cp * cr]];
+}
+const mul = (R, v) => [0, 1, 2].map(i => R[i][0] * v[0] + R[i][1] * v[1] + R[i][2] * v[2]);
+
+const views = {}; // per remote: canvas, context, camera
+function setupView(key) {
+  const c = $(key + "view"), dpr = window.devicePixelRatio || 1;
+  c.width = 300 * dpr; c.height = 240 * dpr;
+  const v = { c, ctx: c.getContext("2d"), dpr, cam: { ...CAM_DEFAULT }, drag: null };
+  c.addEventListener("pointerdown", e => { v.drag = { x: e.clientX, y: e.clientY, az: v.cam.az, el: v.cam.el }; c.setPointerCapture(e.pointerId); });
+  c.addEventListener("pointermove", e => {
+    if(!v.drag) return;
+    v.cam.az = v.drag.az - (e.clientX - v.drag.x) * 0.5;
+    v.cam.el = Math.max(-85, Math.min(85, v.drag.el + (e.clientY - v.drag.y) * 0.5));
+  });
+  c.addEventListener("pointerup", () => { v.drag = null; });
+  c.addEventListener("dblclick", () => { v.cam = { ...CAM_DEFAULT }; });
+  views[key] = v;
+}
+
+// World point -> [screen x, screen y, depth]. Camera on a sphere around the origin, looking at it, z up.
+function projector(cam) {
+  const az = cam.az * Math.PI / 180, el = cam.el * Math.PI / 180;
+  const fwd = [-Math.cos(el) * Math.cos(az), -Math.cos(el) * Math.sin(az), -Math.sin(el)]; // camera -> origin
+  const right = [-Math.sin(az), Math.cos(az), 0];          // fwd x up, horizontal
+  const up = [right[1] * fwd[2] - right[2] * fwd[1], right[2] * fwd[0] - right[0] * fwd[2], right[0] * fwd[1] - right[1] * fwd[0]];
+  const eye = fwd.map(f => -f * CAM_DIST);
+  return p => {
+    const d = [p[0] - eye[0], p[1] - eye[1], p[2] - eye[2]];
+    const z = d[0] * fwd[0] + d[1] * fwd[1] + d[2] * fwd[2];
+    const x = d[0] * right[0] + d[1] * right[1] + d[2] * right[2];
+    const y = d[0] * up[0] + d[1] * up[1] + d[2] * up[2];
+    return [150 + x / z * FOCAL, 120 - y / z * FOCAL, z];
+  };
+}
+
+function css(name) { return getComputedStyle(document.documentElement).getPropertyValue(name).trim(); }
+
+function line(ctx, P, a, b, color, width, dash) {
+  const [x1, y1] = P(a), [x2, y2] = P(b);
+  ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+  ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
+}
+
+function arrow3(ctx, P, a, b, color, width, label) {
+  line(ctx, P, a, b, color, width);
+  const [x1, y1] = P(a), [x2, y2] = P(b), dx = x2 - x1, dy = y2 - y1, len = Math.hypot(dx, dy);
+  if(len > 5) {
+    const ux = dx / len, uy = dy / len, s = 4 + width * 2;
+    ctx.fillStyle = color; ctx.beginPath();
+    ctx.moveTo(x2 + ux * 2, y2 + uy * 2);
+    ctx.lineTo(x2 - ux * s - uy * s * .55, y2 - uy * s + ux * s * .55);
+    ctx.lineTo(x2 - ux * s + uy * s * .55, y2 - uy * s - ux * s * .55);
+    ctx.closePath(); ctx.fill();
+  }
+  if(label) { ctx.fillStyle = color; ctx.font = "600 12px -apple-system, sans-serif"; ctx.fillText(label, x2 + (dx >= 0 ? 5 : -12), y2 + (dy >= 0 ? 12 : -4)); }
+}
+
+function render3D(key, roll, pitch, head, vec) {
+  const v = views[key], ctx = v.ctx, P = projector(v.cam);
+  ctx.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
+  ctx.clearRect(0, 0, 300, 240);
+  const ink = css("--ink"), muted = css("--muted"), lineCol = css("--line"), accent = css("--on");
+
+  // ground grid in the xy plane, -1..1
+  for(let i = -4; i <= 4; i++) {
+    const t = i / 4, col = i === 0 ? muted : lineCol;
+    line(ctx, P, [t, -1, 0], [t, 1, 0], col, i === 0 ? 1 : 0.7);
+    line(ctx, P, [-1, t, 0], [1, t, 0], col, i === 0 ? 1 : 0.7);
+  }
+  // world axes with ticks at 0.5 and 1
+  const worldEnd = [[1.35, 0, 0], [0, 1.35, 0], [0, 0, 1.25]];
+  worldEnd.forEach((e, i) => {
+    arrow3(ctx, P, [0, 0, 0], e, muted, 1, "xyz"[i]);
+    for(const t of [0.5, 1]) {
+      const p = [0, 0, 0]; p[i] = t;
+      const q = [...p]; q[i === 2 ? 0 : 2] = 0.04;
+      line(ctx, P, p, q, muted, 1);
+    }
+  });
+
+  // cube (the remote): vertices rotated by R, faces drawn far to near with simple shading
+  const R = rotation(roll, pitch, head);
+  const verts = [];
+  for(const x of [-1, 1]) for(const y of [-1, 1]) for(const z of [-1, 1]) verts.push(mul(R, [x * CUBE * 1.3, y * CUBE, z * CUBE * 0.55]));
+  const idx = (x, y, z) => (x > 0 ? 4 : 0) + (y > 0 ? 2 : 0) + (z > 0 ? 1 : 0);
+  const faces = [
+    { n: [1, 0, 0],  v: [idx(1,-1,-1), idx(1,1,-1), idx(1,1,1), idx(1,-1,1)], front: true },
+    { n: [-1, 0, 0], v: [idx(-1,-1,-1), idx(-1,-1,1), idx(-1,1,1), idx(-1,1,-1)] },
+    { n: [0, 1, 0],  v: [idx(-1,1,-1), idx(-1,1,1), idx(1,1,1), idx(1,1,-1)] },
+    { n: [0, -1, 0], v: [idx(-1,-1,-1), idx(1,-1,-1), idx(1,-1,1), idx(-1,-1,1)] },
+    { n: [0, 0, 1],  v: [idx(-1,-1,1), idx(1,-1,1), idx(1,1,1), idx(-1,1,1)] },
+    { n: [0, 0, -1], v: [idx(-1,-1,-1), idx(-1,1,-1), idx(1,1,-1), idx(1,-1,-1)] },
+  ];
+  const light = [0.4, 0.3, 0.87];
+  const az = v.cam.az * Math.PI / 180, el = v.cam.el * Math.PI / 180;
+  const toCam = [Math.cos(el) * Math.cos(az), Math.cos(el) * Math.sin(az), Math.sin(el)];
+  const drawn = faces.map(f => {
+    const n = mul(R, f.n);
+    const center = f.v.map(i => verts[i]).reduce((a, b) => [a[0] + b[0] / 4, a[1] + b[1] / 4, a[2] + b[2] / 4], [0, 0, 0]);
+    return { ...f, n, depth: P(center)[2], visible: n[0] * toCam[0] + n[1] * toCam[1] + n[2] * toCam[2] > 0 };
+  }).filter(f => f.visible).sort((a, b) => b.depth - a.depth);
+  for(const f of drawn) {
+    const shade = 0.55 + 0.45 * Math.max(0, f.n[0] * light[0] + f.n[1] * light[1] + f.n[2] * light[2]);
+    const base = f.front ? [224, 120, 42] : [150, 160, 178];
+    ctx.fillStyle = `rgba(${base.map(c => Math.round(c * shade)).join(",")}, 0.85)`;
+    ctx.strokeStyle = ink; ctx.lineWidth = 1;
+    ctx.beginPath();
+    f.v.forEach((i, k) => { const [x, y] = P(verts[i]); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  // body axes through the cube
+  [0, 1, 2].forEach(i => arrow3(ctx, P, [0, 0, 0], [R[0][i] * 0.8, R[1][i] * 0.8, R[2][i] * 0.8], AXIS_COLORS[i], 2.5, "XYZ"[i]));
+
+  // acceleration / position vector, with dashed projections onto the ground plane and the z axis
+  const w = vec.map(c => Math.max(-1, Math.min(1, c)));
+  if(Math.hypot(w[0], w[1], w[2]) > 0.01) {
+    line(ctx, P, w, [w[0], w[1], 0], accent, 1, [3, 3]);
+    line(ctx, P, [0, 0, 0], [w[0], w[1], 0], accent, 1, [3, 3]);
+    line(ctx, P, w, [0, 0, w[2]], accent, 1, [3, 3]);
+    arrow3(ctx, P, [0, 0, 0], w, accent, 3, "");
+  }
+}
+
 function renderRemote(key, now) {
   const r = remotes[key], a = r.axes;
   $("remote" + key).classList.toggle("stale", now - r.t > 500);
@@ -159,11 +287,10 @@ function renderRemote(key, now) {
   joy.setAttribute("fill", (a.BtnJoy || -1) > 0 ? "var(--on)" : "var(--accent)");
   $(key + "joyv").textContent = `${jx.toFixed(2)}, ${jy.toFixed(2)}`;
   const roll = (a.RotR || 0) * 180, pitch = (a.RotP || 0) * 180, hdg = (a.RotH || 0) * 180;
-  $(key + "horizon").setAttribute("transform", `rotate(${-roll}) translate(0 ${Math.max(-60, Math.min(60, pitch * 0.6))})`);
-  $(key + "att").textContent = `${roll.toFixed(0)}°, ${pitch.toFixed(0)}°`;
-  $(key + "needle").setAttribute("transform", `rotate(${hdg})`);
-  $(key + "hdg").textContent = `${((hdg % 360) + 360) % 360 | 0}°`;
-  for(const n of ["AccX", "AccY", "AccZ"]) setBar(key + n, a[n] || 0, true);
+  const vec = [a.AccX || 0, a.AccY || 0, a.AccZ || 0];
+  render3D(key, SIGN.roll * roll, SIGN.pitch * pitch, SIGN.heading * hdg, vec);
+  $(key + "att").textContent = `R ${roll.toFixed(0)}°  P ${pitch.toFixed(0)}°  H ${hdg.toFixed(0)}°`;
+  $(key + "vecv").textContent = `x ${vec[0].toFixed(2)}  y ${vec[1].toFixed(2)}  z ${vec[2].toFixed(2)}`;
   for(const n of ["Pot1", "Pot2", "Batt"]) { const v = a[n] !== undefined ? a[n] : -1; setBar(key + n, v, false, `${Math.round((v + 1) * 50)}%`); }
   for(const b of BUTTONS) $(key + b).classList.toggle("on", (a[b] || -1) > 0);
 }
@@ -231,6 +358,7 @@ function connect() {
 function setConn(live, text) { $("conn").classList.toggle("live", live); $("connText").textContent = text; }
 
 buildRemote("L"); buildRemote("R");
+setupView("L"); setupView("R");
 function frame() {
   const now = performance.now();
   renderRemote("L", now); renderRemote("R", now); renderInputs(now);
