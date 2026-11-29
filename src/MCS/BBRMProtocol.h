@@ -126,6 +126,7 @@ protected:
     bool pairWithOnCurrentChannel(const NodeDescription& descr);
     void discoverOnCurrentChannel(MPacket& discoveryPacket, float timeout);
     void sendComealiveNow();
+    MPacket makeComealivePacket();
     //! Answers a parameter request (server side). Returns false for an ERROR reply.
     bool handleParameterRequest(const NodeAddr& addr, MConfigPacket& packet);
     bool handleStringRequest(const NodeAddr& addr, MConfigPacket& packet, ParameterGroup& g, Parameter& p);

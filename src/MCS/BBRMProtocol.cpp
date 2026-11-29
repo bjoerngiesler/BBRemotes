@@ -719,11 +719,12 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 		p.pairingPayload.discovery.isConfigurator = (configurator_ != nullptr);
 		p.pairingPayload.discovery.name = nodeName_;
 
-		reply.seqnum = seqnum_;
-		seqnum_ = (seqnum_ + 1) % MAX_SEQUENCE_NUMBER;
-		
 		bb::rmt::printf("Broadcasting PAIRING_DISCOVERY_REPLY packet\n");
 		sendBroadcastPacket(reply);
+		// Also straight to the asker: broadcasts are unreliable (Wi-Fi multicast has no retries and is held back
+		// for stations in power save; some access points stop forwarding it). The asker deduplicates replies.
+		// (ESP-NOW has already registered the asker as a temporary peer.)
+		sendPacket(addr, reply);
 		return true;
 	}
 
@@ -839,6 +840,10 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 }
 
 bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, const MStatePacket& s) {
+	// Only from nodes we are paired with. (A remote that just booted has its pairings from storage, so its
+	// droids' telemetry is accepted right away; an erased remote doesn't take telemetry from old partners.)
+	if(!isPaired(addr)) return false;
+
 	Telemetry telem = {};
 
 	telem.batteryStatus = s.battStatus;
@@ -895,7 +900,11 @@ bool MProtocol::discoverNodes(float timeout) {
 }
 
 void MProtocol::discoverOnCurrentChannel(MPacket& packet, float timeout) {
-	sendBroadcastPacket(packet);
+	// A few times right away: broadcasts can get lost, and there is no retransmission. Replies are deduplicated.
+	for(int i=0; i<3; i++) {
+		sendBroadcastPacket(packet);
+		delay(5);
+	}
 	unsigned long msSinceDiscoveryPacket = millis();
 
 	while(timeout > 0) {
@@ -1213,19 +1222,11 @@ bool MProtocol::isPairedAsConfigurator(const NodeAddr& addr) {
 
 
 
-void MProtocol::sendComealive() {
-	if(sentComealive_ == true) return;
-	sendComealiveNow();
-	sentComealive_ = true;
-	bb::rmt::printf("Comealive sent!\n");
-}
-
-void MProtocol::sendComealiveNow() {
+MPacket MProtocol::makeComealivePacket() {
 	MPacket packet;
 	packet.source = source_;
 	packet.type = MPacket::PACKET_TYPE_PAIRING;
 	MPairingPacket& p = packet.payload.pairing;
-
 	p.type = p.PAIRING_COMEALIVE;
 	p.pairingPayload.discovery.builderId = builderId_;
 	p.pairingPayload.discovery.stationId = stationId_;
@@ -1234,6 +1235,23 @@ void MProtocol::sendComealiveNow() {
 	p.pairingPayload.discovery.isReceiver = (receiver_ != nullptr);
 	p.pairingPayload.discovery.isConfigurator = (configurator_ != nullptr);
 	p.pairingPayload.discovery.name = nodeName_;
+	return packet;
+}
 
+void MProtocol::sendComealive() {
+	if(sentComealive_ == true) return;
+	sendComealiveNow();
+	// Also directly to every paired node: reaches partners whose broadcast path is broken and refreshes their
+	// address caches (e.g. a stale ARP entry after re-flashing a UDP node).
+	for(auto& n: pairedNodes_) {
+		MPacket packet = makeComealivePacket();
+		sendPacket(n.addr, packet);
+	}
+	sentComealive_ = true;
+	bb::rmt::printf("Comealive sent!\n");
+}
+
+void MProtocol::sendComealiveNow() {
+	MPacket packet = makeComealivePacket();
 	sendBroadcastPacket(packet);
 }
