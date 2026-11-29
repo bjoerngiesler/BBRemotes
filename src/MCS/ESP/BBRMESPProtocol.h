@@ -33,10 +33,21 @@ public:
 
     virtual bool acceptsPairingRequests() override;
 
+    // Channels: the Wi-Fi channel, 1..13. Not changeable while Wi-Fi is connected to an access point (then
+    // the access point decides the channel).
+    virtual bool supportsSpectrumMeasurement() override { return supportsChannelChange(); }
+    //! Listens about 100 ms on each channel and reports the share of time used by received frames (percent).
+    //! Takes about 1.5 s, during which ESP-NOW is off our channel.
+    virtual bool measureSpectrum(SpectrumMeasurement& result) override;
+    virtual bool supportsChannelChange() override;
+    virtual uint8_t currentChannel() override;
+    virtual std::vector<uint8_t> availableChannels() override;
+    virtual bool setChannel(uint8_t channel) override;
+
     virtual bool step() override;
 
-    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true) override;
-    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true) override;
+    virtual bool transmitRaw(const NodeAddr& addr, const MPacket& packet) override;
+    virtual bool transmitRawBroadcast(const MPacket& packet) override;
 
     virtual bool incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, const MPairingPacket& packet) override;
 

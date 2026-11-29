@@ -267,6 +267,9 @@ struct __attribute__ ((packed)) MConfigPacket {
 		CONFIG_GET_PARAM_GROUP_NAME     = 13, // ParamGroupNamePacket group -> name
 		CONFIG_GET_PARAM_INFO           = 14, // ParamInfoPacket      group, index -> type, flags, min, max, step
 		CONFIG_SAVE_PARAMS              = 15, // (no payload)         -> OK/ERROR (configurators only)
+		// Channel change, two-phase (see Protocol::changeChannel()). Configurators only.
+		CONFIG_SET_CHANNEL              = 16, // ChannelPacket        channel, timeout -> OK, then switch and send COMEALIVE
+		CONFIG_CONFIRM_CHANNEL          = 17, // ChannelPacket        channel -> OK: keep and store it (else fall back on timeout)
 		CONFIG_FACTORY_RESET            = 63  // L->R - parameter: MAGIC
 	};
 
@@ -283,7 +286,7 @@ struct __attribute__ ((packed)) MConfigPacket {
 
 	struct __attribute__ ((packed)) NamePacket {
 		uint8_t index;
-		MaxlenString name;
+		PackedName<NAME_MAXLEN> name;           // input names: up to MAX_INPUT_NAME_LEN (13) chars of [A-Za-z0-9_]
 	};
 
 	struct __attribute__ ((packed)) MixPacket {
@@ -344,6 +347,11 @@ struct __attribute__ ((packed)) MConfigPacket {
 		uint32_t value;                         // ParameterValue::raw
 	};
 
+	struct __attribute__ ((packed)) ChannelPacket {
+		uint8_t channel;
+		uint8_t timeoutTenths;                  // SET_CHANNEL: fall back to the old channel after this many 0.1 s
+	};
+
 	ConfigType      type  : 6;
 	ConfigReplyType reply : 2;
 	union {
@@ -356,6 +364,7 @@ struct __attribute__ ((packed)) MConfigPacket {
 		ParamInfoPacket paramInfo;
 		ParamValuePacket paramValue;
 		ParamStringPacket paramString;
+		ChannelPacket channel;
 	} cfgPayload;
 };
 
@@ -436,6 +445,32 @@ static const uint8_t MAX_SEQUENCE_NUMBER = 8;
 
 std::string serializePacket(const MPacket& packet);
 bool deserializePacket(MPacket &packet, const std::string& str);
+
+/**
+ * Satellite line format, used between MSatProtocol and a SatBridge over a serial line:
+ *
+ *     [<address, 16 hex digits>/<packet, 36 hex digits>]
+ *
+ * Towards the satellite side the address is the sender's (e.g. a remote's ESP-NOW MAC); towards the radio
+ * side it is the destination, or SAT_BROADCAST_ADDR for a broadcast. 55 characters per packet.
+ */
+static const NodeAddr SAT_BROADCAST_ADDR = {{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff}};
+static const size_t SAT_LINE_LENGTH = 1 + 2*sizeof(NodeAddr) + 1 + 2*sizeof(MPacket) + 1;
+std::string serializeSatLine(const NodeAddr& addr, const MPacket& packet);
+//! Parses one complete line (with brackets). Checks length, hex digits and the packet CRC.
+bool deserializeSatLine(const std::string& line, NodeAddr& addr, MPacket& packet);
+
+//! Collects Sat lines from a byte stream. '[' always starts a new line (it can't occur inside one), bytes
+//! outside a line are ignored, and a line never grows beyond SAT_LINE_LENGTH -- so it resyncs after garbage.
+class SatLineReader {
+public:
+    //! Feed one byte. Returns true when a complete line (from '[' to ']') is available in line().
+    bool feed(char c);
+    const std::string& line() const { return line_; }
+protected:
+    std::string line_;
+    bool complete_ = false;
+};
 
 }; // namespace rmt
 }; // namespace bb

@@ -5,6 +5,8 @@
 
 #include "BBRMESPProtocol.h"
 #include "../../BBRTypes.h"
+#include <esp_wifi.h>
+#include <soc/soc_caps.h>
 
 using namespace bb;
 using namespace bb::rmt;
@@ -152,16 +154,13 @@ bool MESPProtocol::step() {
     return MProtocol::step();
 }
 
-bool MESPProtocol::sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpS) {
-    packet.seqnum = seqnum_;
-    packet.source = source_;
-    packet.crc = packet.calculateCRC();
+bool MESPProtocol::transmitRaw(const NodeAddr& addr, const MPacket& packet) {
+    // A bridge sends to whoever it forwards for; ESP-NOW needs them registered as peers. addTempPeer() also
+    // keeps an existing temporary peer alive while traffic flows.
+    if(isForwarding() && addr != broadcastAddr) addTempPeer(addr);
 
-    //bb::rmt::printf("Sending packet to %s\n", addr.toString().c_str());
-
-    esp_err_t error = esp_now_send(addr.byte, (uint8_t*)&packet, sizeof(packet));
+    esp_err_t error = esp_now_send(addr.byte, (const uint8_t*)&packet, sizeof(packet));
     if(error == ESP_OK) {
-        if(bumpS) bumpSeqnum();
         return true;
     } else {
         switch(error) {
@@ -199,13 +198,107 @@ bool MESPProtocol::sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpS)
     return false;
 }
 
-bool MESPProtocol::sendBroadcastPacket(MPacket& packet, bool bumpS) {
-    if(sendPacket(broadcastAddr, packet, bumpS) == true) {
-        return true;
-    } else {
-        Serial.printf("Failed to send broadcast packet\n");
-        return false;
+bool MESPProtocol::transmitRawBroadcast(const MPacket& packet) {
+    if(!broadcastAdded_) addBroadcastAddress();
+    return transmitRaw(broadcastAddr, packet);
+}
+
+// ---- Channels ----
+
+bool MESPProtocol::supportsChannelChange() {
+    return espNowInitialized_ && WiFi.status() != WL_CONNECTED;
+}
+
+uint8_t MESPProtocol::currentChannel() {
+    uint8_t primary = 0;
+    wifi_second_chan_t second;
+    if(esp_wifi_get_channel(&primary, &second) != ESP_OK) return 0;
+    return primary;
+}
+
+std::vector<uint8_t> MESPProtocol::availableChannels() {
+    std::vector<uint8_t> c;
+    for(uint8_t i=1; i<=13; i++) c.push_back(i);
+    return c;
+}
+
+bool MESPProtocol::setChannel(uint8_t channel) {
+    if(!supportsChannelChange() || channel < 1 || channel > 13) return false;
+    return esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE) == ESP_OK;
+}
+
+// Spectrum: sum the airtime of every frame heard while listening on a channel.
+static volatile uint32_t sniffAirtimeUS = 0;
+
+#if !(defined(SOC_WIFI_HE_SUPPORT) && SOC_WIFI_HE_SUPPORT)
+// PHY rate of a received frame in Mbit/s, and its preamble time.
+static float frameRateMbps(const wifi_pkt_rx_ctrl_t& c, uint32_t& preambleUS) {
+    if(c.sig_mode == 0) { // legacy (802.11b DSSS / 802.11g OFDM)
+        switch(c.rate) {
+        case 0:  preambleUS = 192; return 1;
+        case 1:  preambleUS = 192; return 2;
+        case 2:  preambleUS = 192; return 5.5;
+        case 3:  preambleUS = 192; return 11;
+        case 5:  preambleUS = 96;  return 2;
+        case 6:  preambleUS = 96;  return 5.5;
+        case 7:  preambleUS = 96;  return 11;
+        case 8:  preambleUS = 20;  return 48;
+        case 9:  preambleUS = 20;  return 24;
+        case 10: preambleUS = 20;  return 12;
+        case 11: preambleUS = 20;  return 6;
+        case 12: preambleUS = 20;  return 54;
+        case 13: preambleUS = 20;  return 36;
+        case 14: preambleUS = 20;  return 18;
+        case 15: preambleUS = 20;  return 9;
+        default: preambleUS = 20;  return 6;
+        }
     }
+    // 802.11n: MCS 0..7 per stream at 20 MHz, long guard interval
+    static const float mcsRate[8] = {6.5, 13, 19.5, 26, 39, 52, 58.5, 65};
+    preambleUS = 36;
+    float r = mcsRate[c.mcs % 8] * (1 + c.mcs / 8);
+    if(c.cwb) r *= 2.08f;
+    return r;
+}
+#endif
+
+static void sniffCB(void* buf, wifi_promiscuous_pkt_type_t type) {
+    const wifi_promiscuous_pkt_t* pkt = (const wifi_promiscuous_pkt_t*)buf;
+#if defined(SOC_WIFI_HE_SUPPORT) && SOC_WIFI_HE_SUPPORT
+    uint32_t preambleUS = 40; // no portable rate field on Wi-Fi 6 chips: assume 6 Mbit/s
+    float rate = 6;
+#else
+    uint32_t preambleUS;
+    float rate = frameRateMbps(pkt->rx_ctrl, preambleUS);
+#endif
+    sniffAirtimeUS += preambleUS + uint32_t(pkt->rx_ctrl.sig_len * 8 / rate);
+}
+
+bool MESPProtocol::measureSpectrum(SpectrumMeasurement& result) {
+    if(!supportsChannelChange()) return false;
+    const unsigned long DWELL_MS = 100;
+    uint8_t home = currentChannel();
+    result = SpectrumMeasurement();
+    result.unit = SpectrumMeasurement::UNIT_PERCENT;
+    result.currentChannel = home;
+
+    wifi_promiscuous_filter_t filter = {};
+    filter.filter_mask = WIFI_PROMIS_FILTER_MASK_ALL;
+    esp_wifi_set_promiscuous_filter(&filter);
+    esp_wifi_set_promiscuous_rx_cb(sniffCB);
+    esp_wifi_set_promiscuous(true);
+    for(uint8_t ch: availableChannels()) {
+        esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+        sniffAirtimeUS = 0;
+        delay(DWELL_MS);
+        float percent = sniffAirtimeUS / (DWELL_MS * 10.0f); // us / (ms * 1000) * 100
+        if(percent > 100) percent = 100;
+        result.channels.push_back({ch, uint16_t(2407 + 5 * ch), percent});
+    }
+    esp_wifi_set_promiscuous(false);
+    esp_wifi_set_promiscuous_rx_cb(nullptr);
+    esp_wifi_set_channel(home, WIFI_SECOND_CHAN_NONE);
+    return true;
 }
 
 bool MESPProtocol::acceptsPairingRequests() {

@@ -266,13 +266,16 @@ bool Protocol::step() {
     }
 
     bool retval = true;
-    if(WRAPPEDDIFF(micros(), usLastTransmit_, ULONG_MAX) > transmitUSGap_) {
-        if(transmitter_ != nullptr) {
-            //if(protocolType() == DROIDDEPOT_BLE) bb::rmt::printf("transmitting in %c\n", protocolType());
-            if(transmitter_->transmit() == false) retval = false;
-            usLastTransmit_ = micros();
-        } 
-    } 
+    // Fixed period: advance the schedule by one gap instead of restarting it at "now". step() runs once per
+    // runloop cycle, so "now + gap" would always wait for the first cycle *past* the gap (25 Hz at a 9.6 ms
+    // cycle became 20.8 Hz). Single gaps now vary by one cycle, the average is exact. After a stall (or at
+    // the start, usLastTransmit_ == 0) resync to now instead of sending a burst.
+    unsigned long now = micros();
+    if(transmitter_ != nullptr && WRAPPEDDIFF(now, usLastTransmit_, ULONG_MAX) >= transmitUSGap_) {
+        if(transmitter_->transmit() == false) retval = false;
+        usLastTransmit_ += transmitUSGap_;
+        if(WRAPPEDDIFF(now, usLastTransmit_, ULONG_MAX) > transmitUSGap_) usLastTransmit_ = now;
+    }
 
     return retval;
 }

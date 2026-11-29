@@ -4,6 +4,7 @@
 #include <Arduino.h>
 #include <vector>
 #include "../BBRMProtocol.h"
+#include <deque>
 
 // Channel table
 // ==============================
@@ -77,8 +78,8 @@ public:
 
     virtual bool step() override;
 
-    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true) override;
-    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true) override;
+    virtual bool transmitRaw(const NodeAddr& addr, const MPacket& packet) override;
+    virtual bool transmitRawBroadcast(const MPacket& packet) override;
 
     virtual bool waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)> fn, 
                                NodeAddr& addr, MPacket& packet, 
@@ -93,6 +94,15 @@ public:
 	} DebugFlags;
 
 	void setDebugFlags(DebugFlags);
+
+	// Channels (802.15.4: 11..26; the usable set is the radio's scan mask, ATSC)
+	virtual bool supportsSpectrumMeasurement() override { return apiMode_; }
+	//! Energy detect (ATED) on every channel of the scan mask, in dBm. Takes about 1 s.
+	virtual bool measureSpectrum(SpectrumMeasurement& result) override;
+	virtual bool supportsChannelChange() override { return apiMode_; }
+	virtual uint8_t currentChannel() override { return chan_; }
+	virtual std::vector<uint8_t> availableChannels() override;
+	virtual bool setChannel(uint8_t channel) override;
 
 protected:
 	bool enterATModeIfNecessary();
@@ -109,6 +119,9 @@ protected:
 	bool setAPIMode(bool onoff);
 	bool sendAPIModeATCommand(uint8_t frameID, const char* cmd, uint32_t& argument, bool request=false);
 	bool receiveAPIMode(NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet);
+	//! AT command as an API frame (no AT mode, no guard times). Waits up to timeoutMS for its response and
+	//! returns the response's data bytes. Other frames arriving meanwhile are dropped.
+	bool apiCommand(const char* cmd, const uint8_t* param, size_t paramLen, std::vector<uint8_t>& response, unsigned long timeoutMS = 200);
 
 protected:
 	DebugFlags debug_;
@@ -120,6 +133,10 @@ protected:
 	bool apiMode_;
 	uint8_t chan_;
 	uint16_t pan_;
+	uint16_t scanMask_ = 0x1FFE; // ATSC: bit 0 = channel 11 (0x0B); default covers XBee and XBee-PRO
+	//! Data packets that arrived while apiCommand() waited for an AT response; handled by step() / waitForPacket().
+	struct PendingPacket { NodeAddr addr; MPacket packet; };
+	std::deque<PendingPacket> pendingRX_;
 	bool initialized_;
 
 	NodeAddr hwAddress_;
@@ -207,6 +224,8 @@ protected:
 
 	bool send(const APIFrame& frame);
 	bool receive(APIFrame& frame);
+	//! Extracts address, RSSI and packet from a received RX frame (16 or 64 bit address).
+	bool unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet);
 };
 
 }; // rmt

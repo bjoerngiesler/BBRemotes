@@ -169,18 +169,22 @@ bool MUDPProtocol::init(const std::string& nodeName) {
 
 bool MUDPProtocol::receiveFrom(int sock, AddrAndPacket& ap) {
     while(true) {
-        MPacket packet;
+        uint8_t buf[sizeof(MPacket) + 1];
         sockaddr_in src = {};
         socklen_t len = sizeof(src);
-        ssize_t n = ::recvfrom(sock, &packet, sizeof(packet), 0, (sockaddr*)&src, &len);
+        ssize_t n = ::recvfrom(sock, buf, sizeof(buf), 0, (sockaddr*)&src, &len);
         if(n < 0) return false; // EWOULDBLOCK: nothing waiting
+        MPacket packet;
+        memcpy(&packet, buf, sizeof(packet));
+        size_t expected = sizeof(MPacket) + (simChannels_ > 0 ? 1 : 0);
+        if(simChannels_ > 0 && n == (ssize_t)expected && buf[sizeof(MPacket)] != simChannel_) continue; // another channel
 
         uint16_t srcPort = ntohs(src.sin_port);
         // Our own multicast packets come back through the loop -- ignore them.
         if(srcPort == localAddr_.port() &&
            (src.sin_addr.s_addr == localIP_ || src.sin_addr.s_addr == htonl(INADDR_LOOPBACK))) continue;
 
-        if(n != (ssize_t)sizeof(MPacket) || packet.calculateCRC() != packet.crc) {
+        if(n != (ssize_t)expected || packet.calculateCRC() != packet.crc) {
             badPackets_++;
             continue;
         }
@@ -215,37 +219,49 @@ bool MUDPProtocol::step() {
     return MProtocol::step();
 }
 
-bool MUDPProtocol::sendTo(uint32_t ipNetOrder, uint16_t port, MPacket& packet, bool bumpS) {
+bool MUDPProtocol::sendTo(uint32_t ipNetOrder, uint16_t port, const MPacket& packet) {
     if(!initialized_) return false;
-    packet.seqnum = seqnum_;
-    packet.source = source_;
-    packet.crc = packet.calculateCRC();
 
     sockaddr_in dst = {};
     dst.sin_family = AF_INET;
     dst.sin_addr.s_addr = ipNetOrder;
     dst.sin_port = htons(port);
-    ssize_t n = ::sendto(unicastSock_, &packet, sizeof(packet), 0, (sockaddr*)&dst, sizeof(dst));
-    if(n != (ssize_t)sizeof(packet)) {
+    uint8_t buf[sizeof(MPacket) + 1];
+    memcpy(buf, &packet, sizeof(packet));
+    buf[sizeof(MPacket)] = simChannel_;
+    size_t size = sizeof(MPacket) + (simChannels_ > 0 ? 1 : 0);
+    ssize_t n = ::sendto(unicastSock_, buf, size, 0, (sockaddr*)&dst, sizeof(dst));
+    if(n != (ssize_t)size) {
         bb::rmt::printf("UDP: sending to %s:%u failed (%s)\n", inet_ntoa(dst.sin_addr), (unsigned int)port, strerror(errno));
         return false;
     }
-    if(bumpS) bumpSeqnum();
     return true;
 }
 
-bool MUDPProtocol::sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpS) {
+bool MUDPProtocol::transmitRaw(const NodeAddr& addr, const MPacket& packet) {
     if(!addr.isIPAddress()) {
         bb::rmt::printf("UDP: %s is not an IP address\n", addr.toString().c_str());
         return false;
     }
     uint32_t ip;
     memcpy(&ip, addr.byte, 4);
-    return sendTo(ip, addr.port(), packet, bumpS);
+    return sendTo(ip, addr.port(), packet);
 }
 
-bool MUDPProtocol::sendBroadcastPacket(MPacket& packet, bool bumpS) {
-    return sendTo(groupIP_, groupPort_, packet, bumpS);
+bool MUDPProtocol::transmitRawBroadcast(const MPacket& packet) {
+    return sendTo(groupIP_, groupPort_, packet);
+}
+
+std::vector<uint8_t> MUDPProtocol::availableChannels() {
+    std::vector<uint8_t> c;
+    for(uint8_t i=1; i<=simChannels_; i++) c.push_back(i);
+    return c;
+}
+
+bool MUDPProtocol::setChannel(uint8_t channel) {
+    if(simChannels_ == 0 || channel < 1 || channel > simChannels_) return false;
+    simChannel_ = channel;
+    return true;
 }
 
 bool MUDPProtocol::acceptsPairingRequests() {

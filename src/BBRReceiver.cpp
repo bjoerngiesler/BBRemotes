@@ -10,6 +10,10 @@ uint8_t Receiver::numInputs(){
 }
 
 InputID Receiver::addInput(const std::string& name, std::function<void(float)> callback) {
+    if(!isValidPackedName(name, MAX_INPUT_NAME_LEN)) { // must survive the trip to a configurator unchanged
+        bb::rmt::printf("Error: input name \"%s\" must be 1..%d characters of [A-Za-z0-9_] -- not added\n", name.c_str(), MAX_INPUT_NAME_LEN);
+        return INPUT_INVALID;
+    }
     if(inputWithName(name) != INPUT_INVALID) return INPUT_INVALID; // was "return false", i.e. input ID 0
     if(inputs_.size() >= INPUT_INVALID) return INPUT_INVALID;      // IDs 0..254 only
 

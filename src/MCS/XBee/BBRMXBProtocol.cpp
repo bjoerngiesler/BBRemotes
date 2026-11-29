@@ -133,6 +133,13 @@ bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan,
 		return false;
 	}
 
+	// which channels the radio supports / scans (also used for the spectrum measurement)
+	retval = sendStringAndWaitForResponse("ATSC");
+	if(retval != "") {
+		uint16_t sc = strtol(retval.c_str(), 0, 16);
+		if(sc != 0) scanMask_ = sc;
+	}
+
 	// check output power
 	retval = sendStringAndWaitForResponse("ATPP");; 
 	if(retval != "") {
@@ -199,6 +206,11 @@ bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan,
 
 bool MXBProtocol::step() {
 	int packetsHandled = 0;
+	while(!pendingRX_.empty()) {
+		PendingPacket pp = pendingRX_.front();
+		pendingRX_.pop_front();
+		MProtocol::incomingPacket(pp.addr, pp.packet);
+	}
 	while(available()) {
 		if(apiMode_) {
 			NodeAddr srcAddr;
@@ -423,19 +435,15 @@ void MXBProtocol::setDebugFlags(DebugFlags debug) {
 }
 
 
-bool MXBProtocol::sendBroadcastPacket(MPacket& packet, bool bumpSeqnum) {
+bool MXBProtocol::transmitRawBroadcast(const MPacket& packet) {
 	NodeAddr addr;
 	addr.fromXBeeAddress(0,0xffff);
-	return sendPacket(addr, packet, bumpSeqnum);
+	return transmitRaw(addr, packet);
 }
 
-bool MXBProtocol::sendPacket(const NodeAddr& dest, MPacket& packet, bool bumpS) {
+bool MXBProtocol::transmitRaw(const NodeAddr& dest, const MPacket& packet) {
 	uint8_t buf[11+sizeof(packet)];
 	bool ack = false;
-
-	packet.seqnum = seqnum_;
-	packet.source = source_;
-	packet.crc = packet.calculateCRC();
 
 	buf[0] = 0x0;  // transmit request - 64bit frame. This is deprecated.
 	buf[1] = 0x0;  // no response frame
@@ -459,11 +467,7 @@ bool MXBProtocol::sendPacket(const NodeAddr& dest, MPacket& packet, bool bumpS) 
 	//printf("\n");
 
 	APIFrame frame(buf, 11+sizeof(packet));
-	if(send(frame) == true) {
-		if(bumpS) bumpSeqnum();
-		return true;
-	}
-	return false;
+	return send(frame);
 }
 
 bool MXBProtocol::available() {
@@ -483,9 +487,10 @@ bool MXBProtocol::receiveAPIMode(NodeAddr& srcAddr, uint8_t& rssi, MPacket& pack
 		//printf("receive(): failure\n");
 		return false;
 	}
+	return unpackRXFrame(frame, srcAddr, rssi, packet);
+}
 
-	//printf("Received frame of length %d, first char 0x%x\n", frame.length(), frame.data()[0]);
-
+bool MXBProtocol::unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet) {
 	if(frame.is16BitRXPacket()) { // 16bit address frame
 		printf("16bit address packet!\n");
 		if(frame.length() != sizeof(MPacket) + 5) {
@@ -530,6 +535,17 @@ bool MXBProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAdd
                                 NodeAddr& addr, MPacket& packet, 
                                 bool handleOthers, float timeout) {
     bool retval = false;
+
+    while(!pendingRX_.empty()) {
+		PendingPacket pp = pendingRX_.front();
+		pendingRX_.pop_front();
+		if(fn(pp.packet, pp.addr)) {
+			addr = pp.addr;
+			packet = pp.packet;
+			return true;
+		}
+		if(handleOthers) incomingPacket(pp.addr, pp.packet);
+    }
 
     while(true) {
 		if(!available()) {
@@ -685,6 +701,88 @@ bool MXBProtocol::sendAPIModeATCommand(uint8_t frameID, const char* cmd, uint32_
 		}
 	}
 	return true;
+}
+
+bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t paramLen, std::vector<uint8_t>& response, unsigned long timeoutMS) {
+	if(!apiMode_ || strlen(cmd) != 2 || paramLen > 8) return false;
+	static uint8_t frameID = 0;
+	frameID = (frameID % 250) + 1; // never 0: 0 means "no response"
+	uint8_t buf[4 + 8];
+	buf[0] = 0x08; // AT command
+	buf[1] = frameID;
+	buf[2] = cmd[0];
+	buf[3] = cmd[1];
+	if(paramLen > 0) memcpy(buf + 4, param, paramLen);
+	APIFrame frame(buf, 4 + paramLen);
+	if(!send(frame)) return false;
+
+	unsigned long start = millis();
+	while(millis() - start < timeoutMS) {
+		if(!uart_->available()) { delay(1); continue; }
+		APIFrame reply;
+		if(!receive(reply)) continue;
+		if(!reply.isATResponse()) {
+			// Data arriving meanwhile (e.g. a discovery reply during a channel switch) must not get lost.
+			PendingPacket pp;
+			uint8_t rssi;
+			if(reply.isRXPacket() && unpackRXFrame(reply, pp.addr, rssi, pp.packet)) {
+				if(pendingRX_.size() >= 32) pendingRX_.pop_front();
+				pendingRX_.push_back(pp);
+			}
+			continue;
+		}
+		const uint8_t* d = reply.data();
+		uint16_t len = reply.length();
+		if(len < 5 || d[1] != frameID || d[2] != cmd[0] || d[3] != cmd[1]) continue;
+		if(d[4] != 0) {
+			printf("XBee: AT%s returned status %d\n", cmd, d[4]);
+			return false;
+		}
+		response.assign(d + 5, d + len);
+		return true;
+	}
+	printf("XBee: no response to AT%s\n", cmd);
+	return false;
+}
+
+std::vector<uint8_t> MXBProtocol::availableChannels() {
+	// The scan mask (ATSC) lists the channels ED measures. Its factory default 0x1FFE covers 12..23, but
+	// non-PRO XBees also run on 11 and 24..26 -- the default channel here is 26. So the current channel always counts.
+	std::vector<uint8_t> c;
+	bool haveCurrent = false;
+	for(int i=0; i<16; i++) {
+		if(!(scanMask_ & (1 << i))) continue;
+		c.push_back(0x0B + i);
+		if(0x0B + i == chan_) haveCurrent = true;
+	}
+	if(!haveCurrent && chan_ >= 0x0B && chan_ <= 0x1A) c.push_back(chan_);
+	return c;
+}
+
+bool MXBProtocol::setChannel(uint8_t channel) {
+	bool valid = false;
+	for(uint8_t c: availableChannels()) if(c == channel) valid = true;
+	if(!valid) return false;
+	std::vector<uint8_t> resp;
+	if(!apiCommand("CH", &channel, 1, resp)) return false;
+	chan_ = channel;
+	return true;
+}
+
+bool MXBProtocol::measureSpectrum(SpectrumMeasurement& result) {
+	// ED with scan duration exponent 2: about 61 ms per channel. The reply has one byte per channel of the
+	// scan mask, in ascending order: the energy in -dBm.
+	uint8_t duration = 2;
+	std::vector<uint8_t> resp;
+	if(!apiCommand("ED", &duration, 1, resp, 3000)) return false;
+	std::vector<uint8_t> channels = availableChannels();
+	result = SpectrumMeasurement();
+	result.unit = SpectrumMeasurement::UNIT_DBM;
+	result.currentChannel = chan_;
+	for(size_t i=0; i<channels.size() && i<resp.size(); i++) {
+		result.channels.push_back({channels[i], uint16_t(2405 + 5 * (channels[i] - 11)), -float(resp[i])});
+	}
+	return !result.channels.empty();
 }
 
 static uint32_t total = 0;

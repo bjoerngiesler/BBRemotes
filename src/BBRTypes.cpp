@@ -180,6 +180,14 @@ bool bb::rmt::operator<(const NodeAddr& a1, const NodeAddr& a2) {
 }
 
 // Standard CRC-32 (IEEE 802.3, reflected, poly 0xEDB88320). Bitwise to save flash; only used on load/store.
+bool bb::rmt::isValidPackedName(const std::string& name, uint8_t maxLen) {
+    if(name.empty() || name.size() > maxLen) return false;
+    for(char c: name) {
+        if(!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_')) return false;
+    }
+    return true;
+}
+
 uint32_t bb::rmt::crc32(const uint8_t* data, size_t len) {
     uint32_t crc = 0xffffffff;
     while(len--) {

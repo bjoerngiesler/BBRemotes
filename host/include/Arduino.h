@@ -10,6 +10,8 @@
 #include <cstdarg>
 #include <string>
 #include <functional>
+#include <deque>
+#include <mutex>
 
 #if !defined(BBR_HOST)
 #define BBR_HOST 1
@@ -50,16 +52,34 @@ struct Print {
     void println(unsigned long v) { ::printf("%lu\n", v); }
 };
 
+// By default, writes go to stdout and nothing is ever received. connect() links two ports like a null-modem
+// cable -- each one's writes become the other's input -- e.g. to test MSatProtocol and SatBridge. Thread-safe.
 struct HardwareSerial: public Print {
     void begin(unsigned long) {}
     void end() {}
     void flush() { fflush(stdout); }
-    int available() { return 0; }
-    int read() { return -1; }
-    size_t write(uint8_t c) { putchar(c); return 1; }
-    size_t write(const char* s) { fputs(s, stdout); return strlen(s); }
+    void connect(HardwareSerial* peer) { peer_ = peer; peer->peer_ = this; }
+    int available() { std::lock_guard<std::mutex> l(m_); return int(rx_.size()); }
+    int read() {
+        std::lock_guard<std::mutex> l(m_);
+        if(rx_.empty()) return -1;
+        int c = rx_.front(); rx_.pop_front(); return c;
+    }
+    size_t write(uint8_t c) { return write(&c, 1); }
+    size_t write(const char* s) { return write((const uint8_t*)s, strlen(s)); }
+    size_t write(const uint8_t* data, size_t len) {
+        if(peer_ == nullptr) { fwrite(data, 1, len, stdout); return len; }
+        std::lock_guard<std::mutex> l(peer_->m_);
+        peer_->rx_.insert(peer_->rx_.end(), data, data + len);
+        return len;
+    }
     operator bool() const { return true; }
+private:
+    std::deque<uint8_t> rx_;
+    std::mutex m_;
+    HardwareSerial* peer_ = nullptr;
 };
+typedef HardwareSerial Stream; // the host has only one serial class
 extern HardwareSerial Serial, Serial1;
 
 #define constrain(a,l,h) ((a)<(l)?(l):((a)>(h)?(h):(a)))
