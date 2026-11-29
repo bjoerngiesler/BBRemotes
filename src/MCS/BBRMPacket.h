@@ -283,7 +283,7 @@ struct __attribute__ ((packed)) MConfigPacket {
 
 	struct __attribute__ ((packed)) NamePacket {
 		uint8_t index;
-		MaxlenString name;
+		PackedName<NAME_MAXLEN> name;           // input names: up to MAX_INPUT_NAME_LEN (13) chars of [A-Za-z0-9_]
 	};
 
 	struct __attribute__ ((packed)) MixPacket {

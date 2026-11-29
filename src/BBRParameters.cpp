@@ -5,14 +5,6 @@
 using namespace bb;
 using namespace bb::rmt;
 
-bool bb::rmt::isValidParameterName(const std::string& name, uint8_t maxLen) {
-    if(name.empty() || name.size() > maxLen) return false;
-    for(char c: name) {
-        if(!((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_')) return false;
-    }
-    return true;
-}
-
 // ------------------------------------------------------------------------------------------------
 // Parameter
 // ------------------------------------------------------------------------------------------------
@@ -178,7 +170,7 @@ static Parameter& dummyParameter() {
 }
 
 Parameter& ParameterGroup::addParameter(std::unique_ptr<Parameter> p) {
-    if(!isValidParameterName(p->name(), MAX_PARAM_NAME_LEN)) {
+    if(!isValidPackedName(p->name(), MAX_PARAM_NAME_LEN)) {
         bb::rmt::printf("Error: parameter name \"%s\" in group \"%s\" must be 1..%d characters of [A-Za-z0-9_] -- not registered\n",
                         p->name().c_str(), name_.c_str(), MAX_PARAM_NAME_LEN);
         return dummyParameter();
@@ -268,7 +260,7 @@ ParameterRegistry& ParameterRegistry::global() {
 ParameterGroup& ParameterRegistry::group(const std::string& name) {
     ParameterGroup* g = findGroup(name);
     if(g != nullptr) return *g;
-    if(!isValidParameterName(name, MAX_GROUP_NAME_LEN) || groups_.size() >= 255) {
+    if(!isValidPackedName(name, MAX_GROUP_NAME_LEN) || groups_.size() >= 255) {
         bb::rmt::printf("Error: parameter group \"%s\" must be 1..%d characters of [A-Za-z0-9_] (or there are too many groups) -- not created\n",
                         name.c_str(), MAX_GROUP_NAME_LEN);
         static ParameterGroup dummy("<invalid>", nullptr);

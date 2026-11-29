@@ -147,6 +147,55 @@ struct __attribute__ ((packed)) MaxlenString {
     bool operator==(const String& other) const;
 };
 
+//! True if `name` is 1..maxLen characters from [A-Za-z0-9_] -- the characters PackedName can hold.
+bool isValidPackedName(const std::string& name, uint8_t maxLen);
+
+/**
+ * A name packed into 6 bits per character: 0 ends the string, then '0'-'9', 'A'-'Z', 'a'-'z', '_' (1..63).
+ * N bytes hold N*8/6 characters. Assigning an invalid name (see isValidPackedName()) stores an empty one.
+ * For identifiers (input and parameter names); node and storage names use MaxlenString, which allows any characters.
+ */
+template<uint8_t N> struct __attribute__ ((packed)) PackedName {
+    uint8_t bytes[N];
+    static constexpr uint8_t capacity() { return N * 8 / 6; }
+
+    PackedName& operator=(const std::string& str) {
+        memset(bytes, 0, N);
+        if(!isValidPackedName(str, capacity())) return *this;
+        for(size_t i=0; i<str.size(); i++) {
+            char c = str[i];
+            uint8_t sym = (c >= '0' && c <= '9') ? 1 + (c - '0') :
+                          (c >= 'A' && c <= 'Z') ? 11 + (c - 'A') :
+                          (c >= 'a' && c <= 'z') ? 37 + (c - 'a') : 63; // '_'
+            for(int b=5; b>=0; b--) {
+                if(sym & (1 << b)) {
+                    size_t bit = i * 6 + (5 - b);
+                    bytes[bit / 8] |= 0x80 >> (bit % 8);
+                }
+            }
+        }
+        return *this;
+    }
+
+    operator std::string() const {
+        std::string s;
+        for(uint8_t i=0; i<capacity(); i++) {
+            uint8_t sym = 0;
+            for(int b=0; b<6; b++) {
+                size_t bit = i * 6 + b;
+                sym = (sym << 1) | ((bytes[bit / 8] >> (7 - bit % 8)) & 1);
+            }
+            if(sym == 0) break;
+            s += (sym <= 10) ? char('0' + sym - 1) : (sym <= 36) ? char('A' + sym - 11) :
+                 (sym <= 62) ? char('a' + sym - 37) : '_';
+        }
+        return s;
+    }
+};
+
+//! Longest input name: PackedName in the space of a MaxlenString.
+static const uint8_t MAX_INPUT_NAME_LEN = NAME_MAXLEN * 8 / 6; // 13
+
 //! Standard CRC-32 (IEEE 802.3), used for stored data.
 uint32_t crc32(const uint8_t* data, size_t len);
 

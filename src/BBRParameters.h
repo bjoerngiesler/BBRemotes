@@ -43,50 +43,6 @@ static const uint8_t MAX_GROUP_NAME_LEN = GROUP_NAME_BYTES * 8 / 6;  //!< 18 cha
 static const uint8_t MAX_PARAM_NAME_LEN = PARAM_NAME_BYTES * 8 / 6;  //!< 17 characters
 static const uint8_t MAX_STRING_PARAM_LEN = 63; //!< longest string parameter (WPA passphrases have up to 63 characters)
 
-//! True if `name` is 1..maxLen characters from [A-Za-z0-9_].
-bool isValidParameterName(const std::string& name, uint8_t maxLen);
-
-/**
- * A name packed into 6 bits per character: 0 ends the string, then '0'-'9', 'A'-'Z', 'a'-'z', '_' (1..63).
- * N bytes hold N*8/6 characters. Assigning an invalid name (see isValidParameterName()) stores an empty one.
- */
-template<uint8_t N> struct __attribute__ ((packed)) PackedName {
-    uint8_t bytes[N];
-    static constexpr uint8_t capacity() { return N * 8 / 6; }
-
-    PackedName& operator=(const std::string& str) {
-        memset(bytes, 0, N);
-        if(!isValidParameterName(str, capacity())) return *this;
-        for(size_t i=0; i<str.size(); i++) {
-            char c = str[i];
-            uint8_t sym = (c >= '0' && c <= '9') ? 1 + (c - '0') :
-                          (c >= 'A' && c <= 'Z') ? 11 + (c - 'A') :
-                          (c >= 'a' && c <= 'z') ? 37 + (c - 'a') : 63; // '_'
-            for(int b=5; b>=0; b--) {
-                if(sym & (1 << b)) {
-                    size_t bit = i * 6 + (5 - b);
-                    bytes[bit / 8] |= 0x80 >> (bit % 8);
-                }
-            }
-        }
-        return *this;
-    }
-
-    operator std::string() const {
-        std::string s;
-        for(uint8_t i=0; i<capacity(); i++) {
-            uint8_t sym = 0;
-            for(int b=0; b<6; b++) {
-                size_t bit = i * 6 + b;
-                sym = (sym << 1) | ((bytes[bit / 8] >> (7 - bit % 8)) & 1);
-            }
-            if(sym == 0) break;
-            s += (sym <= 10) ? char('0' + sym - 1) : (sym <= 36) ? char('A' + sym - 11) :
-                 (sym <= 62) ? char('a' + sym - 37) : '_';
-        }
-        return s;
-    }
-};
 
 //! Raw 32 bit parameter value as stored and transmitted: int32 for INT and BOOL (0/1), IEEE float for FLOAT.
 union ParameterValue {
