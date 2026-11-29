@@ -4,15 +4,39 @@
   Behaves like a small droid: inputs "turn" and "vel" with default mixes from axes 0 and 1, accepts
   pairing requests, prints the inputs, and sends telemetry back to the paired transmitter.
 
+  Parameter "telemetry.rateHz" (1..50, default 10) sets the telemetry rate; a paired configurator (e.g. a
+  remote) can read, set and save it. Saved parameters go to the files udp_rx_<name>_<group>.par next to the
+  program's working directory and are loaded at start.
+
     ./udp_rx [name] [seconds]     defaults: "HostRx", run forever
 */
 #include <LibBBRemotes.h>
+#include <cstdio>
 
 using namespace bb::rmt;
 
 static float turn = 0, vel = 0;
 static unsigned long packets = 0;
 static float maxTurn = 0, maxVel = 0;
+static int telemetryRateHz = 10;
+static std::string storagePrefix;
+
+// Parameter storage: one file per group.
+static bool writeParams(const std::string& key, const void* data, size_t size) {
+    FILE* f = fopen((storagePrefix + key + ".par").c_str(), "wb");
+    if(f == nullptr) return false;
+    bool ok = fwrite(data, 1, size, f) == size;
+    fclose(f);
+    return ok;
+}
+
+static int readParams(const std::string& key, void* data, size_t maxSize) {
+    FILE* f = fopen((storagePrefix + key + ".par").c_str(), "rb");
+    if(f == nullptr) return -1;
+    size_t n = fread(data, 1, maxSize, f);
+    fclose(f);
+    return int(n);
+}
 
 int main(int argc, char** argv) {
     const char* name = argc > 1 ? argv[1] : "HostRx";
@@ -24,6 +48,19 @@ int main(int argc, char** argv) {
     if(getenv("BBR_UDP_IF") != nullptr) protocol.setInterface(getenv("BBR_UDP_IF"));
     else if(getenv("BBR_UDP_LAN") == nullptr) protocol.setInterface("127.0.0.1");
     if(!protocol.init(name)) return 1;
+
+    storagePrefix = std::string("udp_rx_") + name + "_";
+    ParameterRegistry& reg = ParameterRegistry::global();
+    reg.group("telemetry").add("rateHz", telemetryRateHz).range(1, 50).help("Telemetry rate in Hz")
+        .onChange([](Parameter& p, Parameter::Source s) {
+            Serial.printf("Telemetry rate now %d Hz (%s)\n", p.asInt(), s == Parameter::SOURCE_NETWORK ? "network" : "local");
+        });
+    reg.setStorageFunctions(readParams, writeParams);
+    FILE* saved = fopen((storagePrefix + ParameterRegistry::storageKey("telemetry") + ".par").c_str(), "rb");
+    if(saved != nullptr) {
+        fclose(saved);
+        if(reg.load()) Serial.printf("Loaded saved parameters: telemetry rate %d Hz\n", telemetryRateHz);
+    }
     Receiver* rx = protocol.createReceiver();
     InputID turnI = rx->addInput("turn", turn);
     InputID velI = rx->addInput("vel", vel);
@@ -44,7 +81,7 @@ int main(int argc, char** argv) {
     unsigned long start = millis(), lastTelemetry = 0;
     while(seconds <= 0 || millis() - start < seconds * 1000) {
         protocol.step();
-        if(millis() - lastTelemetry > 100) { // 10 Hz, like a droid
+        if(millis() - lastTelemetry > 1000UL / telemetryRateHz) { // default 10 Hz, like a droid
             lastTelemetry = millis();
             Telemetry t = {};
             t.batteryStatus = Telemetry::STATUS_NA;
