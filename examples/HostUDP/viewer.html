@@ -102,10 +102,11 @@ function buildRemote(key) {
     <h2>${r.title} <span id="${key}rate">no data</span></h2>
     <div class="row">
       <div class="gauge">
-        <svg width="120" height="120" viewBox="-60 -60 120 120" aria-label="Joystick">
-          <rect x="-56" y="-56" width="112" height="112" rx="10" fill="var(--track)"/>
-          <line x1="-56" y1="0" x2="56" y2="0" stroke="var(--line)"/><line x1="0" y1="-56" x2="0" y2="56" stroke="var(--line)"/>
-          <circle id="${key}joy" r="9" fill="var(--accent)"/>
+        <svg width="240" height="240" viewBox="-60 -60 120 120" aria-label="Joystick">
+          <rect x="-60" y="-60" width="120" height="120" rx="4" fill="var(--track)"/>
+          <line x1="-56" y1="0" x2="56" y2="0" stroke="var(--line)" stroke-width="0.5"/><line x1="0" y1="-56" x2="0" y2="56" stroke="var(--line)" stroke-width="0.5"/>
+          <rect x="-46" y="-46" width="92" height="92" fill="none" stroke="var(--line)" stroke-width="0.5" stroke-dasharray="2 2"/>
+          <circle id="${key}joy" r="5" fill="var(--accent)"/>
         </svg>Joystick<b id="${key}joyv">–</b>
       </div>
       <div class="gauge">
