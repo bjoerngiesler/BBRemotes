@@ -719,8 +719,16 @@ bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t param
 }
 
 std::vector<uint8_t> MXBProtocol::availableChannels() {
+	// The scan mask (ATSC) lists the channels ED measures. Its factory default 0x1FFE covers 12..23, but
+	// non-PRO XBees also run on 11 and 24..26 -- the default channel here is 26. So the current channel always counts.
 	std::vector<uint8_t> c;
-	for(int i=0; i<16; i++) if(scanMask_ & (1 << i)) c.push_back(0x0B + i);
+	bool haveCurrent = false;
+	for(int i=0; i<16; i++) {
+		if(!(scanMask_ & (1 << i))) continue;
+		c.push_back(0x0B + i);
+		if(0x0B + i == chan_) haveCurrent = true;
+	}
+	if(!haveCurrent && chan_ >= 0x0B && chan_ <= 0x1A) c.push_back(chan_);
 	return c;
 }
 
