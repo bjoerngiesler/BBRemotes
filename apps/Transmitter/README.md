@@ -22,7 +22,7 @@ Drive Monaco droids from a PC or a handheld (ROG Ally, Steam Deck) with a gamepa
 ./bbr_transmitter --fullscreen          # e.g. on a handheld, started as a non-Steam game
 ```
 
-Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5).
+Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5); `--settings connection|mappings|parameters` opens the settings window on that tab. `--config-test` (headless, with `--pair`) changes a mapping and some parameters on the droid, checks the read-back and restores them -- `make check` runs it against `udp_rx`, whose example parameters cover every type.
 
 ## Controls
 
@@ -34,7 +34,13 @@ Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets th
 | A, B, X, Y | Btn1-4 (11-14) | greet, happy, re-center head, sad |
 | Left stick click, L1, R1, Start | BtnJoy, BtnL, BtnR, BtnConf (15-18) | drive mode, ... |
 
-**View/Back** (or `C`, or clicking the droid name) opens the connect panel: search for droids, pair, unpair. While it is open, the gamepad steers the menu and the droid gets neutral values. Without a gamepad: WASD = left stick, arrow keys = right stick, 1-4 = A/B/X/Y.
+**View/Back** (or `C`, or clicking the droid name) opens the settings window:
+
+- **Connection:** search for droids, pair, unpair.
+- **Mappings:** the droid's inputs and the receiver-side mix that feeds each one -- axis, 5-point curve (presets or per point), optional second axis added or multiplied. The plot shows where the controls are right now, computed exactly as when sending. "Apply to droid" sends the mix and reads it back to confirm.
+- **Parameters:** the droid's parameter groups, with a widget per type (slider for bounded numbers, checkbox, text, hidden text for secrets; read-only ones greyed out). A value goes to the droid when you finish editing it; "Save on droid" makes the changes permanent.
+
+While it is open, the gamepad steers the menu and the droid gets neutral values. Without a gamepad: WASD = left stick, arrow keys = right stick, 1-4 = A/B/X/Y.
 
 **Safety:** if the UI stops delivering input for more than 200 ms, the transmitter sends neutral values (sticks centered, buttons released) instead of the last command.
 

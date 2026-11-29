@@ -8,7 +8,8 @@
     bbr_transmitter [--sat <serial device>] [--if <ip> | --loopback] [--name <node name>] [--fullscreen]
     bbr_transmitter --headless [--pair <droid name>] [--seconds <n>] [transport options]   (tests, no window)
     Window mode also takes --pair <droid> (pair at start), --demo (test signal instead of the gamepad),
-    --screenshot <file.bmp> (save the window after --screenshot-after seconds, default 5) and --seconds <n>.
+    --screenshot <file.bmp> (save the window after --screenshot-after seconds, default 5), --seconds <n> and
+    --settings connection|mappings|parameters (open the settings window on that tab).
 
   Controls: left stick drives, right stick moves the head, A/B/X/Y, L1/R1, left stick click, Start and the
   triggers go to the Monaco button and pot axes. View/Back (or C, or clicking the droid name) opens the connect
@@ -17,6 +18,7 @@
 */
 #include "Link.h"
 #include "DroidView.h"
+#include "SettingsUI.h"
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
@@ -39,8 +41,10 @@ struct AppOptions {
     std::string pairWith;
     float seconds = 0;
     bool demo = false;
+    bool configTest = false;  // headless: change a mapping and parameters on the paired droid, check, restore
     std::string screenshot;
     float screenshotAfter = 5;
+    std::string settingsTab;  // open the settings window on this tab at start
 };
 
 static ControlInput demoInput(float t);
@@ -61,6 +65,8 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--demo") o.demo = true;
         else if(a == "--screenshot" && next(v)) o.screenshot = v;
         else if(a == "--screenshot-after" && next(v)) o.screenshotAfter = atof(v.c_str());
+        else if(a == "--config-test") o.configTest = true;
+        else if(a == "--settings" && next(v)) o.settingsTab = v;
         else { fprintf(stderr, "Unknown option %s\n", a.c_str()); return false; }
     }
     return true;
@@ -69,6 +75,61 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
 // ------------------------------------------------------------------------------------------------
 // Headless mode: for tests and scripts. Pairs with a droid by name and sends a slow sine on the left stick.
 // ------------------------------------------------------------------------------------------------
+
+// --config-test: what the settings window does, without the window. Returns the number of failed checks.
+static int runConfigTest(Link& link) {
+    auto same = [](const bb::rmt::AxisMix& a, const bb::rmt::AxisMix& b) {
+        return a.axis1 == b.axis1 && a.axis2 == b.axis2 && a.mixType == b.mixType && a.interp1 == b.interp1 && a.interp2 == b.interp2;
+    };
+    auto wait = [&] { delay(50); while(link.status().busy) delay(10); return link.status(); };
+    int failures = 0;
+    auto check = [&](bool ok, const std::string& what) { printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str()); if(!ok) failures++; };
+
+    link.requestInputs();
+    LinkStatus st = wait();
+    check(st.inputsLoaded && !st.inputs.empty(), "read " + std::to_string(st.inputs.size()) + " inputs");
+    if(st.inputs.empty()) return failures + 1;
+    bb::rmt::AxisMix original = st.inputs[0].mix, changed(4, bb::rmt::INTERP_LIN_CENTERED_INV, 1, bb::rmt::INTERP_LIN_CENTERED, bb::rmt::MIX_ADD);
+    link.requestSetMix(0, changed);
+    st = wait();
+    check(st.inputs[0].hasMix && same(st.inputs[0].mix, changed), "set mix of " + st.inputs[0].name + ": " + st.message);
+    link.requestSetMix(0, original);
+    st = wait();
+    check(same(st.inputs[0].mix, original), "restored mix of " + st.inputs[0].name);
+
+    link.requestParameters();
+    st = wait();
+    check(st.paramsLoaded, "read " + std::to_string(st.params.size()) + " parameter groups");
+    auto find = [&](const LinkStatus& s, const std::string& g, const std::string& n, int& gi, int& pi) {
+        for(gi = 0; gi < (int)s.params.size(); gi++) if(s.params[gi].name == g)
+            for(pi = 0; pi < (int)s.params[gi].parameters.size(); pi++) if(s.params[gi].parameters[pi].name == n) return true;
+        return false;
+    };
+    int g, i;
+    if(find(st, "drive", "maxSpeed", g, i)) {
+        float old = st.params[g].parameters[i].value.f;
+        link.requestSetParameter(g, i, 0.8);
+        st = wait();
+        check(fabsf(st.params[g].parameters[i].value.f - 0.8f) < 1e-4, "set drive.maxSpeed to 0.8: " + st.message);
+        link.requestSetParameter(g, i, 5.0);  // out of range: the droid must refuse
+        st = wait();
+        check(fabsf(st.params[g].parameters[i].value.f - 0.8f) < 1e-4, "out-of-range value refused: " + st.message);
+        link.requestSetParameter(g, i, old);
+        wait();
+    }
+    if(find(st, "wifi", "ssid", g, i)) {
+        std::string old = st.params[g].parameters[i].stringValue;
+        link.requestSetStringParameter(g, i, "TestNet");
+        st = wait();
+        check(st.params[g].parameters[i].stringValue == "TestNet", "set wifi.ssid: " + st.message);
+        link.requestSetStringParameter(g, i, old);
+        wait();
+    }
+    link.requestSaveParameters();
+    st = wait();
+    check(st.message.find("aved") != std::string::npos, "save: " + st.message);
+    return failures;
+}
 
 static int runHeadless(const AppOptions& o) {
     Link link;
@@ -96,6 +157,12 @@ static int runHeadless(const AppOptions& o) {
         }
         printf("%s\n", paired ? ("Paired with " + o.pairWith).c_str() : ("Could not pair with " + o.pairWith).c_str());
         if(!paired) { link.stop(); return 2; }
+    }
+
+    if(o.configTest) {
+        int failures = runConfigTest(link);
+        printf("config test %s\n", failures ? "FAILED" : "PASSED");
+        if(failures) { link.stop(); return 3; }
     }
 
     unsigned long sendStart = millis(), lastPrint = 0;
@@ -308,6 +375,24 @@ int main(int argc, char** argv) {
     style.Colors[ImGuiCol_ButtonHovered] = ImColor(IM_COL32(60, 46, 34, 255));
     style.Colors[ImGuiCol_ButtonActive] = ImColor(ui::ACCENT);
     style.Colors[ImGuiCol_NavCursor] = ImColor(ui::ACCENT);
+    // Settings window: the app's palette instead of ImGui's blue
+    const ImU32 raised = IM_COL32(34, 42, 54, 255), raisedHi = IM_COL32(48, 58, 74, 255), well = IM_COL32(11, 15, 20, 255);
+    for(ImGuiCol c: {ImGuiCol_TitleBg, ImGuiCol_TitleBgActive, ImGuiCol_TitleBgCollapsed}) style.Colors[c] = ImColor(ui::PANEL2);
+    for(ImGuiCol c: {ImGuiCol_Tab, ImGuiCol_TabDimmed, ImGuiCol_Header}) style.Colors[c] = ImColor(raised);
+    for(ImGuiCol c: {ImGuiCol_TabHovered, ImGuiCol_HeaderHovered, ImGuiCol_FrameBgHovered}) style.Colors[c] = ImColor(raisedHi);
+    for(ImGuiCol c: {ImGuiCol_TabSelected, ImGuiCol_TabDimmedSelected, ImGuiCol_HeaderActive}) style.Colors[c] = ImColor(IM_COL32(74, 50, 32, 255));
+    for(ImGuiCol c: {ImGuiCol_TabSelectedOverline, ImGuiCol_TabDimmedSelectedOverline, ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive,
+                     ImGuiCol_CheckMark, ImGuiCol_PlotHistogram, ImGuiCol_TextSelectedBg}) style.Colors[c] = ImColor(ui::ACCENT);
+    style.Colors[ImGuiCol_TextSelectedBg].w = 0.35f;
+    style.Colors[ImGuiCol_Separator] = style.Colors[ImGuiCol_TableBorderLight] = ImColor(ui::BORDER);
+    style.Colors[ImGuiCol_FrameBg] = ImColor(well);
+    style.Colors[ImGuiCol_FrameBgActive] = ImColor(raised);
+    style.Colors[ImGuiCol_ChildBg] = ImColor(IM_COL32(0, 0, 0, 0));
+    style.Colors[ImGuiCol_PopupBg] = ImColor(ui::PANEL);
+    style.Colors[ImGuiCol_ScrollbarBg] = ImColor(IM_COL32(0, 0, 0, 0));
+    style.FrameBorderSize = 1;
+    style.Colors[ImGuiCol_Border] = ImColor(ui::BORDER);
+    style.TabRounding = 10; style.ChildRounding = 12; style.PopupRounding = 10;
     ImFont* font = loadFont(io);
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
@@ -322,7 +407,8 @@ int main(int argc, char** argv) {
     unsigned long lastFrameMs = millis();
 
     SDL_Gamepad* pad = nullptr;
-    bool panelOpen = false, done = false;
+    bool panelOpen = !opt.settingsTab.empty(), done = false;
+    if(panelOpen) SettingsUI::selectTab(opt.settingsTab);
     unsigned long appStart = millis();
     bool autoPairDiscovering = false, autoPairSawBusy = false, autoPairDone = opt.pairWith.empty(), screenshotDone = opt.screenshot.empty();
     while(!done) {
@@ -351,7 +437,9 @@ int main(int argc, char** argv) {
         // While the connect panel is open, the gamepad navigates the menu and the droid gets neutral values.
         if(panelOpen) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
         else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
-        ControlInput in = panelOpen ? ControlInput() : opt.demo ? demoInput((millis() - appStart) / 1000.0f) : readInput(pad);
+        // `liveInput` is what the controls do right now; the settings window previews mappings with it.
+        ControlInput liveInput = opt.demo ? demoInput((millis() - appStart) / 1000.0f) : readInput(pad);
+        ControlInput in = panelOpen ? ControlInput() : liveInput;
         link.setInput(in);
         LinkStatus st = link.status();
 
@@ -453,34 +541,8 @@ int main(int argc, char** argv) {
         c.text(1280 - 24 - c.textWidth(14, trig), 648, 14, ui::MUTED, trig);
         if(st.inputStale || panelOpen) c.text(724, 648, 14, ui::WARN, panelOpen ? "Menu open: sending neutral values" : "No input: sending neutral values");
 
-        // Connect panel
-        if(panelOpen) {
-            ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
-            ImGui::SetNextWindowSize(ImVec2(520 * s, 0));
-            ImGui::PushFont(font, 17 * s);
-            ImGui::Begin("Connect", &panelOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
-            ImGui::TextColored(ImColor(ui::MUTED), "%s", st.transport.c_str());
-            if(st.paired) {
-                ImGui::Text("Paired with %s", st.pairedName.c_str());
-                if(ImGui::Button("Unpair")) link.requestUnpairAll();
-            }
-            ImGui::Separator();
-            if(st.busy) {
-                ImGui::Text("%s", st.busyText.c_str());
-            } else {
-                if(ImGui::Button("Search for droids")) link.requestDiscovery();
-                for(size_t i = 0; i < st.discovered.size(); i++) {
-                    ImGui::PushID((int)i);
-                    ImGui::Text("%s", st.discovered[i].name.c_str());
-                    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 60 * s);
-                    if(ImGui::Button("Pair")) link.requestPairing(st.discovered[i]);
-                    ImGui::PopID();
-                }
-            }
-            if(!st.message.empty()) ImGui::TextColored(ImColor(ui::MUTED), "%s", st.message.c_str());
-            ImGui::End();
-            ImGui::PopFont();
-        }
+        // Settings window (connection, mappings, parameters)
+        if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s);
 
         ImGui::Render();
         SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);

@@ -28,6 +28,13 @@ struct LinkOptions {
     std::string udpInterface;        // UDP: interface IP ("127.0.0.1" = this computer only); empty = LAN
 };
 
+//! One input of the paired droid and how it is computed from the transmitter axes (receiver-side mixing).
+struct DroidInput {
+    std::string name;
+    bool hasMix = false;
+    bb::rmt::AxisMix mix;
+};
+
 struct DiscoveredNode {
     std::string name;
     bb::rmt::NodeDescription descr;
@@ -47,6 +54,13 @@ struct LinkStatus {
     unsigned long telemetryAgeMs = 0;
     bool inputStale = true;          // no fresh input from the UI: sending neutral values
     std::string message;             // last notable event, for the UI
+
+    // Configuration of the (first) paired droid, retrieved on request
+    bool inputsLoaded = false;
+    std::vector<DroidInput> inputs;
+    bool paramsLoaded = false;
+    std::vector<bb::rmt::RemoteParameterGroup> params;
+    unsigned configVersion = 0;      // bumped whenever inputs or params are (re)loaded
 };
 
 class Link {
@@ -60,6 +74,19 @@ public:
     void requestDiscovery();
     void requestPairing(const DiscoveredNode& node);
     void requestUnpairAll();
+
+    // Configuration of the first paired droid. All asynchronous; results and errors show up in status().
+    void requestInputs();
+    void requestSetMix(uint8_t input, const bb::rmt::AxisMix& mix);
+    void requestParameters();
+    void requestSetParameter(uint8_t group, uint8_t index, double value);
+    void requestSetStringParameter(uint8_t group, uint8_t index, const std::string& value);
+    void requestSaveParameters();
+
+    static const int NUM_AXES = 19;
+    //! The axis values this input produces, as the droid sees them (UNIT_UNITY, 0..1) -- for previews.
+    static void axisValues(const ControlInput& in, float out[NUM_AXES]);
+    static const char* axisName(int axis);
 
     LinkStatus status();
 
@@ -76,8 +103,18 @@ private:
     std::mutex mutex_;               // guards everything below
     ControlInput input_;
     unsigned long inputMs_ = 0;
-    enum CommandType { DISCOVER, PAIR, UNPAIR_ALL };
-    struct Command { CommandType type; DiscoveredNode node; };
+    enum CommandType { DISCOVER, PAIR, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS };
+    struct Command {
+        CommandType type;
+        DiscoveredNode node;
+        uint8_t a = 0, b = 0;        // input / group, index
+        bb::rmt::AxisMix mix;
+        double value = 0;
+        std::string text;
+    };
+    void push(const Command& c);
+    void loadInputs(const bb::rmt::NodeDescription& node);
+    void copyParams(const bb::rmt::NodeDescription& node);
     std::deque<Command> commands_;
     LinkStatus status_;
     unsigned long telemetryMs_ = 0;

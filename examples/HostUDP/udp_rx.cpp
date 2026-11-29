@@ -5,7 +5,10 @@
   pairing requests, prints the inputs, and sends telemetry back to the paired transmitter.
 
   Parameter "telemetry.rateHz" (1..50, default 10) sets the telemetry rate; a paired configurator (e.g. a
-  remote) can read, set and save it. Saved parameters go to the files udp_rx_<name>_<group>.par next to the
+  remote) can read, set and save it. The groups "drive", "lights", "wifi" and "status" hold example
+  parameters of every type (float, bool, int, string, secret string, read-only) that only get printed when
+  changed -- test material for configurators like the Transmitter app. So are the inputs "headPitch" and
+  "sound" (default mixes from axes 2 and 11). Saved parameters go to the files udp_rx_<name>_<group>.par next to the
   program's working directory and are loaded at start.
 
     ./udp_rx [name] [seconds]     defaults: "HostRx", run forever
@@ -15,11 +18,17 @@
 
 using namespace bb::rmt;
 
-static float turn = 0, vel = 0;
+static float turn = 0, vel = 0, headPitch = 0, sound = 0;
 static unsigned long packets = 0;
 static float maxTurn = 0, maxVel = 0;
 static int telemetryRateHz = 10;
 static std::string storagePrefix;
+// Example parameters (only printed when changed)
+static float maxSpeed = 1.2f;
+static bool invertTurn = false;
+static int brightness = 60;
+static std::string ssid = "DroidNet", wpaKey = "";
+static unsigned int uptimeS = 0;
 
 // Parameter storage: one file per group.
 static bool writeParams(const std::string& key, const void* data, size_t size) {
@@ -55,6 +64,16 @@ int main(int argc, char** argv) {
         .onChange([](Parameter& p, Parameter::Source s) {
             Serial.printf("Telemetry rate now %d Hz (%s)\n", p.asInt(), s == Parameter::SOURCE_NETWORK ? "network" : "local");
         });
+    auto announce = [](Parameter& p, Parameter::Source s) {
+        Serial.printf("Parameter %s now %s (%s)\n", p.name().c_str(), p.isSecret() ? "****" : p.valueString().c_str(),
+                      s == Parameter::SOURCE_NETWORK ? "network" : "local");
+    };
+    reg.group("drive").add("maxSpeed", maxSpeed).range(0, 2).step(0.05).help("Top speed in m/s").onChange(announce);
+    reg.group("drive").add("invertTurn", invertTurn).help("Swap left and right").onChange(announce);
+    reg.group("lights").add("brightness", brightness).range(0, 100).step(5).help("LED brightness in %").onChange(announce);
+    reg.group("wifi").add("ssid", ssid, 32).help("Network name").onChange(announce);
+    reg.group("wifi").add("wpaKey", wpaKey, 32).secret().help("Network password").onChange(announce);
+    reg.group("status").add("uptimeS", uptimeS).readOnly().help("Seconds since start");
     reg.setStorageFunctions(readParams, writeParams);
     FILE* saved = fopen((storagePrefix + ParameterRegistry::storageKey("telemetry") + ".par").c_str(), "rb");
     if(saved != nullptr) {
@@ -66,6 +85,8 @@ int main(int argc, char** argv) {
     InputID velI = rx->addInput("vel", vel);
     rx->setMix(turnI, AxisMix(0, INTERP_LIN_CENTERED));
     rx->setMix(velI, AxisMix(1, INTERP_LIN_CENTERED));
+    rx->setMix(rx->addInput("headPitch", headPitch), AxisMix(2, INTERP_LIN_CENTERED));
+    rx->setMix(rx->addInput("sound", sound), AxisMix(11, INTERP_LIN_POSITIVE));
 
     rx->setDataFinishedCallback([](const NodeAddr& addr, uint8_t seqnum) {
         if(fabsf(turn) > maxTurn) maxTurn = fabsf(turn);
@@ -81,6 +102,7 @@ int main(int argc, char** argv) {
     unsigned long start = millis(), lastTelemetry = 0;
     while(seconds <= 0 || millis() - start < seconds * 1000) {
         protocol.step();
+        uptimeS = (millis() - start) / 1000;
         if(millis() - lastTelemetry > 1000UL / telemetryRateHz) { // default 10 Hz, like a droid
             lastTelemetry = millis();
             Telemetry t = {};

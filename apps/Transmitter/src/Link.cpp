@@ -47,6 +47,58 @@ void Link::requestUnpairAll() {
     commands_.push_back({UNPAIR_ALL, {}});
 }
 
+void Link::push(const Command& c) {
+    std::lock_guard<std::mutex> l(mutex_);
+    commands_.push_back(c);
+}
+
+void Link::requestInputs() { Command c; c.type = GET_INPUTS; push(c); }
+void Link::requestSetMix(uint8_t input, const AxisMix& mix) { Command c; c.type = SET_MIX; c.a = input; c.mix = mix; push(c); }
+void Link::requestParameters() { Command c; c.type = GET_PARAMS; push(c); }
+void Link::requestSetParameter(uint8_t group, uint8_t index, double value) { Command c; c.type = SET_PARAM; c.a = group; c.b = index; c.value = value; push(c); }
+void Link::requestSetStringParameter(uint8_t group, uint8_t index, const std::string& value) { Command c; c.type = SET_STRING_PARAM; c.a = group; c.b = index; c.text = value; push(c); }
+void Link::requestSaveParameters() { Command c; c.type = SAVE_PARAMS; push(c); }
+
+const char* Link::axisName(int axis) { return axis >= 0 && axis < NUM_AXES ? AXIS_NAMES[axis] : ""; }
+
+void Link::axisValues(const ControlInput& in, float out[NUM_AXES]) {
+    auto centered = [](float v) { return (v + 1) * 0.5f; }; // -1..1 -> 0..1
+    for(int i = 0; i < NUM_AXES; i++) out[i] = 0.5f;
+    out[AX_JOY_H] = centered(in.leftX);
+    out[AX_JOY_V] = centered(in.leftY);
+    out[AX_ROT_R] = centered(in.rightY);
+    out[AX_ROT_H] = centered(in.rightX);
+    out[AX_POT1] = in.triggerL;
+    out[AX_POT2] = in.triggerR;
+    out[AX_BATT] = 1;
+    static const AxisID buttonAxes[ControlInput::NUM_BUTTONS] = { AX_BTN1, AX_BTN2, AX_BTN3, AX_BTN4, AX_BTN_JOY, AX_BTN_L, AX_BTN_R, AX_BTN_CONF };
+    for(int b = 0; b < ControlInput::NUM_BUTTONS; b++) out[buttonAxes[b]] = in.buttons[b] ? 1 : 0;
+}
+
+void Link::loadInputs(const NodeDescription& node) {
+    std::vector<DroidInput> list;
+    MixManager& mm = protocol_->mixManager(node.addr);
+    for(unsigned i = 0; i < protocol_->numInputs(node.addr); i++) {
+        DroidInput di;
+        di.name = protocol_->inputName(node.addr, i);
+        di.hasMix = mm.hasMixForInput(i);
+        if(di.hasMix) di.mix = mm.mixForInput(i);
+        list.push_back(di);
+    }
+    std::lock_guard<std::mutex> l(mutex_);
+    status_.inputs = list;
+    status_.inputsLoaded = true;
+    status_.configVersion++;
+}
+
+void Link::copyParams(const NodeDescription& node) {
+    std::vector<RemoteParameterGroup> groups = protocol_->remoteParameters(node.addr);
+    std::lock_guard<std::mutex> l(mutex_);
+    status_.params = groups;
+    status_.paramsLoaded = true;
+    status_.configVersion++;
+}
+
 LinkStatus Link::status() {
     std::lock_guard<std::mutex> l(mutex_);
     LinkStatus s = status_;
@@ -92,21 +144,11 @@ bool Link::setupProtocol() {
 }
 
 void Link::applyInput(const ControlInput& in) {
-    tx_->setAxisValue(AX_JOY_H, in.leftX, UNIT_UNITY_CENTERED);
-    tx_->setAxisValue(AX_JOY_V, in.leftY, UNIT_UNITY_CENTERED);
     // Right stick: up/down on axis 2, left/right on axis 4 -- where the Monaco remotes put the head pitch and
-    // heading from their IMU, so D-O's head follows the right stick with its default mixes.
-    tx_->setAxisValue(AX_ROT_R, in.rightY, UNIT_UNITY_CENTERED);
-    tx_->setAxisValue(AX_ROT_P, 0, UNIT_UNITY_CENTERED);
-    tx_->setAxisValue(AX_ROT_H, in.rightX, UNIT_UNITY_CENTERED);
-    tx_->setAxisValue(AX_ACC_X, 0, UNIT_UNITY_CENTERED);
-    tx_->setAxisValue(AX_ACC_Y, 0, UNIT_UNITY_CENTERED);
-    tx_->setAxisValue(AX_ACC_Z, 0, UNIT_UNITY_CENTERED);
-    tx_->setAxisValue(AX_POT1, in.triggerL, UNIT_UNITY);
-    tx_->setAxisValue(AX_POT2, in.triggerR, UNIT_UNITY);
-    tx_->setAxisValue(AX_BATT, 1, UNIT_UNITY);
-    static const AxisID buttonAxes[ControlInput::NUM_BUTTONS] = { AX_BTN1, AX_BTN2, AX_BTN3, AX_BTN4, AX_BTN_JOY, AX_BTN_L, AX_BTN_R, AX_BTN_CONF };
-    for(int b = 0; b < ControlInput::NUM_BUTTONS; b++) tx_->setAxisValue(buttonAxes[b], in.buttons[b] ? 1 : 0, UNIT_UNITY);
+    // heading from their IMU, so D-O's head follows the right stick with its default mixes. (axisValues())
+    float v[NUM_AXES];
+    axisValues(in, v);
+    for(int i = 0; i < NUM_AXES; i++) tx_->setAxisValue(AxisID(i), v[i], UNIT_UNITY);
 }
 
 void Link::refreshPairedStatus() {
@@ -151,12 +193,60 @@ void Link::run() {
                 std::lock_guard<std::mutex> l(mutex_);
                 status_.busy = false;
                 status_.message = ok ? "Paired with " + cmd.node.name : "Pairing with " + cmd.node.name + " failed";
+            } else if(cmd.type >= GET_INPUTS && cmd.type <= SAVE_PARAMS) {
+                std::vector<NodeDescription> paired = protocol_->pairedNodes();
+                if(paired.empty()) {
+                    std::lock_guard<std::mutex> l(mutex_);
+                    status_.message = "Not paired with a droid";
+                } else {
+                    NodeDescription node = paired[0];
+                    static const char* busyTexts[] = {"", "", "", "Reading mappings...", "Sending mapping...", "Reading parameters...", "Setting parameter...", "Setting parameter...", "Saving on the droid..."};
+                    { std::lock_guard<std::mutex> l(mutex_); status_.busy = true; status_.busyText = busyTexts[cmd.type]; }
+                    std::string msg;
+                    if(cmd.type == GET_INPUTS) {
+                        bool ok = protocol_->retrieveInputs(node);
+                        if(ok) loadInputs(node);
+                        msg = ok ? "Mappings read" : "Could not read the mappings";
+                    } else if(cmd.type == SET_MIX) {
+                        // MProtocol::sendMixes() sends every mix without waiting for replies: read back to confirm.
+                        protocol_->mixManager(node.addr).setMix(cmd.a, cmd.mix);
+                        protocol_->sendMixes(node);
+                        for(int i = 0; i < 20; i++) { protocol_->step(); delay(5); }
+                        bool ok = protocol_->retrieveInputs(node);
+                        bool confirmed = ok && protocol_->mixManager(node.addr).hasMixForInput(cmd.a);
+                        if(confirmed) {
+                            const AxisMix& m = protocol_->mixManager(node.addr).mixForInput(cmd.a);
+                            confirmed = m.axis1 == cmd.mix.axis1 && m.axis2 == cmd.mix.axis2 && m.mixType == cmd.mix.mixType &&
+                                        m.interp1 == cmd.mix.interp1 && m.interp2 == cmd.mix.interp2;
+                        }
+                        if(ok) loadInputs(node);
+                        msg = confirmed ? "Mapping applied" : "The droid did not confirm the mapping";
+                    } else if(cmd.type == GET_PARAMS) {
+                        bool ok = protocol_->retrieveParameters(node);
+                        if(ok) copyParams(node);
+                        msg = ok ? "Parameters read" : "Could not read the parameters";
+                    } else if(cmd.type == SET_PARAM || cmd.type == SET_STRING_PARAM) {
+                        bool ok = cmd.type == SET_PARAM ? protocol_->setRemoteParameter(node, cmd.a, cmd.b, cmd.value)
+                                                        : protocol_->setRemoteStringParameter(node, cmd.a, cmd.b, cmd.text);
+                        copyParams(node); // the cache holds the droid's actual value either way
+                        msg = ok ? "Parameter set" : "The droid rejected the value (out of range or read-only?)";
+                    } else if(cmd.type == SAVE_PARAMS) {
+                        msg = protocol_->saveRemoteParameters(node) ? "Saved on the droid" : "Saving on the droid failed";
+                    }
+                    std::lock_guard<std::mutex> l(mutex_);
+                    status_.busy = false;
+                    status_.message = msg;
+                }
             } else if(cmd.type == UNPAIR_ALL) {
                 std::vector<NodeDescription> nodes = protocol_->pairedNodes();
                 for(auto& n: nodes) protocol_->unpairFrom(n);
                 std::lock_guard<std::mutex> l(mutex_);
                 status_.message = "Unpaired";
                 status_.haveTelemetry = false;
+                status_.inputsLoaded = status_.paramsLoaded = false;
+                status_.inputs.clear();
+                status_.params.clear();
+                status_.configVersion++;
             }
             refreshPairedStatus();
         }

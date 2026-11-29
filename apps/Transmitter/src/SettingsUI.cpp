@@ -1,0 +1,332 @@
+#include "SettingsUI.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <map>
+#include <string>
+
+using namespace bb::rmt;
+
+namespace {
+
+const ImVec4 MUTED(0.58f, 0.63f, 0.71f, 1);
+const ImVec4 ACCENT(1.0f, 0.54f, 0.24f, 1);
+const ImVec4 WARN(0.89f, 0.41f, 0.35f, 1);
+const ImU32 ACCENT_U = IM_COL32(255, 138, 61, 255);
+const ImU32 BLUE_U = IM_COL32(111, 182, 255, 255);
+
+// Axis numbers on the wire: 0..18 from the primary (left) remote, +SECONDARY_ADD from the secondary (right) one.
+std::string axisLabel(int axis) {
+    if(axis == AXIS_INVALID || axis < 0) return "None";
+    if(axis < SECONDARY_ADD) return std::string("L ") + Link::axisName(axis);
+    if(axis < 2 * SECONDARY_ADD) return std::string("R ") + Link::axisName(axis - SECONDARY_ADD);
+    return "Axis " + std::to_string(axis);
+}
+
+std::string mixSummary(const DroidInput& in) {
+    if(!in.hasMix) return "not mapped";
+    std::string s = "<- " + axisLabel(in.mix.axis1);
+    if(in.mix.axis2 != AXIS_INVALID && in.mix.mixType != MIX_NONE) s += (in.mix.mixType == MIX_ADD ? " + " : " x ") + axisLabel(in.mix.axis2);
+    return s;
+}
+
+struct Preset { const char* name; Interpolator ip; };
+const Preset PRESETS[] = {
+    {"Linear", INTERP_LIN_CENTERED}, {"Inverted", INTERP_LIN_CENTERED_INV},
+    {"0 to 1", INTERP_LIN_POSITIVE}, {"1 to 0", INTERP_LIN_POSITIVE_INV}, {"Off", INTERP_ZERO},
+};
+
+// Evaluate a 5-point curve at x in 0..1 -> -1..1 (as AxisMix::compute does per axis)
+float evalCurve(const Interpolator& ip, float x) {
+    int8_t p[5] = {ip.i0, ip.i25, ip.i50, ip.i75, ip.i100};
+    x = fmaxf(0, fminf(1, x));
+    int seg = x >= 1 ? 3 : (int)(x * 4);
+    float f = x * 4 - seg;
+    return (p[seg] + (p[seg + 1] - p[seg]) * f) / 100.0f;
+}
+
+bool axisCombo(const char* label, uint8_t& axis, bool allowNone) {
+    bool changed = false;
+    if(ImGui::BeginCombo(label, axisLabel(axis).c_str())) {
+        if(allowNone && ImGui::Selectable("None", axis == AXIS_INVALID)) { axis = AXIS_INVALID; changed = true; }
+        for(int remote = 0; remote < 2; remote++) {
+            ImGui::SeparatorText(remote == 0 ? "Left (primary) remote" : "Right (secondary) remote");
+            for(int a = 0; a < Link::NUM_AXES; a++) {
+                int id = a + remote * SECONDARY_ADD;
+                if(ImGui::Selectable(axisLabel(id).c_str(), axis == id)) { axis = id; changed = true; }
+            }
+        }
+        ImGui::EndCombo();
+    }
+    return changed;
+}
+
+// Curve editor: presets, five vertical sliders and a plot with the live input marker. Returns true on change.
+bool curveEditor(const char* id, Interpolator& ip, float liveX, float scale) {
+    bool changed = false;
+    ImGui::PushID(id);
+    for(size_t i = 0; i < sizeof(PRESETS) / sizeof(PRESETS[0]); i++) {
+        if(i) ImGui::SameLine();
+        bool active = ip == PRESETS[i].ip;
+        if(active) ImGui::PushStyleColor(ImGuiCol_Button, ACCENT);
+        if(ImGui::Button(PRESETS[i].name)) { ip = PRESETS[i].ip; changed = true; }
+        if(active) ImGui::PopStyleColor();
+    }
+    // plot
+    ImVec2 size(300 * scale, 150 * scale);
+    ImVec2 p0 = ImGui::GetCursorScreenPos();
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    dl->AddRectFilled(p0, ImVec2(p0.x + size.x, p0.y + size.y), IM_COL32(14, 18, 24, 255), 8 * scale);
+    for(int k = 1; k < 4; k++) dl->AddLine(ImVec2(p0.x + size.x * k / 4, p0.y), ImVec2(p0.x + size.x * k / 4, p0.y + size.y), IM_COL32(38, 48, 64, 255));
+    dl->AddLine(ImVec2(p0.x, p0.y + size.y / 2), ImVec2(p0.x + size.x, p0.y + size.y / 2), IM_COL32(60, 72, 90, 255));
+    auto pt = [&](float x, float y) { return ImVec2(p0.x + x * size.x, p0.y + (1 - (y + 1) / 2) * size.y); };
+    int8_t pts[5] = {ip.i0, ip.i25, ip.i50, ip.i75, ip.i100};
+    for(int k = 0; k < 4; k++) dl->AddLine(pt(k / 4.0f, pts[k] / 100.0f), pt((k + 1) / 4.0f, pts[k + 1] / 100.0f), ACCENT_U, 2.5f * scale);
+    for(int k = 0; k < 5; k++) dl->AddCircleFilled(pt(k / 4.0f, pts[k] / 100.0f), 4.5f * scale, ACCENT_U);
+    float y = evalCurve(ip, liveX);
+    dl->AddLine(pt(liveX, -1), pt(liveX, 1), IM_COL32(111, 182, 255, 120), 1.5f * scale);
+    dl->AddCircleFilled(pt(liveX, y), 6 * scale, BLUE_U);
+    ImGui::Dummy(size);
+    ImGui::SameLine();
+    // the five points
+    static const char* labels[5] = {"0%", "25%", "50%", "75%", "100%"};
+    int8_t* fields[5] = {&ip.i0, &ip.i25, &ip.i50, &ip.i75, &ip.i100};
+    for(int k = 0; k < 5; k++) {
+        if(k) ImGui::SameLine();
+        ImGui::BeginGroup();
+        int v = *fields[k];
+        ImGui::PushID(k);
+        if(ImGui::VSliderInt("##p", ImVec2(34 * scale, 124 * scale), &v, -100, 100)) { *fields[k] = (int8_t)v; changed = true; }
+        ImGui::PopID();
+        ImGui::TextColored(MUTED, "%s", labels[k]);
+        ImGui::EndGroup();
+    }
+    ImGui::PopID();
+    return changed;
+}
+
+// ---- state kept between frames ----
+struct State {
+    unsigned seenVersion = ~0u;
+    std::string seenPaired;
+    bool requestedInputs = false, requestedParams = false;
+    int selected = 0;
+    AxisMix edit;
+    bool editValid = false, dirty = false;
+    std::map<int, std::string> textEdits; // parameter (group << 8 | index) -> text being edited
+};
+State S;
+std::string pendingTab;
+
+ImGuiTabItemFlags tabFlags(const char* name) {
+    if(pendingTab != name) return 0;
+    pendingTab.clear();
+    return ImGuiTabItemFlags_SetSelected;
+}
+
+void connectionTab(Link& link, const LinkStatus& st, float scale) {
+    ImGui::TextColored(MUTED, "%s", st.transport.c_str());
+    if(st.paired) {
+        ImGui::Text("Paired with %s", st.pairedName.c_str());
+        ImGui::SameLine();
+        if(ImGui::Button("Unpair")) link.requestUnpairAll();
+    } else {
+        ImGui::TextColored(MUTED, "Not paired with a droid yet.");
+    }
+    ImGui::Separator();
+    if(st.busy) { ImGui::Text("%s", st.busyText.c_str()); return; }
+    if(ImGui::Button("Search for droids")) link.requestDiscovery();
+    for(size_t i = 0; i < st.discovered.size(); i++) {
+        ImGui::PushID((int)i);
+        ImGui::AlignTextToFramePadding();
+        ImGui::Text("%s", st.discovered[i].name.c_str());
+        ImGui::SameLine(ImGui::GetContentRegionAvail().x - 70 * scale);
+        if(ImGui::Button("Pair")) link.requestPairing(st.discovered[i]);
+        ImGui::PopID();
+    }
+}
+
+void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, float scale) {
+    if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Connection)."); return; }
+    if(!st.inputsLoaded) {
+        if(!S.requestedInputs && !st.busy) { link.requestInputs(); S.requestedInputs = true; }
+        ImGui::Text("%s", st.busy ? st.busyText.c_str() : "Reading the droid's inputs...");
+        return;
+    }
+    if(st.inputs.empty()) { ImGui::TextColored(MUTED, "This droid has no inputs."); return; }
+    if(S.selected >= (int)st.inputs.size()) S.selected = 0;
+    if(!S.editValid) {
+        const DroidInput& di = st.inputs[S.selected];
+        S.edit = di.hasMix ? di.mix : AxisMix(0, INTERP_LIN_CENTERED);
+        S.editValid = true; S.dirty = false;
+    }
+
+    // left: inputs
+    ImGui::BeginChild("inputs", ImVec2(300 * scale, 0), ImGuiChildFlags_Borders);
+    for(size_t i = 0; i < st.inputs.size(); i++) {
+        ImGui::PushID((int)i);
+        std::string label = st.inputs[i].name + "##sel";
+        if(ImGui::Selectable(label.c_str(), S.selected == (int)i, 0, ImVec2(0, 42 * scale))) {
+            S.selected = (int)i; S.editValid = false;
+        }
+        ImVec2 r = ImGui::GetItemRectMin();
+        ImGui::GetWindowDrawList()->AddText(ImVec2(r.x + 4 * scale, r.y + 22 * scale), ImGui::GetColorU32(MUTED), mixSummary(st.inputs[i]).c_str());
+        ImGui::PopID();
+    }
+    ImGui::EndChild();
+    ImGui::SameLine();
+
+    // right: editor
+    ImGui::BeginChild("editor", ImVec2(0, 0));
+    const DroidInput& di = st.inputs[S.selected];
+    ImGui::PushFont(nullptr, ImGui::GetFontSize() * 1.3f);
+    ImGui::Text("%s", di.name.c_str());
+    ImGui::PopFont();
+    ImGui::TextColored(MUTED, "%s", di.hasMix ? ("On the droid: " + mixSummary(di)).c_str() : "Not mapped on the droid");
+
+    float axisVals[Link::NUM_AXES];
+    Link::axisValues(live, axisVals);
+    auto liveValue = [&](uint8_t axis) { return axis < Link::NUM_AXES ? axisVals[axis] : 0.5f; };
+
+    ImGui::SetNextItemWidth(220 * scale);
+    uint8_t ax1 = S.edit.axis1, ax2 = S.edit.axis2;
+    if(axisCombo("Axis", ax1, false)) { S.edit.axis1 = ax1; S.dirty = true; }
+    if(curveEditor("c1", S.edit.interp1, liveValue(S.edit.axis1), scale)) S.dirty = true;
+
+    ImGui::SetNextItemWidth(220 * scale);
+    if(axisCombo("Second axis", ax2, true)) {
+        S.edit.axis2 = ax2;
+        S.dirty = true;
+        if(S.edit.axis2 == AXIS_INVALID) S.edit.mixType = MIX_NONE;
+        else if(S.edit.mixType == MIX_NONE) { S.edit.mixType = MIX_ADD; if(S.edit.interp2 == INTERP_ZERO) S.edit.interp2 = INTERP_LIN_CENTERED; }
+    }
+    if(S.edit.axis2 != AXIS_INVALID) {
+        ImGui::SameLine();
+        int mt = S.edit.mixType == MIX_MULT ? 1 : 0;
+        ImGui::SetNextItemWidth(160 * scale);
+        if(ImGui::Combo("Combine", &mt, "Add\0Multiply\0")) { S.edit.mixType = mt ? MIX_MULT : MIX_ADD; S.dirty = true; }
+        if(curveEditor("c2", S.edit.interp2, liveValue(S.edit.axis2), scale)) S.dirty = true;
+    }
+
+    float out = S.edit.compute(liveValue(S.edit.axis1), 0, 1, liveValue(S.edit.axis2), 0, 1);
+    ImGui::Text("Output now: %+.2f", out);
+    ImGui::SameLine();
+    ImGui::ProgressBar((out + 1) / 2, ImVec2(200 * scale, 0), "");
+    ImGui::TextColored(MUTED, "Move the controls to see the output (nothing is sent while this window is open).");
+
+    ImGui::Separator();
+    ImGui::BeginDisabled(st.busy || !S.dirty);
+    if(ImGui::Button("Apply to droid")) { link.requestSetMix((uint8_t)S.selected, S.edit); S.dirty = false; }
+    ImGui::SameLine();
+    if(ImGui::Button("Revert")) S.editValid = false;
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    if(ImGui::Button("Reload from droid")) { link.requestInputs(); S.editValid = false; }
+    ImGui::EndChild();
+}
+
+void parametersTab(Link& link, const LinkStatus& st, float scale) {
+    if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Connection)."); return; }
+    if(!st.paramsLoaded) {
+        if(!S.requestedParams && !st.busy) { link.requestParameters(); S.requestedParams = true; }
+        ImGui::Text("%s", st.busy ? st.busyText.c_str() : "Reading the droid's parameters...");
+        return;
+    }
+    ImGui::BeginChild("params", ImVec2(0, -50 * scale));
+    if(st.params.empty()) ImGui::TextColored(MUTED, "This droid has no parameters.");
+    for(size_t g = 0; g < st.params.size(); g++) {
+        const RemoteParameterGroup& grp = st.params[g];
+        if(!ImGui::CollapsingHeader(grp.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
+        if(ImGui::BeginTable(grp.name.c_str(), 2, ImGuiTableFlags_SizingStretchProp)) {
+            ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, 220 * scale);
+            ImGui::TableSetupColumn("value", ImGuiTableColumnFlags_WidthStretch);
+            for(size_t i = 0; i < grp.parameters.size(); i++) {
+                const RemoteParameter& p = grp.parameters[i];
+                int key = int(g) << 8 | int(i);
+                ImGui::PushID(key);
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::AlignTextToFramePadding();
+                ImGui::Text("%s", p.name.c_str());
+                ImGui::TableNextColumn();
+                ImGui::SetNextItemWidth(-FLT_MIN);
+                ImGui::BeginDisabled(p.readOnly || st.busy);
+                if(p.type == Parameter::TYPE_BOOL) {
+                    bool v = p.value.i != 0;
+                    if(ImGui::Checkbox("##v", &v)) link.requestSetParameter(g, i, v ? 1 : 0);
+                } else if(p.type == Parameter::TYPE_INT) {
+                    int v = p.value.i;
+                    bool done;
+                    if(p.hasMin && p.hasMax) { ImGui::SliderInt("##v", &v, p.min.i, p.max.i); done = ImGui::IsItemDeactivatedAfterEdit(); }
+                    else { ImGui::InputInt("##v", &v, p.step.i > 0 ? p.step.i : 1); done = ImGui::IsItemDeactivatedAfterEdit(); }
+                    static std::map<int, int> pending;
+                    if(ImGui::IsItemActive()) pending[key] = v;
+                    if(done) link.requestSetParameter(g, i, pending.count(key) ? pending[key] : v);
+                } else if(p.type == Parameter::TYPE_FLOAT) {
+                    float v = p.value.f;
+                    static std::map<int, float> pending;
+                    if(pending.count(key) && ImGui::IsItemActive()) v = pending[key];
+                    if(p.hasMin && p.hasMax) ImGui::SliderFloat("##v", &v, p.min.f, p.max.f, "%.3g");
+                    else ImGui::DragFloat("##v", &v, p.step.f > 0 ? p.step.f : 0.01f, 0, 0, "%.3g");
+                    if(ImGui::IsItemActive()) pending[key] = v;
+                    if(ImGui::IsItemDeactivatedAfterEdit()) { link.requestSetParameter(g, i, pending.count(key) ? pending[key] : v); pending.erase(key); }
+                } else if(p.type == Parameter::TYPE_STRING) {
+                    std::string& buf = S.textEdits[key];
+                    char tmp[MAX_STRING_PARAM_LEN + 1];
+                    snprintf(tmp, sizeof(tmp), "%s", ImGui::IsItemActive() || !buf.empty() ? buf.c_str() : p.stringValue.c_str());
+                    if(!ImGui::IsAnyItemActive() && buf.empty()) snprintf(tmp, sizeof(tmp), "%s", p.stringValue.c_str());
+                    ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue | (p.secret ? ImGuiInputTextFlags_Password : 0);
+                    bool enter = ImGui::InputTextWithHint("##v", p.secret ? "(hidden -- type a new value)" : "", tmp, p.maxLength() + 1, flags);
+                    if(ImGui::IsItemActive()) buf = tmp;
+                    if(enter || ImGui::IsItemDeactivatedAfterEdit()) { link.requestSetStringParameter(g, i, tmp); buf.clear(); }
+                }
+                ImGui::EndDisabled();
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+    }
+    ImGui::EndChild();
+    ImGui::BeginDisabled(st.busy);
+    if(ImGui::Button("Save on droid")) link.requestSaveParameters();
+    ImGui::SameLine();
+    if(ImGui::Button("Refresh")) link.requestParameters();
+    ImGui::EndDisabled();
+}
+
+} // namespace
+
+void SettingsUI::selectTab(const std::string& name) { pendingTab = name; }
+
+void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const ControlInput& live, ImFont* font, float scale) {
+    // A different droid (or none): forget what we loaded for the previous one.
+    if(st.pairedName != S.seenPaired) {
+        S = State();
+        S.seenPaired = st.pairedName;
+    }
+    if(st.configVersion != S.seenVersion) { S.seenVersion = st.configVersion; S.editValid = false; }
+
+    ImGuiIO& io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+    ImGui::SetNextWindowSize(ImVec2(1040 * scale, 600 * scale), ImGuiCond_Always);
+    ImGui::PushFont(font, 16 * scale);
+    ImGui::Begin("Settings", open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
+    if(ImGui::BeginTabBar("tabs")) {
+        if(ImGui::BeginTabItem("Connection", nullptr, tabFlags("connection"))) { connectionTab(link, st, scale); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale); ImGui::EndTabItem(); }
+        ImGui::EndTabBar();
+    }
+    ImGui::End();
+    // status line under the window
+    if(!st.message.empty() || st.busy) {
+        ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x / 2, io.DisplaySize.y / 2 + 312 * scale), ImGuiCond_Always, ImVec2(0.5f, 0));
+        ImGui::Begin("##settingsStatus", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
+        ImGui::TextColored(st.busy ? MUTED : (st.message.find("not") != std::string::npos || st.message.find("fail") != std::string::npos ||
+                                              st.message.find("reject") != std::string::npos || st.message.find("Could") != std::string::npos ? WARN : MUTED),
+                           "%s", st.busy ? st.busyText.c_str() : st.message.c_str());
+        ImGui::End();
+    }
+    ImGui::PopFont();
+}
