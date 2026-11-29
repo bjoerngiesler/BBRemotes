@@ -1,8 +1,13 @@
 #include "SettingsUI.h"
+#include "DroidView.h"
+
+#include <SDL3/SDL.h>
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
+#include <filesystem>
 #include <map>
 #include <string>
 
@@ -295,11 +300,69 @@ void parametersTab(Link& link, const LinkStatus& st, float scale) {
     ImGui::EndDisabled();
 }
 
+void modelTab(ModelChoice& model, float scale) {
+    // The models folder, rescanned every few seconds (files may be copied in while the app runs)
+    static std::vector<std::string> files;
+    static unsigned long lastScan = 0;
+    if(lastScan == 0 || millis() - lastScan > 3000) {
+        lastScan = millis();
+        files.clear();
+        std::error_code ec;
+        for(auto& e: std::filesystem::directory_iterator(model.modelsDir, ec)) {
+            std::string ext = e.path().extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+            if(ext == ".obj" || ext == ".stl") files.push_back(e.path().string());
+        }
+        std::sort(files.begin(), files.end());
+    }
+    ImGui::TextColored(MUTED, "Shown now:");
+    ImGui::SameLine();
+    ImGui::Text("%s", model.status.c_str());
+    ImGui::Spacing();
+
+    ImGui::BeginChild("models", ImVec2(560 * scale, 0), ImGuiChildFlags_Borders);
+    if(DroidView::haveBuiltinDO() && ImGui::Selectable("D-O (built in, moving head and wheels)", model.path.empty())) {
+        model.path.clear(); model.changed = true;
+    }
+    for(const std::string& f: files) {
+        std::string name = std::filesystem::path(f).filename().string();
+        if(ImGui::Selectable(name.c_str(), model.path == f)) { model.path = f; model.changed = true; }
+    }
+    bool listed = model.path.empty() || std::find(files.begin(), files.end(), model.path) != files.end();
+    if(!listed) ImGui::Selectable((std::filesystem::path(model.path).filename().string() + " (elsewhere)").c_str(), true);
+    if(files.empty()) ImGui::TextColored(MUTED, "No OBJ or STL files in the models folder yet.");
+    ImGui::EndChild();
+    ImGui::SameLine();
+
+    ImGui::BeginGroup();
+    if(ImGui::Button("Choose a file...")) model.openDialog = true;
+    if(ImGui::Button("Open the models folder")) SDL_OpenURL(("file://" + model.modelsDir).c_str());
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380 * scale);
+    ImGui::TextColored(MUTED, "%s", model.modelsDir.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    ImGui::BeginDisabled(model.path.empty());
+    ImGui::Text("Orientation");
+    int up = model.zUp ? 1 : 0;
+    if(ImGui::RadioButton("Y up", &up, 0)) { model.zUp = false; model.changed = true; }
+    ImGui::SameLine();
+    if(ImGui::RadioButton("Z up", &up, 1)) { model.zUp = true; model.changed = true; }
+    if(ImGui::Button("Turn 90 degrees")) { model.turns = (model.turns + 1) % 4; model.changed = true; }
+    ImGui::EndDisabled();
+    ImGui::Spacing();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380 * scale);
+    ImGui::TextColored(MUTED, "Models from files don't move their head or wheels yet -- they turn as a whole. "
+                              "Large CAD models: 400,000 triangles at most.");
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+}
+
 } // namespace
 
 void SettingsUI::selectTab(const std::string& name) { pendingTab = name; }
 
-void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const ControlInput& live, ImFont* font, float scale) {
+void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const ControlInput& live, ImFont* font, float scale,
+                      ModelChoice& model) {
     // A different droid (or none): forget what we loaded for the previous one.
     if(st.pairedName != S.seenPaired) {
         S = State();
@@ -316,6 +379,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
         if(ImGui::BeginTabItem("Connection", nullptr, tabFlags("connection"))) { connectionTab(link, st, scale); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Droid model", nullptr, tabFlags("model"))) { modelTab(model, scale); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
     ImGui::End();

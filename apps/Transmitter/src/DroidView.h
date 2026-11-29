@@ -1,4 +1,6 @@
-// DroidView: draws the droid's 3D model (the same CAD model as the browser simulation) into an ImGui draw list.
+// DroidView: draws a droid's 3D model into an ImGui draw list. Models come from OBJ or STL files (unarticulated:
+// the whole model turns with the steering); the D-O model of the browser simulation can be compiled in, with
+// moving head and wheels, if src/models/DOModel.inc exists (not part of the public repository -- see README).
 // A small software renderer: per-part transform, back-face culling, depth sort (painter's algorithm), flat
 // shading. Enough for one model of a few ten thousand triangles at 60 fps, with no GPU API beyond what ImGui
 // already uses.
@@ -32,9 +34,17 @@ public:
         float distance = 1.05;  // meters from the target
     };
 
-    //! Decodes the embedded D-O model. Returns false (and draws nothing) if it is missing or broken.
+    //! Whether the D-O model was compiled in (src/models/DOModel.inc present at build time).
+    static bool haveBuiltinDO();
+    //! Decodes the compiled-in D-O model. Returns false (and draws nothing) if it is missing or broken.
     bool loadDO();
+    //! Loads an OBJ (with .mtl colours, if present) or STL (binary or text) file. The model is scaled to droid size
+    //! and centred; `zUp` for models whose up axis is z, `quarterTurns` turns it about the vertical in 90 degree
+    //! steps (the front should face +x). Returns false with a message in `error`; the previous model stays.
+    bool loadFile(const std::string& path, bool zUp, int quarterTurns, std::string& error);
     bool loaded() const { return !parts_.empty(); }
+    //! Triangle count of the current model
+    size_t triangles() const;
 
     //! Draws the droid centred on `center`, `pixelsPerUnit` = screen pixels per unit of focal length.
     void draw(ImDrawList* dl, ImVec2 center, float focalPixels, const Camera& cam, const Pose& pose);
@@ -48,6 +58,7 @@ private:
     };
     struct Tri { float depth; ImVec2 a, b, c; ImU32 col; };
     std::vector<Part> parts_;
+    bool articulated_ = false;       // parts named head/wheelL/... move with the pose (built-in D-O only)
     float headPivot_[3] = {0, 0, 0};
     std::vector<float> scratch_;     // transformed vertices: world xyz
     std::vector<Tri> tris_;

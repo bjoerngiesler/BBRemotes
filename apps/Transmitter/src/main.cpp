@@ -9,7 +9,7 @@
     bbr_transmitter --headless [--pair <droid name>] [--seconds <n>] [transport options]   (tests, no window)
     Window mode also takes --pair <droid> (pair at start), --demo (test signal instead of the gamepad),
     --screenshot <file.bmp> (save the window after --screenshot-after seconds, default 5), --seconds <n> and
-    --settings connection|mappings|parameters (open the settings window on that tab).
+    --model <file.obj|file.stl> and --settings connection|mappings|parameters|model (open the settings window on that tab).
 
   Controls: left stick drives, right stick moves the head, A/B/X/Y, L1/R1, left stick click, Start and the
   triggers go to the Monaco button and pot axes. View/Back (or C, or clicking the droid name) opens the connect
@@ -27,6 +27,9 @@
 
 #include <cmath>
 #include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <mutex>
 #include <cstring>
 #include <string>
 
@@ -44,6 +47,7 @@ struct AppOptions {
     bool configTest = false;  // headless: change a mapping and parameters on the paired droid, check, restore
     std::string screenshot;
     float screenshotAfter = 5;
+    std::string model;        // model file to show (overrides the saved choice)
     std::string settingsTab;  // open the settings window on this tab at start
 };
 
@@ -65,6 +69,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--demo") o.demo = true;
         else if(a == "--screenshot" && next(v)) o.screenshot = v;
         else if(a == "--screenshot-after" && next(v)) o.screenshotAfter = atof(v.c_str());
+        else if(a == "--model" && next(v)) o.model = v;
         else if(a == "--config-test") o.configTest = true;
         else if(a == "--settings" && next(v)) o.settingsTab = v;
         else { fprintf(stderr, "Unknown option %s\n", a.c_str()); return false; }
@@ -129,6 +134,44 @@ static int runConfigTest(Link& link) {
     st = wait();
     check(st.message.find("aved") != std::string::npos, "save: " + st.message);
     return failures;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Model choice: saved as key=value lines in the app's preferences folder
+// ------------------------------------------------------------------------------------------------
+
+static std::mutex dialogMutex;      // the file dialog's callback may come from another thread
+static std::string dialogResult;
+
+static void loadPrefs(const std::string& file, ModelChoice& m) {
+    std::ifstream f(file);
+    std::string line;
+    while(std::getline(f, line)) {
+        size_t eq = line.find('=');
+        if(eq == std::string::npos) continue;
+        std::string k = line.substr(0, eq), v = line.substr(eq + 1);
+        if(k == "model") m.path = v;
+        else if(k == "modelZUp") m.zUp = v == "1";
+        else if(k == "modelTurns") m.turns = atoi(v.c_str()) & 3;
+    }
+}
+
+static void savePrefs(const std::string& file, const ModelChoice& m) {
+    std::ofstream f(file);
+    f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\n";
+}
+
+static void applyModel(DroidView& droid, ModelChoice& m) {
+    std::string error;
+    if(m.path.empty()) {
+        m.status = droid.loadDO() ? "D-O (built in)" : "none";
+    } else if(droid.loadFile(m.path, m.zUp, m.turns, error)) {
+        char n[32]; snprintf(n, sizeof n, "%zu", droid.triangles());
+        m.status = std::filesystem::path(m.path).filename().string() + " (" + n + " triangles)";
+    } else {
+        m.status = error + (droid.loaded() ? " -- still showing the previous model" : "");
+        fprintf(stderr, "%s\n", error.c_str());
+    }
 }
 
 static int runHeadless(const AppOptions& o) {
@@ -400,8 +443,17 @@ int main(int argc, char** argv) {
     Link link;
     link.start(opt.link);
 
+    // The droid model: the saved choice (or --model), else the built-in D-O if compiled in
+    std::string prefDir;
+    if(char* pp = SDL_GetPrefPath("Bavarian Builders", "BBRTransmitter")) { prefDir = pp; SDL_free(pp); }
+    ModelChoice model;
+    model.modelsDir = prefDir + "models";
+    std::error_code ec;
+    std::filesystem::create_directories(model.modelsDir, ec);
+    loadPrefs(prefDir + "settings.txt", model);
+    if(!opt.model.empty()) model.path = opt.model;
     DroidView droid;
-    if(!droid.loadDO()) fprintf(stderr, "Droid model missing or broken -- no 3D view\n");
+    applyModel(droid, model);
     DroidView::Camera cam, camDefault;
     DroidView::Pose pose;
     unsigned long lastFrameMs = millis();
@@ -504,6 +556,12 @@ int main(int argc, char** argv) {
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(170 * s, 34 * s), IM_COL32(24, 31, 42, 255));
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(105 * s, 16 * s), IM_COL32(6, 8, 11, 170));
         droid.draw(c.dl, c.P(640, 340), 1000 * s, cam, pose);
+        if(!droid.loaded()) {
+            const char* t1 = "No droid model";
+            const char* t2 = "Choose one in the settings (View button), tab \"Droid model\"";
+            c.text(640 - c.textWidth(20, t1) / 2, 300, 20, ui::TEXT, t1);
+            c.text(640 - c.textWidth(14, t2) / 2, 332, 14, ui::MUTED, t2);
+        }
         // drag on the stage to orbit the camera, double-click to reset
         ImGui::SetNextWindowPos(c.P(300, 80)); ImGui::SetNextWindowSize(ImVec2(680 * s, 500 * s));
         ImGui::Begin("##stage", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus);
@@ -542,7 +600,23 @@ int main(int argc, char** argv) {
         if(st.inputStale || panelOpen) c.text(724, 648, 14, ui::WARN, panelOpen ? "Menu open: sending neutral values" : "No input: sending neutral values");
 
         // Settings window (connection, mappings, parameters)
-        if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s);
+        if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s, model);
+        if(model.openDialog) {
+            model.openDialog = false;
+            static const SDL_DialogFileFilter filters[] = {{"3D models", "obj;stl;OBJ;STL"}};
+            SDL_ShowOpenFileDialog([](void*, const char* const* files, int) {
+                if(files != nullptr && files[0] != nullptr) { std::lock_guard<std::mutex> l(dialogMutex); dialogResult = files[0]; }
+            }, nullptr, window, filters, 1, model.modelsDir.c_str(), false);
+        }
+        {
+            std::lock_guard<std::mutex> l(dialogMutex);
+            if(!dialogResult.empty()) { model.path = dialogResult; dialogResult.clear(); model.changed = true; }
+        }
+        if(model.changed) {
+            model.changed = false;
+            applyModel(droid, model);
+            savePrefs(prefDir + "settings.txt", model);
+        }
 
         ImGui::Render();
         SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);

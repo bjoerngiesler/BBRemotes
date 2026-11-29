@@ -2,9 +2,19 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
+#include <map>
+#include <sstream>
+#include <unordered_map>
 
+#if __has_include("models/DOModel.inc")
 #include "models/DOModel.inc"
+#define HAVE_DO_MODEL 1
+#else
+#define HAVE_DO_MODEL 0
+#endif
 
 static const float D2R = 3.14159265f / 180.0f;
 
@@ -60,7 +70,18 @@ static std::vector<uint8_t> decodeBase64(const char* const* chunks) {
     return out;
 }
 
+bool DroidView::haveBuiltinDO() { return HAVE_DO_MODEL; }
+
+size_t DroidView::triangles() const {
+    size_t n = 0;
+    for(const Part& p: parts_) n += p.idx.size() / 3;
+    return n;
+}
+
 bool DroidView::loadDO() {
+#if !HAVE_DO_MODEL
+    return false;
+#else
     std::vector<uint8_t> bin = decodeBase64(DO_MODEL_DATA);
     // colors as in the simulation (wheels light grey, chassis blue grey, neck dark, head light)
     struct Col { const char* name; float r, g, b; } cols[] = {
@@ -107,7 +128,175 @@ bool DroidView::loadDO() {
         t.r = 0.19f; t.g = 0.21f; t.b = 0.23f;
         parts_.push_back(std::move(t));
     }
+    articulated_ = true;
     return !parts_.empty();
+#endif
+}
+
+// ---- model files ----
+
+namespace {
+
+// A part while loading: global vertex indices, remapped to the part's own vertices at the end.
+struct LoadPart { std::string name; float r = 0.72f, g = 0.74f, b = 0.78f; std::vector<uint32_t> idx; };
+
+std::string lowerExt(const std::string& path) {
+    size_t dot = path.find_last_of('.');
+    std::string e = dot == std::string::npos ? "" : path.substr(dot + 1);
+    for(char& c: e) c = (char)tolower((unsigned char)c);
+    return e;
+}
+
+std::string dirOf(const std::string& path) {
+    size_t slash = path.find_last_of("/\\");
+    return slash == std::string::npos ? "" : path.substr(0, slash + 1);
+}
+
+std::map<std::string, V3> readMtl(const std::string& path) {
+    std::map<std::string, V3> colors;
+    std::ifstream f(path);
+    std::string line, current;
+    while(std::getline(f, line)) {
+        std::istringstream ls(line);
+        std::string key;
+        ls >> key;
+        if(key == "newmtl") { ls >> std::ws; std::getline(ls, current); }
+        else if(key == "Kd" && !current.empty()) { V3 c{0.7f, 0.7f, 0.7f}; ls >> c.x >> c.y >> c.z; colors[current] = c; }
+    }
+    return colors;
+}
+
+bool readObj(const std::string& path, std::vector<V3>& verts, std::vector<LoadPart>& parts, std::string& error) {
+    std::ifstream f(path);
+    if(!f) { error = "Can't open " + path; return false; }
+    std::map<std::string, V3> mtl;
+    std::string line, object = "model";
+    V3 color{0.72f, 0.74f, 0.78f};
+    auto newPart = [&] {
+        if(parts.empty() || !parts.back().idx.empty()) parts.emplace_back();
+        parts.back().name = object; parts.back().r = color.x; parts.back().g = color.y; parts.back().b = color.z;
+    };
+    newPart();
+    std::vector<long> face;
+    while(std::getline(f, line)) {
+        if(line.size() < 2) continue;
+        std::istringstream ls(line);
+        std::string key;
+        ls >> key;
+        if(key == "v") { V3 v{0, 0, 0}; ls >> v.x >> v.y >> v.z; verts.push_back(v); }
+        else if(key == "f") {
+            face.clear();
+            std::string tok;
+            while(ls >> tok) {
+                long i = strtol(tok.c_str(), nullptr, 10); // "7", "7/1", "7//3", "7/1/3": the vertex is first
+                if(i < 0) i = long(verts.size()) + i; else i -= 1;
+                if(i < 0 || i >= long(verts.size())) { error = "Bad face in " + path; return false; }
+                face.push_back(i);
+            }
+            for(size_t k = 1; k + 1 < face.size(); k++) // polygons as fans
+                parts.back().idx.insert(parts.back().idx.end(), {uint32_t(face[0]), uint32_t(face[k]), uint32_t(face[k + 1])});
+        }
+        else if(key == "o" || key == "g") { ls >> std::ws; std::getline(ls, object); if(object.empty()) object = "model"; newPart(); }
+        else if(key == "usemtl") {
+            std::string name; ls >> std::ws; std::getline(ls, name);
+            auto it = mtl.find(name);
+            if(it != mtl.end()) color = it->second;
+            newPart();
+        }
+        else if(key == "mtllib") {
+            std::string name; ls >> std::ws; std::getline(ls, name);
+            for(auto& kv: readMtl(dirOf(path) + name)) mtl[kv.first] = kv.second;
+        }
+    }
+    return true;
+}
+
+bool readStl(const std::string& path, std::vector<V3>& verts, std::vector<LoadPart>& parts, std::string& error) {
+    FILE* f = fopen(path.c_str(), "rb");
+    if(f == nullptr) { error = "Can't open " + path; return false; }
+    fseek(f, 0, SEEK_END);
+    long size = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    std::vector<char> data(size > 0 ? size : 0);
+    size_t got = fread(data.data(), 1, data.size(), f);
+    fclose(f);
+    if(got != data.size() || data.size() < 15) { error = "Can't read " + path; return false; }
+    parts.emplace_back();
+    parts.back().name = "model";
+    uint32_t n = 0;
+    if(data.size() >= 84) memcpy(&n, data.data() + 80, 4);
+    bool binary = data.size() >= 84 && size_t(84) + size_t(n) * 50 == data.size();
+    if(binary) {
+        verts.reserve(size_t(n) * 3);
+        for(uint32_t t = 0; t < n; t++) {
+            const char* rec = data.data() + 84 + size_t(t) * 50 + 12; // skip the normal
+            for(int k = 0; k < 3; k++) { V3 v; memcpy(&v, rec + 12 * k, 12); verts.push_back(v); }
+        }
+    } else {
+        std::istringstream in(std::string(data.begin(), data.end()));
+        std::string key;
+        while(in >> key) if(key == "vertex") { V3 v{0, 0, 0}; in >> v.x >> v.y >> v.z; verts.push_back(v); }
+        verts.resize(verts.size() / 3 * 3);
+        if(verts.empty()) { error = path + " is neither a binary nor a text STL file"; return false; }
+    }
+    for(uint32_t i = 0; i < verts.size(); i++) parts.back().idx.push_back(i);
+    return true;
+}
+
+} // namespace
+
+bool DroidView::loadFile(const std::string& path, bool zUp, int quarterTurns, std::string& error) {
+    std::vector<V3> verts;
+    std::vector<LoadPart> loadParts;
+    std::string ext = lowerExt(path);
+    bool ok;
+    if(ext == "obj") ok = readObj(path, verts, loadParts, error);
+    else if(ext == "stl") ok = readStl(path, verts, loadParts, error);
+    else { error = "Unknown model format \"." + ext + "\" (OBJ and STL work)"; return false; }
+    if(!ok) return false;
+    size_t tris = 0;
+    for(auto& p: loadParts) tris += p.idx.size() / 3;
+    if(tris == 0) { error = "No triangles in " + path; return false; }
+    // The renderer sorts every triangle each frame: much more than this gets too slow for 60 fps.
+    if(tris > 400000) { error = "The model has " + std::to_string(tris) + " triangles; reduce it to 400,000 or fewer"; return false; }
+
+    // Orientation: y up, front towards +x
+    M3 orient = rotY(quarterTurns * 90 * D2R);
+    if(zUp) orient = orient * M3{{{1, 0, 0}, {0, 0, 1}, {0, -1, 0}}};
+    for(V3& v: verts) v = orient * v;
+    // Size and place: largest extent 0.40 m (like D-O with its antennas), centred where the camera looks
+    V3 lo = verts[0], hi = verts[0];
+    for(const V3& v: verts) {
+        lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)};
+        hi = {std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)};
+    }
+    float extent = std::max(hi.x - lo.x, std::max(hi.y - lo.y, hi.z - lo.z));
+    if(!(extent > 0)) { error = "The model has no size"; return false; }
+    float scale = 0.40f / extent;
+    V3 mid = (lo + hi) * 0.5f;
+    const V3 target = {0, 0.11f, 0};
+
+    std::vector<Part> parts;
+    std::unordered_map<uint32_t, uint32_t> remap;
+    for(LoadPart& lp: loadParts) {
+        if(lp.idx.empty()) continue;
+        Part p;
+        p.name = lp.name; p.r = lp.r; p.g = lp.g; p.b = lp.b;
+        remap.clear();
+        for(uint32_t gi: lp.idx) {
+            auto it = remap.find(gi);
+            if(it == remap.end()) {
+                it = remap.emplace(gi, uint32_t(p.v.size() / 3)).first;
+                V3 v = (verts[gi] - mid) * scale + target;
+                p.v.insert(p.v.end(), {v.x, v.y, v.z});
+            }
+            p.idx.push_back(it->second);
+        }
+        parts.push_back(std::move(p));
+    }
+    parts_ = std::move(parts);
+    articulated_ = false;
+    return true;
 }
 
 void DroidView::draw(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const Pose& pose) {
@@ -126,15 +315,16 @@ void DroidView::draw(ImDrawList* dl, ImVec2 center, float focal, const Camera& c
     M3 yaw = rotY(-pose.yaw * D2R);
     tris_.clear();
     for(const Part& p: parts_) {
-        M3 rot;
+        M3 rot = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         V3 offset = {0, 0, 0};
-        if(p.name == "wheelL" || p.name == "wheelR" || p.name == "tyreL" || p.name == "tyreR") rot = rotZ(-pose.wheelAngle);
+        if(!articulated_) {}
+        else if(p.name == "wheelL" || p.name == "wheelR" || p.name == "tyreL" || p.name == "tyreR") rot = rotZ(-pose.wheelAngle);
         else if(p.name == "chassis") rot = rotZ(pose.bodyTilt * D2R); // + swings the chassis forward, as in the simulation
         else if(p.name == "head") {
             // three.js 'YXZ' Euler as in the simulation: heading about y, then roll about x, then pitch about z
             rot = rotY(-pose.headHeading * D2R) * rotX(-pose.headRoll * D2R) * rotZ(pose.headPitch * D2R);
             offset = {headPivot_[0], headPivot_[1], headPivot_[2]};
-        } else rot = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+        }
         M3 full = yaw * rot;
         V3 off = yaw * offset;
 
