@@ -61,8 +61,8 @@ public:
 
     virtual bool step() override;
 
-    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true) override;
-    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true) override;
+    virtual bool transmitRaw(const NodeAddr& addr, const MPacket& packet) override;
+    virtual bool transmitRawBroadcast(const MPacket& packet) override;
 
     virtual bool waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)> fn,
                                NodeAddr& addr, MPacket& packet,
@@ -80,7 +80,7 @@ protected:
     //! Reads one valid packet from either socket. Returns false if none is waiting.
     bool receiveOne(AddrAndPacket& ap);
     bool receiveFrom(int sock, AddrAndPacket& ap);
-    bool sendTo(uint32_t ipNetOrder, uint16_t port, MPacket& packet, bool bumpS);
+    bool sendTo(uint32_t ipNetOrder, uint16_t port, const MPacket& packet);
 
     int unicastSock_ = -1, groupSock_ = -1;
     uint32_t groupIP_;              // network byte order

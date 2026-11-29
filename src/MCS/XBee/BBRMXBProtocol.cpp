@@ -423,19 +423,15 @@ void MXBProtocol::setDebugFlags(DebugFlags debug) {
 }
 
 
-bool MXBProtocol::sendBroadcastPacket(MPacket& packet, bool bumpSeqnum) {
+bool MXBProtocol::transmitRawBroadcast(const MPacket& packet) {
 	NodeAddr addr;
 	addr.fromXBeeAddress(0,0xffff);
-	return sendPacket(addr, packet, bumpSeqnum);
+	return transmitRaw(addr, packet);
 }
 
-bool MXBProtocol::sendPacket(const NodeAddr& dest, MPacket& packet, bool bumpS) {
+bool MXBProtocol::transmitRaw(const NodeAddr& dest, const MPacket& packet) {
 	uint8_t buf[11+sizeof(packet)];
 	bool ack = false;
-
-	packet.seqnum = seqnum_;
-	packet.source = source_;
-	packet.crc = packet.calculateCRC();
 
 	buf[0] = 0x0;  // transmit request - 64bit frame. This is deprecated.
 	buf[1] = 0x0;  // no response frame
@@ -459,11 +455,7 @@ bool MXBProtocol::sendPacket(const NodeAddr& dest, MPacket& packet, bool bumpS) 
 	//printf("\n");
 
 	APIFrame frame(buf, 11+sizeof(packet));
-	if(send(frame) == true) {
-		if(bumpS) bumpSeqnum();
-		return true;
-	}
-	return false;
+	return send(frame);
 }
 
 bool MXBProtocol::available() {

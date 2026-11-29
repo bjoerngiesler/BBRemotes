@@ -215,11 +215,8 @@ bool MUDPProtocol::step() {
     return MProtocol::step();
 }
 
-bool MUDPProtocol::sendTo(uint32_t ipNetOrder, uint16_t port, MPacket& packet, bool bumpS) {
+bool MUDPProtocol::sendTo(uint32_t ipNetOrder, uint16_t port, const MPacket& packet) {
     if(!initialized_) return false;
-    packet.seqnum = seqnum_;
-    packet.source = source_;
-    packet.crc = packet.calculateCRC();
 
     sockaddr_in dst = {};
     dst.sin_family = AF_INET;
@@ -230,22 +227,21 @@ bool MUDPProtocol::sendTo(uint32_t ipNetOrder, uint16_t port, MPacket& packet, b
         bb::rmt::printf("UDP: sending to %s:%u failed (%s)\n", inet_ntoa(dst.sin_addr), (unsigned int)port, strerror(errno));
         return false;
     }
-    if(bumpS) bumpSeqnum();
     return true;
 }
 
-bool MUDPProtocol::sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpS) {
+bool MUDPProtocol::transmitRaw(const NodeAddr& addr, const MPacket& packet) {
     if(!addr.isIPAddress()) {
         bb::rmt::printf("UDP: %s is not an IP address\n", addr.toString().c_str());
         return false;
     }
     uint32_t ip;
     memcpy(&ip, addr.byte, 4);
-    return sendTo(ip, addr.port(), packet, bumpS);
+    return sendTo(ip, addr.port(), packet);
 }
 
-bool MUDPProtocol::sendBroadcastPacket(MPacket& packet, bool bumpS) {
-    return sendTo(groupIP_, groupPort_, packet, bumpS);
+bool MUDPProtocol::transmitRawBroadcast(const MPacket& packet) {
+    return sendTo(groupIP_, groupPort_, packet);
 }
 
 bool MUDPProtocol::acceptsPairingRequests() {

@@ -152,16 +152,13 @@ bool MESPProtocol::step() {
     return MProtocol::step();
 }
 
-bool MESPProtocol::sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpS) {
-    packet.seqnum = seqnum_;
-    packet.source = source_;
-    packet.crc = packet.calculateCRC();
+bool MESPProtocol::transmitRaw(const NodeAddr& addr, const MPacket& packet) {
+    // A bridge sends to whoever it forwards for; ESP-NOW needs them registered as peers. addTempPeer() also
+    // keeps an existing temporary peer alive while traffic flows.
+    if(isForwarding() && addr != broadcastAddr) addTempPeer(addr);
 
-    //bb::rmt::printf("Sending packet to %s\n", addr.toString().c_str());
-
-    esp_err_t error = esp_now_send(addr.byte, (uint8_t*)&packet, sizeof(packet));
+    esp_err_t error = esp_now_send(addr.byte, (const uint8_t*)&packet, sizeof(packet));
     if(error == ESP_OK) {
-        if(bumpS) bumpSeqnum();
         return true;
     } else {
         switch(error) {
@@ -199,13 +196,9 @@ bool MESPProtocol::sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpS)
     return false;
 }
 
-bool MESPProtocol::sendBroadcastPacket(MPacket& packet, bool bumpS) {
-    if(sendPacket(broadcastAddr, packet, bumpS) == true) {
-        return true;
-    } else {
-        Serial.printf("Failed to send broadcast packet\n");
-        return false;
-    }
+bool MESPProtocol::transmitRawBroadcast(const MPacket& packet) {
+    if(!broadcastAdded_) addBroadcastAddress();
+    return transmitRaw(broadcastAddr, packet);
 }
 
 bool MESPProtocol::acceptsPairingRequests() {

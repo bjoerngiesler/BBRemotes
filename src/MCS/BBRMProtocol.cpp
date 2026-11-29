@@ -83,7 +83,29 @@ Receiver* MProtocol::createReceiver() {
     return receiver_;
 }
 
+bool MProtocol::sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpS) {
+	stampPacket(packet);
+	if(!transmitRaw(addr, packet)) return false;
+	if(bumpS) bumpSeqnum();
+	return true;
+}
+
+bool MProtocol::sendBroadcastPacket(MPacket& packet, bool bumpS) {
+	stampPacket(packet);
+	if(!transmitRawBroadcast(packet)) {
+		printf("Failed to send broadcast packet\n");
+		return false;
+	}
+	if(bumpS) bumpSeqnum();
+	return true;
+}
+
 bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
+	if(forwardCB_ != nullptr) { // bridge: hand it on, don't act on it
+		forwardCB_(addr, packet);
+		return true;
+	}
+
 	bool res;
 	MConfigPacket::ConfigReplyType reply = packet.payload.config.reply;
 	MPacket packet2 = packet;
@@ -949,7 +971,7 @@ bool MProtocol::retrieveMixes(const NodeDescription& descr) {
 
 
 bool MProtocol::step() {
-	if(sentComealive_ == false) {
+	if(sentComealive_ == false && !isForwarding()) { // a bridge isn't a node of its own
 		sendComealive();
 	}
 

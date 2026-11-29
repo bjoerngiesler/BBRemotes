@@ -5,6 +5,7 @@
 #include "MCS/UDP/BBRMUDPProtocol.h"
 #include "MCS/XBee/BBRMXBProtocol.h"
 #include "MCS/Sat/BBRMSatProtocol.h"
+#include "BBRSatBridge.h"
 #include "CommercialBLE/DroidDepot/BBRDroidDepotProtocol.h"
 #include "CommercialBLE/Sphero/BBRSpheroProtocol.h"
 

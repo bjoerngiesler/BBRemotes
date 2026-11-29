@@ -3,6 +3,59 @@
 
 using namespace bb::rmt;
 
+static void appendHex(std::string& s, const uint8_t* data, size_t len) {
+    static const char* hex = "0123456789abcdef";
+    for(size_t i=0; i<len; i++) { s += hex[data[i] >> 4]; s += hex[data[i] & 0xf]; }
+}
+
+static bool parseHex(const char* s, uint8_t* out, size_t len) {
+    for(size_t i=0; i<len; i++) {
+        uint8_t v = 0;
+        for(int k=0; k<2; k++) {
+            char c = s[2*i+k];
+            uint8_t d = (c >= '0' && c <= '9') ? c - '0' : (c >= 'a' && c <= 'f') ? c - 'a' + 10 :
+                        (c >= 'A' && c <= 'F') ? c - 'A' + 10 : 0xff;
+            if(d == 0xff) return false;
+            v = (v << 4) | d;
+        }
+        out[i] = v;
+    }
+    return true;
+}
+
+std::string bb::rmt::serializeSatLine(const NodeAddr& addr, const MPacket& packet) {
+    std::string s;
+    s.reserve(SAT_LINE_LENGTH);
+    s += '[';
+    appendHex(s, addr.byte, sizeof(addr.byte));
+    s += '/';
+    appendHex(s, (const uint8_t*)&packet, sizeof(packet));
+    s += ']';
+    return s;
+}
+
+bool bb::rmt::deserializeSatLine(const std::string& line, NodeAddr& addr, MPacket& packet) {
+    if(line.size() != SAT_LINE_LENGTH || line[0] != '[' || line[1 + 2*sizeof(NodeAddr)] != '/' || line.back() != ']') return false;
+    NodeAddr a;
+    MPacket p;
+    if(!parseHex(line.c_str() + 1, a.byte, sizeof(a.byte))) return false;
+    if(!parseHex(line.c_str() + 2 + 2*sizeof(NodeAddr), (uint8_t*)&p, sizeof(p))) return false;
+    if(p.calculateCRC() != p.crc) return false;
+    addr = a;
+    packet = p;
+    return true;
+}
+
+bool SatLineReader::feed(char c) {
+    if(complete_) { line_.clear(); complete_ = false; }
+    if(c == '[') line_.clear();
+    else if(line_.empty()) return false;          // outside a line
+    line_ += c;
+    if(line_.size() > SAT_LINE_LENGTH) { line_.clear(); return false; }
+    if(c == ']') { complete_ = true; return true; }
+    return false;
+}
+
 std::string bb::rmt::serializePacket(const MPacket& packet) {
     char buf[3];
     memset(buf, 0, 3);

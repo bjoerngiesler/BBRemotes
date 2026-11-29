@@ -40,8 +40,21 @@ public:
     virtual bool retrieveMixes(const NodeDescription& descr) override;
 
     virtual bool step() override;
-    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true) = 0;
-    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true) = 0;
+    //! Stamp (sequence number, source, CRC) and send. Transports implement transmitRaw() instead.
+    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true);
+    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true);
+    //! Send a packet exactly as it is (already stamped) -- implemented by each transport. Also used for
+    //! forwarding, where the packet must keep its original sequence number, source and CRC.
+    virtual bool transmitRaw(const NodeAddr& addr, const MPacket& packet) = 0;
+    virtual bool transmitRawBroadcast(const MPacket& packet) = 0;
+
+    /**
+     * Forward mode, for bridges (see SatBridge): every received packet goes to `cb` and nothing else
+     * happens with it -- no pairing, no config replies, no comealive of our own. Send with transmitRaw().
+     * nullptr turns forward mode off.
+     */
+    void setForwardMode(std::function<void(const NodeAddr&, const MPacket&)> cb) { forwardCB_ = cb; }
+    bool isForwarding() const { return forwardCB_ != nullptr; }
     virtual void bumpSeqnum();
     virtual uint8_t seqnum() override { return seqnum_; }
 
@@ -112,6 +125,8 @@ protected:
                        std::function<bool(const MConfigPacket&)> isReply, MConfigPacket& reply);
 
     std::function<void(const NodeAddr&, const MPacket&)> packetReceivedCB_;
+    std::function<void(const NodeAddr&, const MPacket&)> forwardCB_;
+    void stampPacket(MPacket& packet) { packet.seqnum = seqnum_; packet.source = source_; packet.crc = packet.calculateCRC(); }
     std::function<void(const NodeAddr&, const MPairingPacket&)> nodeCameAliveCB_;
 
     uint32_t pairingSecret_;

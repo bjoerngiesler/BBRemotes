@@ -3,51 +3,59 @@
 using namespace bb;
 using namespace bb::rmt;
 
-MSatProtocol::MSatProtocol(): serialRecStr_(""), ser_(nullptr) {
+MSatProtocol::MSatProtocol(): ser_(nullptr) {
 }
-
 
 bool MSatProtocol::init(const std::string& nodeName) {
-    return init(&Serial1);
+    Serial1.begin(DEFAULT_BAUD);
+    return init(nodeName, &Serial1);
 }
 
-bool MSatProtocol::init(HardwareSerial* ser) {
-    ser_ = ser;
+bool MSatProtocol::init(const std::string& nodeName, Stream* serial) {
+    nodeName_ = nodeName;
+    ser_ = serial;
+    return ser_ != nullptr;
+}
+
+bool MSatProtocol::acceptsPairingRequests() {
+    // Same policy as ESP-NOW: accept while no configurator is set up here, or once one is paired.
+    bool isConfigurator = (configurator_ == nullptr);
+    for(auto& n: pairedNodes_) {
+        if(n.isConfigurator) isConfigurator = true;
+    }
+    return isConfigurator;
+}
+
+bool MSatProtocol::receiveOne(NodeAddr& addr, MPacket& packet) {
     if(ser_ == nullptr) return false;
-    ser->begin(230400);
-    return true;
+    while(ser_->available()) {
+        char c = ser_->read();
+        if(reader_.feed(c)) {
+            if(deserializeSatLine(reader_.line(), addr, packet)) return true;
+            bb::rmt::printf("Sat: ignoring invalid line\n");
+        }
+    }
+    return false;
 }
 
 bool MSatProtocol::step() {
-    if(ser_ == nullptr) return false;
-
     // Note: no early return when no data is available -- MProtocol::step() must always run,
     // otherwise the comm timeout watchdog never fires when the link goes silent.
-	while(ser_->available()) {
-		char b = ser_->read();
-		// '[' always starts a packet (it can't occur inside one -- the body is hex). That resyncs after
-		// garbage. Bytes outside a packet are ignored, and the buffer never grows beyond one packet.
-		if(b == '[') serialRecStr_.clear();
-		else if(serialRecStr_.empty()) continue;
-		serialRecStr_ += b;
-		if(serialRecStr_.size() > 2*sizeof(MPacket)+2) {
-			serialRecStr_.clear();
-			continue;
-		}
-		if(b == ']') {
-			MPacket packet;
-			if(deserializePacket(packet, serialRecStr_)) {
-                // bb::rmt::printf("Got packet type %d, primary %d\n", packet.type, packet.type == MPacket::PACKET_TYPE_CONTROL ? packet.payload.control.primary : 0);
-                // if(packet.type == MPacket::PACKET_TYPE_CONTROL) {
-                //     bb::rmt::printf("Axis 0: %f\n", packet.payload.control.getAxis(0));
-                //}
-				NodeAddr addr = {};
-				incomingPacket(addr, packet);
-			}
-			serialRecStr_ = "";
-		}
-	}	
-	return MProtocol::step();
+    NodeAddr addr;
+    MPacket packet;
+    for(int i=0; i<32 && receiveOne(addr, packet); i++) incomingPacket(addr, packet);
+    return MProtocol::step();
+}
+
+bool MSatProtocol::transmitRaw(const NodeAddr& addr, const MPacket& packet) {
+    if(ser_ == nullptr) return false;
+    std::string line = serializeSatLine(addr, packet);
+    ser_->write((const uint8_t*)line.data(), line.size());
+    return true;
+}
+
+bool MSatProtocol::transmitRawBroadcast(const MPacket& packet) {
+    return transmitRaw(SAT_BROADCAST_ADDR, packet);
 }
 
 void MSatProtocol::printInfo() {
@@ -57,6 +65,19 @@ void MSatProtocol::printInfo() {
 bool MSatProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAddr& )> fn, 
                                  NodeAddr& addr, MPacket& packet, 
                                  bool handleOthers, float timeout) {
-    return false;
+    unsigned long start = millis();
+    while(true) {
+        NodeAddr a;
+        MPacket p;
+        while(receiveOne(a, p)) {
+            if(fn(p, a)) {
+                addr = a;
+                packet = p;
+                return true;
+            }
+            if(handleOthers) incomingPacket(a, p);
+        }
+        if(millis() - start >= (unsigned long)(timeout * 1000)) return false;
+        delay(1);
+    }
 }
-

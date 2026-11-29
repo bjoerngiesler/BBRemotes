@@ -6,29 +6,31 @@
 namespace bb {
 namespace rmt {
 
-//! Monaco-over-Serial Satellite Protocol
+/**
+ * Monaco over a serial line to a SatBridge ("satellite"): the bridge sits on a radio (ESP-NOW, XBee, ...) and
+ * forwards packets with their addresses in both directions (see serializeSatLine()). For everything else this
+ * is an ordinary Monaco protocol -- pairing, mixes, parameters and telemetry run end to end -- so a
+ * microcontroller without that radio (e.g. an MKR WiFi 1010 in a droid) or a PC program can talk to remotes
+ * as if it had the radio itself. Peers see the bridge's radio address as this node's address.
+ */
 class MSatProtocol: public MProtocol {
 public:
+    static const unsigned long DEFAULT_BAUD = 230400;
+
     MSatProtocol();
 
+    //! Opens Serial1 at DEFAULT_BAUD and uses it.
     virtual bool init(const std::string& nodeName) override;
-    bool init(HardwareSerial* ser);
+    //! Uses the given serial link (any Arduino Stream: UART, USB CDC, ...), which must already be open.
+    bool init(const std::string& nodeName, Stream* serial);
 
     virtual ProtocolType protocolType() override { return MONACO_SAT; }
 
-    virtual bool acceptsPairingRequests() override { return false; }
-
-    virtual bool serialize(StorageBlock& block) override { return false; }
-    virtual bool deserialize(StorageBlock& block) override { return false; }
-
-    // The satellite link is receive-only: no transmitter.
-    virtual Transmitter* createTransmitter(uint8_t transmitterType=0) override { return nullptr; }
-
-    virtual bool discoverNodes(float timeout = 5) override { return false; }
+    virtual bool acceptsPairingRequests() override;
 
     virtual bool step() override;
-    virtual bool sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpSeqnum=true) override { return false; }
-    virtual bool sendBroadcastPacket(MPacket& packet, bool bumpSeqnum=true) override { return false; }
+    virtual bool transmitRaw(const NodeAddr& addr, const MPacket& packet) override;
+    virtual bool transmitRawBroadcast(const MPacket& packet) override;
 
     virtual bool waitForPacket(std::function<bool(const MPacket&, const NodeAddr& )> fn, 
                                NodeAddr& addr, MPacket& packet, 
@@ -38,8 +40,10 @@ public:
     virtual void printInfo() override;
 
 protected:
-    std::string serialRecStr_;
-    HardwareSerial* ser_;
+    //! Reads one packet from the serial line if a complete line is available.
+    bool receiveOne(NodeAddr& addr, MPacket& packet);
+    SatLineReader reader_;
+    Stream* ser_;
 };
 
 };
