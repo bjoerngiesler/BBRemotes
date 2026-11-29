@@ -133,6 +133,13 @@ bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan,
 		return false;
 	}
 
+	// which channels the radio supports / scans (also used for the spectrum measurement)
+	retval = sendStringAndWaitForResponse("ATSC");
+	if(retval != "") {
+		uint16_t sc = strtol(retval.c_str(), 0, 16);
+		if(sc != 0) scanMask_ = sc;
+	}
+
 	// check output power
 	retval = sendStringAndWaitForResponse("ATPP");; 
 	if(retval != "") {
@@ -677,6 +684,70 @@ bool MXBProtocol::sendAPIModeATCommand(uint8_t frameID, const char* cmd, uint32_
 		}
 	}
 	return true;
+}
+
+bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t paramLen, std::vector<uint8_t>& response, unsigned long timeoutMS) {
+	if(!apiMode_ || strlen(cmd) != 2 || paramLen > 8) return false;
+	static uint8_t frameID = 0;
+	frameID = (frameID % 250) + 1; // never 0: 0 means "no response"
+	uint8_t buf[4 + 8];
+	buf[0] = 0x08; // AT command
+	buf[1] = frameID;
+	buf[2] = cmd[0];
+	buf[3] = cmd[1];
+	if(paramLen > 0) memcpy(buf + 4, param, paramLen);
+	APIFrame frame(buf, 4 + paramLen);
+	if(!send(frame)) return false;
+
+	unsigned long start = millis();
+	while(millis() - start < timeoutMS) {
+		if(!uart_->available()) { delay(1); continue; }
+		APIFrame reply;
+		if(!receive(reply) || !reply.isATResponse()) continue;
+		const uint8_t* d = reply.data();
+		uint16_t len = reply.length();
+		if(len < 5 || d[1] != frameID || d[2] != cmd[0] || d[3] != cmd[1]) continue;
+		if(d[4] != 0) {
+			printf("XBee: AT%s returned status %d\n", cmd, d[4]);
+			return false;
+		}
+		response.assign(d + 5, d + len);
+		return true;
+	}
+	printf("XBee: no response to AT%s\n", cmd);
+	return false;
+}
+
+std::vector<uint8_t> MXBProtocol::availableChannels() {
+	std::vector<uint8_t> c;
+	for(int i=0; i<16; i++) if(scanMask_ & (1 << i)) c.push_back(0x0B + i);
+	return c;
+}
+
+bool MXBProtocol::setChannel(uint8_t channel) {
+	bool valid = false;
+	for(uint8_t c: availableChannels()) if(c == channel) valid = true;
+	if(!valid) return false;
+	std::vector<uint8_t> resp;
+	if(!apiCommand("CH", &channel, 1, resp)) return false;
+	chan_ = channel;
+	return true;
+}
+
+bool MXBProtocol::measureSpectrum(SpectrumMeasurement& result) {
+	// ED with scan duration exponent 2: about 61 ms per channel. The reply has one byte per channel of the
+	// scan mask, in ascending order: the energy in -dBm.
+	uint8_t duration = 2;
+	std::vector<uint8_t> resp;
+	if(!apiCommand("ED", &duration, 1, resp, 3000)) return false;
+	std::vector<uint8_t> channels = availableChannels();
+	result = SpectrumMeasurement();
+	result.unit = SpectrumMeasurement::UNIT_DBM;
+	result.currentChannel = chan_;
+	for(size_t i=0; i<channels.size() && i<resp.size(); i++) {
+		result.channels.push_back({channels[i], uint16_t(2405 + 5 * (channels[i] - 11)), -float(resp[i])});
+	}
+	return !result.channels.empty();
 }
 
 static uint32_t total = 0;

@@ -267,6 +267,9 @@ struct __attribute__ ((packed)) MConfigPacket {
 		CONFIG_GET_PARAM_GROUP_NAME     = 13, // ParamGroupNamePacket group -> name
 		CONFIG_GET_PARAM_INFO           = 14, // ParamInfoPacket      group, index -> type, flags, min, max, step
 		CONFIG_SAVE_PARAMS              = 15, // (no payload)         -> OK/ERROR (configurators only)
+		// Channel change, two-phase (see Protocol::changeChannel()). Configurators only.
+		CONFIG_SET_CHANNEL              = 16, // ChannelPacket        channel, timeout -> OK, then switch and send COMEALIVE
+		CONFIG_CONFIRM_CHANNEL          = 17, // ChannelPacket        channel -> OK: keep and store it (else fall back on timeout)
 		CONFIG_FACTORY_RESET            = 63  // L->R - parameter: MAGIC
 	};
 
@@ -344,6 +347,11 @@ struct __attribute__ ((packed)) MConfigPacket {
 		uint32_t value;                         // ParameterValue::raw
 	};
 
+	struct __attribute__ ((packed)) ChannelPacket {
+		uint8_t channel;
+		uint8_t timeoutTenths;                  // SET_CHANNEL: fall back to the old channel after this many 0.1 s
+	};
+
 	ConfigType      type  : 6;
 	ConfigReplyType reply : 2;
 	union {
@@ -356,6 +364,7 @@ struct __attribute__ ((packed)) MConfigPacket {
 		ParamInfoPacket paramInfo;
 		ParamValuePacket paramValue;
 		ParamStringPacket paramString;
+		ChannelPacket channel;
 	} cfgPayload;
 };
 

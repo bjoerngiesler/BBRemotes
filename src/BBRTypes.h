@@ -3,6 +3,7 @@
 
 #include <sys/types.h>
 #include <string>
+#include <vector>
 #include <Arduino.h>
 
 #include "BBRConfig.h"
@@ -191,6 +192,24 @@ template<uint8_t N> struct __attribute__ ((packed)) PackedName {
         }
         return s;
     }
+};
+
+//! One channel of a spectrum measurement.
+struct ChannelMeasurement {
+    uint8_t channel;     //!< in the radio's own numbering (XBee 11..26, Wi-Fi 1..13)
+    uint16_t centerMHz;  //!< center frequency, so a UI can show different radios on one frequency axis
+    float value;         //!< in SpectrumMeasurement::unit
+};
+
+//! Result of Protocol::measureSpectrum().
+struct SpectrumMeasurement {
+    enum Unit : uint8_t {
+        UNIT_DBM     = 0, //!< energy / signal level in dBm (higher = busier)
+        UNIT_PERCENT = 1  //!< share of the time the channel was in use
+    };
+    Unit unit = UNIT_DBM;
+    uint8_t currentChannel = 0;
+    std::vector<ChannelMeasurement> channels;
 };
 
 //! Longest input name: PackedName in the space of a MaxlenString.

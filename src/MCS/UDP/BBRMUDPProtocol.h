@@ -70,6 +70,17 @@ public:
 
     virtual void describe(ProtocolDescription& desc) override;
 
+    /**
+     * Simulated radio channels, for testing channel handling without radios (e.g. on a PC): with n > 0, the
+     * protocol pretends to have channels 1..n. Every datagram carries the sender's channel in one extra byte,
+     * and packets from other channels are ignored. All nodes of a test must use the same setting.
+     */
+    void setSimulatedChannels(uint8_t n) { simChannels_ = n; simChannel_ = 1; }
+    virtual bool supportsChannelChange() override { return simChannels_ > 0; }
+    virtual uint8_t currentChannel() override { return simChannels_ > 0 ? simChannel_ : 0; }
+    virtual std::vector<uint8_t> availableChannels() override;
+    virtual bool setChannel(uint8_t channel) override;
+
 protected:
     struct AddrAndPacket {
         NodeAddr addr;
@@ -97,6 +108,7 @@ protected:
     static const size_t MAX_QUEUE_LENGTH = 32;
     std::deque<AddrAndPacket> pending_;
     unsigned int badPackets_ = 0;
+    uint8_t simChannels_ = 0, simChannel_ = 1;
 };
 
 }; // rmt

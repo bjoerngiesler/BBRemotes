@@ -94,6 +94,15 @@ public:
 
 	void setDebugFlags(DebugFlags);
 
+	// Channels (802.15.4: 11..26; the usable set is the radio's scan mask, ATSC)
+	virtual bool supportsSpectrumMeasurement() override { return apiMode_; }
+	//! Energy detect (ATED) on every channel of the scan mask, in dBm. Takes about 1 s.
+	virtual bool measureSpectrum(SpectrumMeasurement& result) override;
+	virtual bool supportsChannelChange() override { return apiMode_; }
+	virtual uint8_t currentChannel() override { return chan_; }
+	virtual std::vector<uint8_t> availableChannels() override;
+	virtual bool setChannel(uint8_t channel) override;
+
 protected:
 	bool enterATModeIfNecessary();
 	bool leaveATMode(); // incurs a mandatory delay of 1000ms!
@@ -109,6 +118,9 @@ protected:
 	bool setAPIMode(bool onoff);
 	bool sendAPIModeATCommand(uint8_t frameID, const char* cmd, uint32_t& argument, bool request=false);
 	bool receiveAPIMode(NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet);
+	//! AT command as an API frame (no AT mode, no guard times). Waits up to timeoutMS for its response and
+	//! returns the response's data bytes. Other frames arriving meanwhile are dropped.
+	bool apiCommand(const char* cmd, const uint8_t* param, size_t paramLen, std::vector<uint8_t>& response, unsigned long timeoutMS = 200);
 
 protected:
 	DebugFlags debug_;
@@ -120,6 +132,7 @@ protected:
 	bool apiMode_;
 	uint8_t chan_;
 	uint16_t pan_;
+	uint16_t scanMask_ = 0x1FFE; // ATSC: bit 0 = channel 11 (0x0B); default covers XBee and XBee-PRO
 	bool initialized_;
 
 	NodeAddr hwAddress_;

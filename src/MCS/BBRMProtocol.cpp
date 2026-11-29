@@ -29,6 +29,7 @@ bool MProtocol::serialize(StorageBlock& block) {
 	StoredSettings s = {};
 	s.source = source_;
 	s.primary = primary_ ? 1 : 0;
+	s.channel = storedChannel_;
 	memcpy(block.protocolSpecific, &s, sizeof(s));
 	return Protocol::serialize(block);
 }
@@ -38,6 +39,10 @@ bool MProtocol::deserialize(StorageBlock& block) {
 	memcpy(&s, block.protocolSpecific, sizeof(s));
 	source_ = (MPacket::PacketSource)s.source;
 	primary_ = (s.primary != 0);
+	storedChannel_ = s.channel;
+	if(storedChannel_ != 0 && supportsChannelChange() && currentChannel() != storedChannel_) {
+		if(!setChannel(storedChannel_)) printf("Could not switch to stored channel %d\n", storedChannel_);
+	}
 	return Protocol::deserialize(block);
 }
 
@@ -51,20 +56,21 @@ static const char* packetSourceName(uint8_t source) {
 	}
 }
 
-static void describeSettings(uint8_t source, bool primary, std::vector<std::pair<std::string,std::string>>& details) {
+static void describeSettings(uint8_t source, bool primary, uint8_t channel, std::vector<std::pair<std::string,std::string>>& details) {
 	details.push_back({"Packet source", packetSourceName(source)});
 	details.push_back({"Primary", primary ? "yes" : "no"});
+	details.push_back({"Channel", channel == 0 ? std::string("default") : std::to_string(channel)});
 }
 
 void MProtocol::describeStored(const uint8_t* protocolSpecific, std::vector<std::pair<std::string,std::string>>& details) {
 	StoredSettings s;
 	memcpy(&s, protocolSpecific, sizeof(s));
-	describeSettings(s.source, s.primary != 0, details);
+	describeSettings(s.source, s.primary != 0, s.channel, details);
 }
 
 void MProtocol::describe(ProtocolDescription& desc) {
 	Protocol::describe(desc);
-	describeSettings(source_, primary_, desc.details);
+	describeSettings(source_, primary_, storedChannel_, desc.details);
 }
 
 
@@ -161,6 +167,10 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 }
 
 bool MProtocol::incomingConfigPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, MConfigPacket& packet) {
+	if(packet.type == MConfigPacket::CONFIG_SET_CHANNEL || packet.type == MConfigPacket::CONFIG_CONFIRM_CHANNEL) {
+		return handleChannelRequest(addr, packet);
+	}
+
 	// Parameters: anyone paired may read, only configurators may set or save (checked in the handler).
 	if(packet.type >= MConfigPacket::CONFIG_GET_NUM_PARAMS && packet.type <= MConfigPacket::CONFIG_SAVE_PARAMS) {
 		return handleParameterRequest(addr, packet);
@@ -207,6 +217,140 @@ bool MProtocol::incomingConfigPacket(const NodeAddr& addr, MPacket::PacketSource
 	}
 
 	return false;
+}
+
+// ---- Channel change: node side ----
+
+bool MProtocol::handleChannelRequest(const NodeAddr& addr, MConfigPacket& packet) {
+	if(!isPairedAsConfigurator(addr)) {
+		printf("Rejecting channel change from %s: not a paired configurator\n", addr.toString().c_str());
+		return false;
+	}
+	if(!supportsChannelChange()) return false;
+	uint8_t ch = packet.cfgPayload.channel.channel;
+
+	if(packet.type == MConfigPacket::CONFIG_SET_CHANNEL) {
+		bool valid = false;
+		for(uint8_t c: availableChannels()) if(c == ch) valid = true;
+		if(!valid) return false;
+		if(channelState_ != CHANNEL_TRIAL) previousChannel_ = currentChannel(); // a repeated request keeps the real old one
+		trialChannel_ = ch;
+		trialTimeoutMS_ = (unsigned long)packet.cfgPayload.channel.timeoutTenths * 100;
+		channelConfigurator_ = addr;
+		channelState_ = CHANNEL_SWITCH_PENDING; // switch in step(), after the OK reply has gone out on the old channel
+		printf("Channel change to %d requested by %s\n", ch, addr.toString().c_str());
+		return true;
+	}
+
+	// CONFIRM
+	if(channelState_ == CHANNEL_TRIAL && ch == trialChannel_ && addr == channelConfigurator_) {
+		commitChannel(ch);
+		return true;
+	}
+	return channelState_ == CHANNEL_IDLE && currentChannel() == ch; // a repeated confirm
+}
+
+void MProtocol::stepChannelChange() {
+	unsigned long now = millis();
+	if(channelState_ == CHANNEL_SWITCH_PENDING) {
+		if(setChannel(trialChannel_)) {
+			channelState_ = CHANNEL_TRIAL;
+			trialStartMS_ = now;
+			lastTrialComealiveMS_ = 0;
+		} else {
+			printf("Could not switch to channel %d\n", trialChannel_);
+			channelState_ = CHANNEL_IDLE;
+		}
+	} else if(channelState_ == CHANNEL_TRIAL) {
+		if(now - trialStartMS_ > trialTimeoutMS_) {
+			printf("No confirmation for channel %d, falling back to %d\n", trialChannel_, previousChannel_);
+			setChannel(previousChannel_);
+			channelState_ = CHANNEL_IDLE;
+			sendComealiveNow();
+		} else if(lastTrialComealiveMS_ == 0 || now - lastTrialComealiveMS_ >= 200) {
+			sendComealiveNow(); // "I'm here" on the new channel, until the configurator confirms
+			lastTrialComealiveMS_ = now;
+		}
+	}
+}
+
+void MProtocol::commitChannel(uint8_t ch) {
+	storedChannel_ = ch;
+	channelState_ = CHANNEL_IDLE;
+	for(auto& n: pairedNodes_) n.protoSpecific = ch;
+	printf("Channel %d committed\n", ch);
+	if(channelChangedCB_ != nullptr) channelChangedCB_(this, ch);
+}
+
+// ---- Channel change: configurator side ----
+
+bool MProtocol::changeChannel(uint8_t channel, float timeout) {
+	std::vector<NodeDescription> nodes = pairedNodes_;
+	return moveNodesToChannel(nodes, channel, timeout);
+}
+
+bool MProtocol::moveNodesToChannel(const std::vector<NodeDescription>& nodes, uint8_t channel, float timeout) {
+	if(!supportsChannelChange()) return false;
+	bool valid = false;
+	for(uint8_t c: availableChannels()) if(c == channel) valid = true;
+	if(!valid) {
+		printf("Channel %d is not available\n", channel);
+		return false;
+	}
+	uint8_t oldChannel = currentChannel();
+	// Nodes wait a bit longer than we do before falling back, so they don't leave while we still confirm.
+	float nodeTimeout = timeout + 2.0f;
+	uint8_t tenths = nodeTimeout * 10 > 255 ? 255 : uint8_t(nodeTimeout * 10);
+
+	// Phase 1: announce on the old channel; everyone must accept.
+	for(auto& n: nodes) {
+		MConfigPacket req = {}, rep = {};
+		req.type = MConfigPacket::CONFIG_SET_CHANNEL;
+		req.cfgPayload.channel.channel = channel;
+		req.cfgPayload.channel.timeoutTenths = tenths;
+		if(!configRequest(n.addr, req, [](const MConfigPacket&) { return true; }, rep)) {
+			printf("%s did not accept the channel change -- aborting (nodes that accepted fall back by themselves)\n", n.addr.toString().c_str());
+			return false;
+		}
+	}
+
+	// Phase 2: switch, and wait until every node shows up on the new channel.
+	if(!setChannel(channel)) return false;
+	std::vector<NodeAddr> missing;
+	for(auto& n: nodes) missing.push_back(n.addr);
+	unsigned long start = millis();
+	while(!missing.empty() && millis() - start < (unsigned long)(timeout * 1000)) {
+		MPacket p;
+		NodeAddr a;
+		std::function<bool(const MPacket&, const NodeAddr&)> isComealive = [&missing](const MPacket& pk, const NodeAddr& from) {
+			if(pk.type != MPacket::PACKET_TYPE_PAIRING || pk.payload.pairing.type != MPairingPacket::PAIRING_COMEALIVE) return false;
+			for(auto& m: missing) if(m == from) return true;
+			return false;
+		};
+		if(waitForPacket(isComealive, a, p, true, 0.1f)) {
+			for(size_t i=0; i<missing.size(); i++) if(missing[i] == a) { missing.erase(missing.begin() + i); break; }
+		}
+	}
+	if(!missing.empty()) {
+		printf("%d node(s) did not arrive on channel %d (e.g. %s) -- everyone returns to %d\n",
+		       (int)missing.size(), channel, missing[0].toString().c_str(), oldChannel);
+		setChannel(oldChannel);
+		return false;
+	}
+
+	// Phase 3: commit. Confirms are retried; a node that still misses it falls back after its timeout.
+	bool allConfirmed = true;
+	for(auto& n: nodes) {
+		MConfigPacket req = {}, rep = {};
+		req.type = MConfigPacket::CONFIG_CONFIRM_CHANNEL;
+		req.cfgPayload.channel.channel = channel;
+		if(!configRequest(n.addr, req, [](const MConfigPacket&) { return true; }, rep)) {
+			printf("Warning: %s did not confirm channel %d and will fall back to %d\n", n.addr.toString().c_str(), channel, oldChannel);
+			allConfirmed = false;
+		}
+	}
+	commitChannel(channel);
+	return allConfirmed;
 }
 
 bool MProtocol::handleParameterRequest(const NodeAddr& addr, MConfigPacket& packet) {
@@ -599,7 +743,7 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 		descr.isTransmitter = packet.pairingPayload.discovery.isTransmitter;
 		descr.isReceiver = packet.pairingPayload.discovery.isReceiver;
 		descr.name = packet.pairingPayload.discovery.name;
-		descr.protoSpecific = 0x0;
+		descr.protoSpecific = supportsChannelChange() ? currentChannel() : 0; // Monaco: the channel the node is on
 
 		if(!descr.isConfigurator && !descr.isTransmitter && !descr.isReceiver) {
 			bb::rmt::printf("Node \"%s\" at %s is neither configurator nor receiver nor transmitter. Ignoring.\n",
@@ -718,12 +862,10 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 
 bool MProtocol::discoverNodes(float timeout) {
 	discoveredNodes_.clear();
-
 	MPacket packet;
 	packet.source = source_;
 	packet.type = MPacket::PACKET_TYPE_PAIRING;
 	MPairingPacket& p = packet.payload.pairing;
-
 	p.type = p.PAIRING_DISCOVERY_BROADCAST;
 	p.pairingPayload.discovery.builderId = builderId_;
 	p.pairingPayload.discovery.stationId = stationId_;
@@ -732,10 +874,29 @@ bool MProtocol::discoverNodes(float timeout) {
 	p.pairingPayload.discovery.isReceiver = (receiver_ != nullptr);
 	p.pairingPayload.discovery.isConfigurator = (configurator_ != nullptr);
 	p.pairingPayload.discovery.name = nodeName_;
-	sendBroadcastPacket(packet);
 
+	std::vector<uint8_t> channels = supportsChannelChange() ? availableChannels() : std::vector<uint8_t>();
+	if(channels.size() <= 1) {
+		discoverOnCurrentChannel(packet, timeout);
+		return true;
+	}
+
+	// Search every channel: nodes may be on another one (after a channel change we missed, or new ones).
+	// Each discovered node remembers its channel (protoSpecific); pairWith() adopts it onto ours.
+	uint8_t home = currentChannel();
+	float perChannel = timeout / channels.size();
+	if(perChannel < 0.3f) perChannel = 0.3f;
+	for(uint8_t ch: channels) {
+		if(!setChannel(ch)) continue;
+		discoverOnCurrentChannel(packet, perChannel);
+	}
+	setChannel(home);
+	return true;
+}
+
+void MProtocol::discoverOnCurrentChannel(MPacket& packet, float timeout) {
+	sendBroadcastPacket(packet);
 	unsigned long msSinceDiscoveryPacket = millis();
-	msSinceDiscoveryPacket = millis();
 
 	while(timeout > 0) {
 		step();
@@ -748,8 +909,6 @@ bool MProtocol::discoverNodes(float timeout) {
 		delay(10);
 		timeout -= .01;
 	}
-
-	return true;
 }
 
 bool MProtocol::unpairFrom(const NodeDescription& node, bool asTransmitter, bool asReceiver, bool asConfigurator) {
@@ -775,6 +934,26 @@ bool MProtocol::unpairFrom(const NodeDescription& node, bool asTransmitter, bool
 }
 
 bool MProtocol::pairWith(const NodeDescription& descr) {
+	uint8_t home = currentChannel();
+	uint8_t nodeChannel = descr.protoSpecific;
+	if(!supportsChannelChange() || nodeChannel == 0 || nodeChannel == home) return pairWithOnCurrentChannel(descr);
+
+	// Discovered on another channel: pair there, then move the node to our channel.
+	printf("%s is on channel %d, we are on %d: pairing there, then moving it here\n", descr.addr.toString().c_str(), nodeChannel, home);
+	if(!setChannel(nodeChannel)) return false;
+	if(!pairWithOnCurrentChannel(descr)) {
+		setChannel(home);
+		return false;
+	}
+	std::vector<NodeDescription> nodes;
+	for(auto& n: pairedNodes_) if(n.addr == descr.addr) nodes.push_back(n);
+	bool moved = moveNodesToChannel(nodes, home, 3.0f);
+	if(currentChannel() != home) setChannel(home);
+	if(!moved) printf("Paired with %s, but could not move it to channel %d -- it stays on %d\n", descr.addr.toString().c_str(), home, nodeChannel);
+	return moved;
+}
+
+bool MProtocol::pairWithOnCurrentChannel(const NodeDescription& descr) {
 	MPacket packet;
 	packet.source = source_;
 	packet.type = MPacket::PACKET_TYPE_PAIRING;
@@ -971,6 +1150,7 @@ bool MProtocol::retrieveMixes(const NodeDescription& descr) {
 
 
 bool MProtocol::step() {
+	if(channelState_ != CHANNEL_IDLE) stepChannelChange();
 	if(sentComealive_ == false && !isForwarding()) { // a bridge isn't a node of its own
 		sendComealive();
 	}
@@ -1035,7 +1215,12 @@ bool MProtocol::isPairedAsConfigurator(const NodeAddr& addr) {
 
 void MProtocol::sendComealive() {
 	if(sentComealive_ == true) return;
-	
+	sendComealiveNow();
+	sentComealive_ = true;
+	bb::rmt::printf("Comealive sent!\n");
+}
+
+void MProtocol::sendComealiveNow() {
 	MPacket packet;
 	packet.source = source_;
 	packet.type = MPacket::PACKET_TYPE_PAIRING;
@@ -1051,7 +1236,4 @@ void MProtocol::sendComealive() {
 	p.pairingPayload.discovery.name = nodeName_;
 
 	sendBroadcastPacket(packet);
-
-	sentComealive_ = true;
-	bb::rmt::printf("Comealive sent!\n");
 }

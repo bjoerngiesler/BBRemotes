@@ -252,6 +252,33 @@ public:
      * @}
      */
 
+    /**
+     * \defgroup channels Radio channels
+     * @{
+     *
+     * Protocols on radios with selectable channels (Monaco over XBee and ESP-NOW) can measure how busy each
+     * channel is and change channels. Changing the channel of a whole set of paired nodes goes through
+     * changeChannel(), which only commits if every node arrives on the new channel, and otherwise returns
+     * everyone to the old one. Discovery searches all channels.
+     */
+    virtual bool supportsSpectrumMeasurement() { return false; }
+    //! Measure all channels. Blocks for a few seconds; the link is interrupted meanwhile.
+    virtual bool measureSpectrum(SpectrumMeasurement& result) { return false; }
+    virtual bool supportsChannelChange() { return false; }
+    //! The channel the radio is on now (0 if not applicable).
+    virtual uint8_t currentChannel() { return 0; }
+    virtual std::vector<uint8_t> availableChannels() { return std::vector<uint8_t>(); }
+    //! Switch the radio, locally and right away. Not stored, and paired nodes are not told -- see changeChannel().
+    virtual bool setChannel(uint8_t channel) { return false; }
+    //! Move this node and all paired nodes to `channel` (we must be their configurator). Returns true if
+    //! everyone arrived and the change was committed; otherwise everyone stays on / returns to the old channel.
+    virtual bool changeChannel(uint8_t channel, float timeout = 3.0f) { return false; }
+    //! Called when a channel change was committed (on either side) -- store the protocol then, as after pairing.
+    void setChannelChangedCallback(std::function<void(Protocol*, uint8_t channel)> cb) { channelChangedCB_ = cb; }
+    /**
+     * @}
+     */
+
     //! Fills a description of this (live) protocol. Subclasses call the base and append their `details`.
     virtual void describe(ProtocolDescription& desc);
     //! Prints describe() to the console.
@@ -285,6 +312,7 @@ protected:
     std::vector<std::function<void(Protocol*)>> destroyCBs_;
     std::function<void(Protocol*,const NodeDescription&)> pairingCB_;
     std::function<void(Protocol*,const NodeDescription&)> unpairingCB_;
+    std::function<void(Protocol*, uint8_t)> channelChangedCB_;
 
     //! Clears the given roles of a paired node; removes it (with its mixes and input names) if removeAll is
     //! set or no role is left. Calls the unpairing callback. Returns false if addr isn't paired.

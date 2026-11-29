@@ -29,7 +29,9 @@ public:
     virtual uint8_t numChannels(uint8_t transmitterType) override { return 19; }
 
     virtual bool discoverNodes(float timeout = 5) override;
+    //! Pairs; if the node was discovered on another channel, pairs there and then moves it to ours ("adopting" it).
     virtual bool pairWith(const NodeDescription& descr) override;
+    virtual bool changeChannel(uint8_t channel, float timeout = 3.0f) override;
     using Protocol::unpairFrom;
     virtual bool unpairFrom(const NodeDescription& node, bool asTransmitter, bool asReceiver, bool asConfigurator) override;
 
@@ -89,6 +91,7 @@ public:
     struct __attribute__ ((packed)) StoredSettings {
         uint8_t source;   // byte 0: MPacket::PacketSource
         uint8_t primary;  // byte 1: transmitters are primary (0/1)
+        uint8_t channel;  // byte 2: radio channel, 0 = the transport's default (older blocks have 0 here)
     };
     //! Decodes the protocol-specific bytes of a stored Monaco protocol into `details`, without an instance.
     static void describeStored(const uint8_t* protocolSpecific, std::vector<std::pair<std::string,std::string>>& details);
@@ -107,6 +110,22 @@ public:
 
 protected:
     bool isPairedAsConfigurator(const NodeAddr& addr);
+
+    // Channels
+    uint8_t storedChannel_ = 0; // 0 = transport default
+    enum ChannelState : uint8_t { CHANNEL_IDLE, CHANNEL_SWITCH_PENDING, CHANNEL_TRIAL };
+    ChannelState channelState_ = CHANNEL_IDLE;
+    uint8_t trialChannel_ = 0, previousChannel_ = 0;
+    unsigned long trialStartMS_ = 0, lastTrialComealiveMS_ = 0, trialTimeoutMS_ = 0;
+    NodeAddr channelConfigurator_ = {};
+    bool handleChannelRequest(const NodeAddr& addr, MConfigPacket& packet);
+    void stepChannelChange();
+    void commitChannel(uint8_t channel);
+    //! Two-phase move of the given nodes and ourselves to `channel` (see Protocol::changeChannel()).
+    bool moveNodesToChannel(const std::vector<NodeDescription>& nodes, uint8_t channel, float timeout);
+    bool pairWithOnCurrentChannel(const NodeDescription& descr);
+    void discoverOnCurrentChannel(MPacket& discoveryPacket, float timeout);
+    void sendComealiveNow();
     //! Answers a parameter request (server side). Returns false for an ERROR reply.
     bool handleParameterRequest(const NodeAddr& addr, MConfigPacket& packet);
     bool handleStringRequest(const NodeAddr& addr, MConfigPacket& packet, ParameterGroup& g, Parameter& p);
