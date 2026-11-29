@@ -1,0 +1,47 @@
+# BBRemotes Transmitter
+
+Drive Monaco droids from a PC or a handheld (ROG Ally, Steam Deck) with a gamepad. One executable: the gamepad is read with SDL3, the UI is Dear ImGui (vendored in `third_party/imgui`, MIT), and BBRemotes runs in its own thread that sends at 25 Hz, independent of the UI.
+
+**Status:** first version. Sticks and buttons only; the IMU, settings (nodes, mixes, axis names) and the 3D droid view come later. See the design mockup for where it's going.
+
+## Build
+
+- **macOS:** `brew install sdl3`, then `make`.
+- **Linux (Fedora, Bazzite):** `sudo dnf install SDL3-devel gcc-c++ make` (on Bazzite inside a toolbox or distrobox), then `make`. Other distributions: the SDL3 development package and a C++17 compiler.
+
+`make check` runs a headless end-to-end test against `examples/HostUDP/udp_rx` over loopback.
+
+## Run
+
+```
+./bbr_transmitter                       # UDP on the LAN (droids, udp_simbridge on Wi-Fi)
+./bbr_transmitter --loopback            # UDP on this computer only, e.g. with udp_rx for testing
+./bbr_transmitter --sat /dev/cu.usbmodem2101   # ESP-NOW droids through a SatBridge (examples/SatBridge)
+./bbr_transmitter --fullscreen          # e.g. on a handheld, started as a non-Steam game
+```
+
+Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests).
+
+## Controls
+
+| Gamepad | Monaco axis | D-O default mix |
+|---|---|---|
+| Left stick | JoyH (0), JoyV (1) | turn, speed |
+| Right stick up/down, left/right | RotR (2), RotH (4) | head pitch, head heading |
+| Left / right trigger | Pot1 (8), Pot2 (9) | volume (Pot1) |
+| A, B, X, Y | Btn1-4 (11-14) | greet, happy, re-center head, sad |
+| Left stick click, L1, R1, Start | BtnJoy, BtnL, BtnR, BtnConf (15-18) | drive mode, ... |
+
+**View/Back** (or `C`, or clicking the droid name) opens the connect panel: search for droids, pair, unpair. While it is open, the gamepad steers the menu and the droid gets neutral values. Without a gamepad: WASD = left stick, arrow keys = right stick, 1-4 = A/B/X/Y.
+
+**Safety:** if the UI stops delivering input for more than 200 ms, the transmitter sends neutral values (sticks centered, buttons released) instead of the last command.
+
+## Trying it out without a droid
+
+```
+cd ../../examples/HostUDP && make
+./udp_rx MyDroid                            # terminal 1: a receiver on this computer
+../../apps/Transmitter/bbr_transmitter --loopback   # terminal 2: connect panel -> search -> pair MyDroid
+```
+
+Or watch it in the remote viewer: `BBR_UDP_IF=127.0.0.1 ./udp_simbridge`, open `viewer.html`, and pair the transmitter (`--loopback`) with "SimBridge" -- it shows up as the left remote.

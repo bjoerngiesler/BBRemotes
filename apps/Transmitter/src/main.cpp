@@ -1,0 +1,464 @@
+/*
+  BBRemotes Transmitter -- drive Monaco droids from a PC or handheld (ROG Ally, Steam Deck) with a gamepad.
+
+  One executable: the gamepad is read with SDL3, the UI is Dear ImGui, and BBRemotes runs in its own thread
+  (Link) that sends at 25 Hz. Transports: UDP (droid or SimBridge on Wi-Fi) or a SatBridge on a serial port
+  (ESP-NOW droids).
+
+    bbr_transmitter [--sat <serial device>] [--if <ip> | --loopback] [--name <node name>] [--fullscreen]
+    bbr_transmitter --headless [--pair <droid name>] [--seconds <n>] [transport options]   (tests, no window)
+
+  Controls: left stick drives, right stick moves the head, A/B/X/Y, L1/R1, left stick click, Start and the
+  triggers go to the Monaco button and pot axes. View/Back (or C, or clicking the droid name) opens the connect
+  panel; while it is open, the gamepad steers the menu and the droid gets neutral values. Without a gamepad:
+  WASD = left stick, arrow keys = right stick, 1-4 = A/B/X/Y.
+*/
+#include "Link.h"
+
+#include <SDL3/SDL.h>
+#include "imgui.h"
+#include "imgui_impl_sdl3.h"
+#include "imgui_impl_sdlrenderer3.h"
+
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+// ------------------------------------------------------------------------------------------------
+// Options
+// ------------------------------------------------------------------------------------------------
+
+struct AppOptions {
+    LinkOptions link;
+    bool fullscreen = false;
+    bool headless = false;
+    std::string pairWith;
+    float seconds = 0;
+};
+
+static bool parseArgs(int argc, char** argv, AppOptions& o) {
+    for(int i = 1; i < argc; i++) {
+        std::string a = argv[i];
+        auto next = [&](std::string& v) { if(i + 1 >= argc) return false; v = argv[++i]; return true; };
+        std::string v;
+        if(a == "--sat" && next(v)) o.link.satDevice = v;
+        else if(a == "--if" && next(v)) o.link.udpInterface = v;
+        else if(a == "--loopback") o.link.udpInterface = "127.0.0.1";
+        else if(a == "--name" && next(v)) o.link.name = v;
+        else if(a == "--fullscreen") o.fullscreen = true;
+        else if(a == "--headless") o.headless = true;
+        else if(a == "--pair" && next(v)) o.pairWith = v;
+        else if(a == "--seconds" && next(v)) o.seconds = atof(v.c_str());
+        else { fprintf(stderr, "Unknown option %s\n", a.c_str()); return false; }
+    }
+    return true;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Headless mode: for tests and scripts. Pairs with a droid by name and sends a slow sine on the left stick.
+// ------------------------------------------------------------------------------------------------
+
+static int runHeadless(const AppOptions& o) {
+    Link link;
+    link.start(o.link);
+    unsigned long start = millis();
+    while(!link.status().ready && link.status().error.empty() && millis() - start < 3000) delay(10);
+    if(!link.status().ready) { fprintf(stderr, "Link failed: %s\n", link.status().error.c_str()); link.stop(); return 1; }
+    printf("Transmitter ready on %s\n", link.status().transport.c_str());
+
+    if(!o.pairWith.empty()) {
+        bool paired = false;
+        for(int attempt = 0; attempt < 3 && !paired; attempt++) {
+            link.requestDiscovery();
+            delay(50);
+            while(link.status().busy) delay(20);
+            for(auto& n: link.status().discovered) {
+                if(n.name == o.pairWith) {
+                    link.requestPairing(n);
+                    delay(50);
+                    while(link.status().busy) delay(20);
+                    paired = link.status().paired;
+                    break;
+                }
+            }
+        }
+        printf("%s\n", paired ? ("Paired with " + o.pairWith).c_str() : ("Could not pair with " + o.pairWith).c_str());
+        if(!paired) { link.stop(); return 2; }
+    }
+
+    unsigned long sendStart = millis(), lastPrint = 0;
+    while(o.seconds <= 0 || millis() - sendStart < o.seconds * 1000) {
+        float t = (millis() - sendStart) / 1000.0f;
+        ControlInput in;
+        in.leftY = 0.8f * sinf(t);
+        in.leftX = 0.5f * cosf(t);
+        in.buttons[ControlInput::A] = fmodf(t, 2.0f) < 1.0f;
+        link.setInput(in);
+        if(millis() - lastPrint > 1000) {
+            lastPrint = millis();
+            LinkStatus s = link.status();
+            if(s.haveTelemetry) printf("telemetry: speed %.2f heading %.0f\n", s.telemetry.speed, s.telemetry.imuHeading);
+        }
+        delay(10);
+    }
+    link.stop();
+    return 0;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Drawing: the screen is designed at 1280x720 and scaled to the window (1.5x on a 1920x1080 handheld).
+// ------------------------------------------------------------------------------------------------
+
+namespace ui {
+    const ImU32 BG       = IM_COL32(14, 18, 24, 255);
+    const ImU32 PANEL    = IM_COL32(20, 26, 34, 255);
+    const ImU32 PANEL2   = IM_COL32(15, 20, 27, 255);
+    const ImU32 BORDER   = IM_COL32(29, 36, 48, 255);
+    const ImU32 TRACK    = IM_COL32(38, 48, 64, 255);
+    const ImU32 TEXT     = IM_COL32(233, 237, 243, 255);
+    const ImU32 MUTED    = IM_COL32(147, 160, 180, 255);
+    const ImU32 ACCENT   = IM_COL32(255, 138, 61, 255);
+    const ImU32 BLUE     = IM_COL32(111, 182, 255, 255);
+    const ImU32 OK       = IM_COL32(79, 209, 161, 255);
+    const ImU32 WARN     = IM_COL32(226, 104, 90, 255);
+    const ImU32 SHELL    = IM_COL32(215, 219, 225, 255);
+    const ImU32 SHELL_HI = IM_COL32(245, 247, 249, 255);
+    const ImU32 DARK     = IM_COL32(38, 44, 53, 255);
+}
+
+struct Canvas {
+    ImDrawList* dl;
+    ImVec2 origin;
+    float s;
+    ImFont* font;
+    ImVec2 P(float x, float y) const { return ImVec2(origin.x + x * s, origin.y + y * s); }
+    void rect(float x, float y, float w, float h, ImU32 c, float r = 0) { dl->AddRectFilled(P(x, y), P(x + w, y + h), c, r * s); }
+    void frame(float x, float y, float w, float h, ImU32 c, float r = 0, float t = 1) { dl->AddRect(P(x, y), P(x + w, y + h), c, r * s, 0, t * s); }
+    void circle(float x, float y, float r, ImU32 c) { dl->AddCircleFilled(P(x, y), r * s, c, 48); }
+    void ring(float x, float y, float r, ImU32 c, float t) { dl->AddCircle(P(x, y), r * s, c, 64, t * s); }
+    void line(float x1, float y1, float x2, float y2, ImU32 c, float t) { dl->AddLine(P(x1, y1), P(x2, y2), c, t * s); }
+    void text(float x, float y, float size, ImU32 c, const char* t) { dl->AddText(font, size * s, P(x, y), c, t); }
+    float textWidth(float size, const char* t) { return font->CalcTextSizeA(size * s, FLT_MAX, 0, t).x / s; }
+    void textCentered(float cx, float y, float size, ImU32 c, const char* t) { text(cx - textWidth(size, t) / 2, y, size, c, t); }
+};
+
+static void drawStickCard(Canvas& c, float x, float y, const char* title, const char* sub, float sx, float sy,
+                          const char* l1, const char* v1, const char* l2, const char* v2, ImU32 color) {
+    c.rect(x, y, 252, 352, ui::PANEL, 20);
+    c.frame(x, y, 252, 352, ui::BORDER, 20);
+    c.text(x + 18, y + 16, 17, ui::TEXT, title);
+    c.text(x + 252 - 18 - c.textWidth(13, sub), y + 19, 13, ui::MUTED, sub);
+    float cx = x + 126, cy = y + 150, r = 88;
+    c.circle(cx, cy, r, ui::BG);
+    c.ring(cx, cy, r, ui::TRACK, 2);
+    for(int i = 0; i < 24; i++) { // dashed inner ring
+        float a0 = i * 2 * 3.14159f / 24, a1 = a0 + 0.13f;
+        c.line(cx + 44 * cosf(a0), cy + 44 * sinf(a0), cx + 44 * cosf(a1), cy + 44 * sinf(a1), ui::BORDER, 1.5f);
+    }
+    c.line(cx - r, cy, cx + r, cy, ui::BORDER, 1.5f);
+    c.line(cx, cy - r, cx, cy + r, ui::BORDER, 1.5f);
+    float kx = cx + sx * (r - 22), ky = cy - sy * (r - 22);
+    c.line(cx, cy, kx, ky, (color & 0x00ffffff) | 0x8c000000, 3);
+    c.circle(kx, ky, 20, color);
+    c.circle(kx, ky, 8, IM_COL32(255, 255, 255, 90));
+    c.rect(x + 18, y + 262, 104, 70, ui::PANEL2, 12);
+    c.rect(x + 130, y + 262, 104, 70, ui::PANEL2, 12);
+    c.text(x + 30, y + 272, 13, ui::MUTED, l1);
+    c.text(x + 30, y + 292, 22, ui::TEXT, v1);
+    c.text(x + 142, y + 272, 13, ui::MUTED, l2);
+    c.text(x + 142, y + 292, 22, ui::TEXT, v2);
+}
+
+static void drawChip(Canvas& c, float x, float y, float w, const char* key, const char* label, bool on) {
+    c.rect(x, y, w, 44, on ? IM_COL32(42, 29, 18, 255) : ui::PANEL, 14);
+    c.frame(x, y, w, 44, on ? ui::ACCENT : ui::BORDER, 14);
+    c.rect(x + 10, y + 11, c.textWidth(12, key) + 14, 22, IM_COL32(34, 42, 54, 255), 6);
+    c.text(x + 17, y + 14, 12, IM_COL32(201, 210, 222, 255), key);
+    c.text(x + 20 + c.textWidth(12, key) + 14, y + 13, 14, ui::TEXT, label);
+}
+
+static void drawActionButton(Canvas& c, float x, float y, float w, const char* key, ImU32 badgeBg, ImU32 badgeFg, const char* label, bool on) {
+    c.rect(x, y, w, 64, on ? IM_COL32(42, 29, 18, 255) : IM_COL32(22, 28, 37, 255), 18);
+    c.frame(x, y, w, 64, on ? ui::ACCENT : ui::TRACK, 18, on ? 2.0f : 1.0f);
+    c.circle(x + 28, y + 32, 16, badgeBg);
+    c.textCentered(x + 28, y + 22, 16, badgeFg, key);
+    c.text(x + 54, y + 22, 16, ui::TEXT, label);
+}
+
+static void drawDroid(Canvas& c, float cx, float base) {
+    // D-O, drawn flat for now; a 3D model comes later.
+    c.dl->AddEllipseFilled(c.P(cx, base + 10), ImVec2(230 * c.s, 60 * c.s), IM_COL32(29, 38, 51, 255));
+    c.dl->AddEllipse(c.P(cx, base + 18), ImVec2(190 * c.s, 44 * c.s), ui::ACCENT, -0.12f, 64, 2 * c.s);
+    c.dl->AddEllipseFilled(c.P(cx, base + 4), ImVec2(110 * c.s, 18 * c.s), IM_COL32(5, 7, 10, 140));
+    float wy = base - 104;
+    c.circle(cx, wy, 104, ui::SHELL);
+    c.circle(cx - 26, wy - 30, 60, IM_COL32(236, 239, 243, 120));
+    for(int i = 0; i < 6; i++) { // orange wheel stripes
+        float a0 = i * 3.14159f / 3, a1 = a0 + 0.75f;
+        c.dl->PathArcTo(c.P(cx, wy), 86 * c.s, a0, a1, 16);
+        c.dl->PathStroke(ui::ACCENT, 0, 9 * c.s);
+    }
+    c.circle(cx, wy, 36, ui::DARK);
+    c.circle(cx, wy, 14, ui::ACCENT);
+    // neck and head
+    c.dl->AddBezierCubic(c.P(cx, wy - 102), c.P(cx - 18, wy - 128), c.P(cx - 42, wy - 140), c.P(cx - 48, wy - 164), IM_COL32(201, 207, 216, 255), 15 * c.s);
+    ImVec2 head[4] = { c.P(cx - 104, wy - 206), c.P(cx + 12, wy - 206), c.P(cx - 14, wy - 144), c.P(cx - 78, wy - 144) };
+    c.dl->AddConvexPolyFilled(head, 4, ui::SHELL_HI);
+    c.line(cx - 96, wy - 190, cx + 4, wy - 190, ui::ACCENT, 8);
+    c.circle(cx - 66, wy - 168, 11, IM_COL32(20, 25, 32, 255));
+    c.line(cx - 30, wy - 206, cx - 18, wy - 238, IM_COL32(201, 207, 216, 255), 3);
+    c.line(cx - 18, wy - 206, cx + 2, wy - 228, IM_COL32(201, 207, 216, 255), 3);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Input
+// ------------------------------------------------------------------------------------------------
+
+static float deadzone(float v) {
+    const float dz = 0.08f;
+    if(fabsf(v) < dz) return 0;
+    return (v - copysignf(dz, v)) / (1 - dz);
+}
+
+static ControlInput readInput(SDL_Gamepad* pad) {
+    ControlInput in;
+    if(pad != nullptr) {
+        auto axis = [&](SDL_GamepadAxis a) { return SDL_GetGamepadAxis(pad, a) / 32767.0f; };
+        in.leftX = deadzone(axis(SDL_GAMEPAD_AXIS_LEFTX));
+        in.leftY = -deadzone(axis(SDL_GAMEPAD_AXIS_LEFTY));
+        in.rightX = deadzone(axis(SDL_GAMEPAD_AXIS_RIGHTX));
+        in.rightY = -deadzone(axis(SDL_GAMEPAD_AXIS_RIGHTY));
+        in.triggerL = SDL_clamp(axis(SDL_GAMEPAD_AXIS_LEFT_TRIGGER), 0.0f, 1.0f);
+        in.triggerR = SDL_clamp(axis(SDL_GAMEPAD_AXIS_RIGHT_TRIGGER), 0.0f, 1.0f);
+        in.buttons[ControlInput::A] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_SOUTH);
+        in.buttons[ControlInput::B] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_EAST);
+        in.buttons[ControlInput::X] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_WEST);
+        in.buttons[ControlInput::Y] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_NORTH);
+        in.buttons[ControlInput::LEFT_STICK] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_STICK);
+        in.buttons[ControlInput::L1] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
+        in.buttons[ControlInput::R1] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
+        in.buttons[ControlInput::START] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START);
+        return in;
+    }
+    // Keyboard fallback, for trying it out without a gamepad
+    const bool* k = SDL_GetKeyboardState(nullptr);
+    in.leftX = (k[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (k[SDL_SCANCODE_A] ? 1.0f : 0.0f);
+    in.leftY = (k[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (k[SDL_SCANCODE_S] ? 1.0f : 0.0f);
+    in.rightX = (k[SDL_SCANCODE_RIGHT] ? 1.0f : 0.0f) - (k[SDL_SCANCODE_LEFT] ? 1.0f : 0.0f);
+    in.rightY = (k[SDL_SCANCODE_UP] ? 1.0f : 0.0f) - (k[SDL_SCANCODE_DOWN] ? 1.0f : 0.0f);
+    in.buttons[ControlInput::A] = k[SDL_SCANCODE_1];
+    in.buttons[ControlInput::B] = k[SDL_SCANCODE_2];
+    in.buttons[ControlInput::X] = k[SDL_SCANCODE_3];
+    in.buttons[ControlInput::Y] = k[SDL_SCANCODE_4];
+    return in;
+}
+
+static ImFont* loadFont(ImGuiIO& io) {
+    static const char* candidates[] = {
+        "/System/Library/Fonts/Supplemental/Arial.ttf",                 // macOS
+        "/System/Library/Fonts/Helvetica.ttc",
+        "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",             // Fedora / Bazzite
+        "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
+        "/usr/share/fonts/noto/NotoSans-Regular.ttf",                    // Arch / SteamOS
+        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",           // Debian / Ubuntu
+        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+    };
+    for(const char* path: candidates) {
+        if(FILE* f = fopen(path, "rb")) {
+            fclose(f);
+            if(ImFont* font = io.Fonts->AddFontFromFileTTF(path, 16.0f)) return font;
+        }
+    }
+    return io.Fonts->AddFontDefault();
+}
+
+// ------------------------------------------------------------------------------------------------
+// Main
+// ------------------------------------------------------------------------------------------------
+
+int main(int argc, char** argv) {
+    AppOptions opt;
+    if(!parseArgs(argc, argv, opt)) return 1;
+    if(opt.headless) return runHeadless(opt);
+
+    if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+        fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
+        return 1;
+    }
+    float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
+    if(scale <= 0) scale = 1;
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (opt.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
+    SDL_Window* window = SDL_CreateWindow("BBRemotes Transmitter", 1280, 720, flags);
+    if(window == nullptr) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+    SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
+    if(renderer == nullptr) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
+    SDL_SetRenderVSync(renderer, 1);
+
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGuiIO& io = ImGui::GetIO();
+    io.IniFilename = nullptr;
+    io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+    ImGui::StyleColorsDark();
+    ImGuiStyle& style = ImGui::GetStyle();
+    style.WindowRounding = 16; style.FrameRounding = 10; style.GrabRounding = 10;
+    style.WindowPadding = ImVec2(20, 20); style.FramePadding = ImVec2(14, 10); style.ItemSpacing = ImVec2(10, 10);
+    style.Colors[ImGuiCol_WindowBg] = ImColor(ui::PANEL);
+    style.Colors[ImGuiCol_Border] = ImColor(ui::BORDER);
+    style.Colors[ImGuiCol_Button] = ImColor(IM_COL32(34, 42, 54, 255));
+    style.Colors[ImGuiCol_ButtonHovered] = ImColor(IM_COL32(60, 46, 34, 255));
+    style.Colors[ImGuiCol_ButtonActive] = ImColor(ui::ACCENT);
+    style.Colors[ImGuiCol_NavCursor] = ImColor(ui::ACCENT);
+    ImFont* font = loadFont(io);
+    ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
+    ImGui_ImplSDLRenderer3_Init(renderer);
+
+    Link link;
+    link.start(opt.link);
+
+    SDL_Gamepad* pad = nullptr;
+    bool panelOpen = false, done = false;
+    while(!done) {
+        SDL_Event e;
+        while(SDL_PollEvent(&e)) {
+            ImGui_ImplSDL3_ProcessEvent(&e);
+            if(e.type == SDL_EVENT_QUIT) done = true;
+            if(e.type == SDL_EVENT_GAMEPAD_ADDED && pad == nullptr) pad = SDL_OpenGamepad(e.gdevice.which);
+            if(e.type == SDL_EVENT_GAMEPAD_REMOVED && pad != nullptr && SDL_GetGamepadID(pad) == e.gdevice.which) { SDL_CloseGamepad(pad); pad = nullptr; }
+            if(e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) panelOpen = !panelOpen;
+            if(e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_C && !io.WantTextInput) panelOpen = !panelOpen;
+            if(e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE && panelOpen) panelOpen = false;
+        }
+
+        // While the connect panel is open, the gamepad navigates the menu and the droid gets neutral values.
+        if(panelOpen) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
+        ControlInput in = panelOpen ? ControlInput() : readInput(pad);
+        link.setInput(in);
+        LinkStatus st = link.status();
+
+        ImGui_ImplSDLRenderer3_NewFrame();
+        ImGui_ImplSDL3_NewFrame();
+        ImGui::NewFrame();
+
+        // Full-window background layer with the drive screen
+        ImVec2 ds = io.DisplaySize;
+        float s = fminf(ds.x / 1280.0f, ds.y / 720.0f);
+        Canvas c{ImGui::GetBackgroundDrawList(), ImVec2((ds.x - 1280 * s) / 2, (ds.y - 720 * s) / 2), s, font};
+        c.dl->AddRectFilled(ImVec2(0, 0), ds, ui::BG);
+
+        // Top bar
+        c.line(0, 72, 1280, 72, ui::BORDER, 1);
+        c.ring(38, 36, 12, ui::ACCENT, 2.5f); c.circle(38, 36, 4.5f, ui::ACCENT);
+        c.text(58, 25, 19, ui::TEXT, "BBRemotes");
+        std::string droidLabel = st.paired ? st.pairedName : "No droid";
+        std::string droidSub = st.paired ? "paired" : (st.ready ? "press View to connect" : "starting...");
+        float pillW = fmaxf(c.textWidth(15, droidLabel.c_str()), c.textWidth(12, droidSub.c_str())) + 80;
+        c.rect(178, 12, pillW, 48, IM_COL32(22, 28, 37, 255), 24);
+        c.frame(178, 12, pillW, 48, ui::TRACK, 24);
+        c.circle(208, 36, 18, IM_COL32(34, 42, 54, 255));
+        c.circle(208, 40, 7, ui::SHELL); c.circle(208, 40, 2.5f, ui::ACCENT);
+        c.text(234, 17, 15, ui::TEXT, droidLabel.c_str());
+        c.text(234, 37, 12, ui::MUTED, droidSub.c_str());
+        // the pill opens the connect panel when clicked or tapped
+        ImGui::SetNextWindowPos(c.P(178, 12)); ImGui::SetNextWindowSize(ImVec2(pillW * s, 48 * s));
+        ImGui::Begin("##pill", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+        ImGui::SetCursorPos(ImVec2(0, 0));
+        if(ImGui::InvisibleButton("droid", ImVec2(pillW * s, 48 * s))) panelOpen = !panelOpen;
+        ImGui::End();
+
+        std::string linkText = st.error.empty() ? st.transport : st.error;
+        bool live = st.haveTelemetry && st.telemetryAgeMs < 1000;
+        c.circle(1280 - 24 - c.textWidth(13, linkText.c_str()) - 16, 36, 5, !st.error.empty() ? ui::WARN : live ? ui::OK : ui::MUTED);
+        c.text(1280 - 24 - c.textWidth(13, linkText.c_str()), 28, 13, ui::MUTED, linkText.c_str());
+        const char* inputText = pad ? SDL_GetGamepadName(pad) : "Keyboard (no gamepad)";
+        c.text(1280 - 24 - c.textWidth(12, inputText), 46, 12, IM_COL32(110, 122, 140, 255), inputText);
+
+        // Stick cards
+        char v1[32], v2[32], v3[32], v4[32];
+        snprintf(v1, sizeof v1, "%.2f", in.leftY); snprintf(v2, sizeof v2, "%.2f", in.leftX);
+        snprintf(v3, sizeof v3, "%.2f", in.rightX); snprintf(v4, sizeof v4, "%.2f", in.rightY);
+        drawStickCard(c, 24, 96, "Drive", "Left stick", in.leftX, in.leftY, "Speed", v1, "Turn", v2, ui::ACCENT);
+        drawStickCard(c, 1280 - 24 - 252, 96, "Head", "Right stick", in.rightX, in.rightY, "Heading", v3, "Pitch", v4, ui::BLUE);
+        drawChip(c, 24, 462, 122, "L1", "Shoulder", in.buttons[ControlInput::L1]);
+        drawChip(c, 154, 462, 122, "LS", "Stick click", in.buttons[ControlInput::LEFT_STICK]);
+        drawChip(c, 1280 - 24 - 252, 462, 122, "R1", "Shoulder", in.buttons[ControlInput::R1]);
+        drawChip(c, 1280 - 24 - 122, 462, 122, "Start", "Config", in.buttons[ControlInput::START]);
+
+        // Droid stage
+        c.dl->AddCircleFilled(c.P(658, 108), 4 * s, live ? ui::OK : ui::MUTED);
+        c.text(668, 100, 12, ui::MUTED, live ? "Live" : (st.paired ? "Waiting for telemetry" : "Not connected"));
+        drawDroid(c, 640, 470);
+        if(st.haveTelemetry) {
+            char t1[32], t2[32], t3[32];
+            snprintf(t1, sizeof t1, "%.2f m/s", st.telemetry.speed);
+            snprintf(t2, sizeof t2, "Pitch %.1f", st.telemetry.imuPitch);
+            snprintf(t3, sizeof t3, "Heading %.0f", st.telemetry.imuHeading);
+            float x = 640 - (c.textWidth(15, t1) + c.textWidth(15, t2) + c.textWidth(15, t3) + 3 * 28 + 20) / 2;
+            for(const char* t: {t1, t2, t3}) {
+                float w = c.textWidth(15, t) + 28;
+                c.rect(x, 520, w, 38, ui::PANEL, 12); c.frame(x, 520, w, 38, ui::BORDER, 12);
+                c.text(x + 14, 530, 15, ui::TEXT, t);
+                x += w + 10;
+            }
+        }
+
+        // Action buttons (labels: D-O's default mixes; configurable later)
+        c.line(0, 592, 1280, 592, ui::BORDER, 1);
+        drawActionButton(c, 24, 624, 150, "A", IM_COL32(31, 58, 46, 255), IM_COL32(111, 224, 168, 255), "Greet", in.buttons[ControlInput::A]);
+        drawActionButton(c, 184, 624, 150, "B", IM_COL32(71, 38, 26, 255), IM_COL32(255, 154, 138, 255), "Happy", in.buttons[ControlInput::B]);
+        drawActionButton(c, 344, 624, 190, "X", IM_COL32(27, 44, 71, 255), IM_COL32(140, 188, 255, 255), "Re-center head", in.buttons[ControlInput::X]);
+        drawActionButton(c, 544, 624, 150, "Y", IM_COL32(58, 52, 24, 255), IM_COL32(242, 211, 107, 255), "Sad", in.buttons[ControlInput::Y]);
+        char trig[64]; snprintf(trig, sizeof trig, "LT %.0f%%   RT %.0f%%", in.triggerL * 100, in.triggerR * 100);
+        c.text(1280 - 24 - c.textWidth(14, trig), 648, 14, ui::MUTED, trig);
+        if(st.inputStale || panelOpen) c.text(724, 648, 14, ui::WARN, panelOpen ? "Menu open: sending neutral values" : "No input: sending neutral values");
+
+        // Connect panel
+        if(panelOpen) {
+            ImGui::SetNextWindowPos(ImVec2(ds.x / 2, ds.y / 2), ImGuiCond_Always, ImVec2(0.5f, 0.5f));
+            ImGui::SetNextWindowSize(ImVec2(520 * s, 0));
+            ImGui::PushFont(font, 17 * s);
+            ImGui::Begin("Connect", &panelOpen, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize);
+            ImGui::TextColored(ImColor(ui::MUTED), "%s", st.transport.c_str());
+            if(st.paired) {
+                ImGui::Text("Paired with %s", st.pairedName.c_str());
+                if(ImGui::Button("Unpair")) link.requestUnpairAll();
+            }
+            ImGui::Separator();
+            if(st.busy) {
+                ImGui::Text("%s", st.busyText.c_str());
+            } else {
+                if(ImGui::Button("Search for droids")) link.requestDiscovery();
+                for(size_t i = 0; i < st.discovered.size(); i++) {
+                    ImGui::PushID((int)i);
+                    ImGui::Text("%s", st.discovered[i].name.c_str());
+                    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 60 * s);
+                    if(ImGui::Button("Pair")) link.requestPairing(st.discovered[i]);
+                    ImGui::PopID();
+                }
+            }
+            if(!st.message.empty()) ImGui::TextColored(ImColor(ui::MUTED), "%s", st.message.c_str());
+            ImGui::End();
+            ImGui::PopFont();
+        }
+
+        ImGui::Render();
+        SDL_SetRenderScale(renderer, io.DisplayFramebufferScale.x, io.DisplayFramebufferScale.y);
+        SDL_SetRenderDrawColor(renderer, 14, 18, 24, 255);
+        SDL_RenderClear(renderer);
+        ImGui_ImplSDLRenderer3_RenderDrawData(ImGui::GetDrawData(), renderer);
+        SDL_RenderPresent(renderer);
+    }
+
+    link.stop();
+    if(pad) SDL_CloseGamepad(pad);
+    ImGui_ImplSDLRenderer3_Shutdown();
+    ImGui_ImplSDL3_Shutdown();
+    ImGui::DestroyContext();
+    SDL_DestroyRenderer(renderer);
+    SDL_DestroyWindow(window);
+    SDL_Quit();
+    return 0;
+}
