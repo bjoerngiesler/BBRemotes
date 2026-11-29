@@ -16,6 +16,7 @@
   WASD = left stick, arrow keys = right stick, 1-4 = A/B/X/Y.
 */
 #include "Link.h"
+#include "DroidView.h"
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
@@ -194,31 +195,6 @@ static void drawActionButton(Canvas& c, float x, float y, float w, const char* k
     c.text(x + 54, y + 22, 16, ui::TEXT, label);
 }
 
-static void drawDroid(Canvas& c, float cx, float base) {
-    // D-O, drawn flat for now; a 3D model comes later.
-    c.dl->AddEllipseFilled(c.P(cx, base + 10), ImVec2(230 * c.s, 60 * c.s), IM_COL32(29, 38, 51, 255));
-    c.dl->AddEllipse(c.P(cx, base + 18), ImVec2(190 * c.s, 44 * c.s), ui::ACCENT, -0.12f, 64, 2 * c.s);
-    c.dl->AddEllipseFilled(c.P(cx, base + 4), ImVec2(110 * c.s, 18 * c.s), IM_COL32(5, 7, 10, 140));
-    float wy = base - 104;
-    c.circle(cx, wy, 104, ui::SHELL);
-    c.circle(cx - 26, wy - 30, 60, IM_COL32(236, 239, 243, 120));
-    for(int i = 0; i < 6; i++) { // orange wheel stripes
-        float a0 = i * 3.14159f / 3, a1 = a0 + 0.75f;
-        c.dl->PathArcTo(c.P(cx, wy), 86 * c.s, a0, a1, 16);
-        c.dl->PathStroke(ui::ACCENT, 0, 9 * c.s);
-    }
-    c.circle(cx, wy, 36, ui::DARK);
-    c.circle(cx, wy, 14, ui::ACCENT);
-    // neck and head
-    c.dl->AddBezierCubic(c.P(cx, wy - 102), c.P(cx - 18, wy - 128), c.P(cx - 42, wy - 140), c.P(cx - 48, wy - 164), IM_COL32(201, 207, 216, 255), 15 * c.s);
-    ImVec2 head[4] = { c.P(cx - 104, wy - 206), c.P(cx + 12, wy - 206), c.P(cx - 14, wy - 144), c.P(cx - 78, wy - 144) };
-    c.dl->AddConvexPolyFilled(head, 4, ui::SHELL_HI);
-    c.line(cx - 96, wy - 190, cx + 4, wy - 190, ui::ACCENT, 8);
-    c.circle(cx - 66, wy - 168, 11, IM_COL32(20, 25, 32, 255));
-    c.line(cx - 30, wy - 206, cx - 18, wy - 238, IM_COL32(201, 207, 216, 255), 3);
-    c.line(cx - 18, wy - 206, cx + 2, wy - 228, IM_COL32(201, 207, 216, 255), 3);
-}
-
 // ------------------------------------------------------------------------------------------------
 // Input
 // ------------------------------------------------------------------------------------------------
@@ -339,6 +315,12 @@ int main(int argc, char** argv) {
     Link link;
     link.start(opt.link);
 
+    DroidView droid;
+    if(!droid.loadDO()) fprintf(stderr, "Droid model missing or broken -- no 3D view\n");
+    DroidView::Camera cam, camDefault;
+    DroidView::Pose pose;
+    unsigned long lastFrameMs = millis();
+
     SDL_Gamepad* pad = nullptr;
     bool panelOpen = false, done = false;
     unsigned long appStart = millis();
@@ -421,10 +403,32 @@ int main(int argc, char** argv) {
         drawChip(c, 1280 - 24 - 252, 462, 122, "R1", "Shoulder", in.buttons[ControlInput::R1]);
         drawChip(c, 1280 - 24 - 122, 462, 122, "Start", "Config", in.buttons[ControlInput::START]);
 
-        // Droid stage
-        c.dl->AddCircleFilled(c.P(658, 108), 4 * s, live ? ui::OK : ui::MUTED);
-        c.text(668, 100, 12, ui::MUTED, live ? "Live" : (st.paired ? "Waiting for telemetry" : "Not connected"));
-        drawDroid(c, 640, 470);
+        // Droid stage: the 3D model follows the commands -- head with the right stick, wheels and body lean
+        // with the left stick. (Telemetry from the droid could drive it instead, later.)
+        float dt = fminf(0.1f, (millis() - lastFrameMs) / 1000.0f);
+        lastFrameMs = millis();
+        auto ease = [dt](float& v, float target) { v += (target - v) * fminf(1.0f, dt * 8); };
+        ease(pose.headPitch, in.rightY * 25);
+        ease(pose.headHeading, in.rightX * 60);
+        ease(pose.bodyTilt, in.leftY * 10);
+        ease(pose.yaw, in.leftX * 25);
+        pose.wheelAngle += in.leftY * (1.0f / 0.114f) * dt; // up to 1 m/s on a 0.114 m wheel
+        c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(170 * s, 34 * s), IM_COL32(24, 31, 42, 255));
+        c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(105 * s, 16 * s), IM_COL32(6, 8, 11, 170));
+        droid.draw(c.dl, c.P(640, 340), 1000 * s, cam, pose);
+        // drag on the stage to orbit the camera, double-click to reset
+        ImGui::SetNextWindowPos(c.P(300, 80)); ImGui::SetNextWindowSize(ImVec2(680 * s, 500 * s));
+        ImGui::Begin("##stage", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus);
+        ImGui::SetCursorPos(ImVec2(0, 0));
+        ImGui::InvisibleButton("stage", ImVec2(680 * s, 500 * s));
+        if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0)) {
+            cam.azimuth -= io.MouseDelta.x * 0.35f;
+            cam.elevation = fmaxf(-5, fminf(80, cam.elevation + io.MouseDelta.y * 0.25f));
+        }
+        if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) cam = camDefault;
+        ImGui::End();
+        c.dl->AddCircleFilled(c.P(316, 100), 4 * s, live ? ui::OK : ui::MUTED);
+        c.text(326, 92, 12, ui::MUTED, live ? "Live" : (st.paired ? "Waiting for telemetry" : "Not connected"));
         if(st.haveTelemetry) {
             char t1[32], t2[32], t3[32];
             snprintf(t1, sizeof t1, "%.2f m/s", st.telemetry.speed);
@@ -433,8 +437,8 @@ int main(int argc, char** argv) {
             float x = 640 - (c.textWidth(15, t1) + c.textWidth(15, t2) + c.textWidth(15, t3) + 3 * 28 + 20) / 2;
             for(const char* t: {t1, t2, t3}) {
                 float w = c.textWidth(15, t) + 28;
-                c.rect(x, 520, w, 38, ui::PANEL, 12); c.frame(x, 520, w, 38, ui::BORDER, 12);
-                c.text(x + 14, 530, 15, ui::TEXT, t);
+                c.rect(x, 88, w, 38, ui::PANEL, 12); c.frame(x, 88, w, 38, ui::BORDER, 12);
+                c.text(x + 14, 98, 15, ui::TEXT, t);
                 x += w + 10;
             }
         }

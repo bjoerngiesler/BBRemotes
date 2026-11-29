@@ -2,7 +2,9 @@
 
 Drive Monaco droids from a PC or a handheld (ROG Ally, Steam Deck) with a gamepad. One executable: the gamepad is read with SDL3, the UI is Dear ImGui (vendored in `third_party/imgui`, MIT), and BBRemotes runs in its own thread that sends at 25 Hz, independent of the UI.
 
-**Status:** first version. Sticks and buttons only; the IMU, settings (nodes, mixes, axis names) and the 3D droid view come later. See the design mockup for where it's going.
+**Status:** first version. Sticks and buttons only; the IMU and settings (nodes, mixes, axis names) come later.
+
+**Droid view:** the center shows D-O's CAD model, the same one as the browser simulation (`Code/Arduino/DODroid/sim/do-model.js`, about 39,000 triangles), compiled into the executable as `src/models/DOModel.inc` (regenerate with `python3 tools/embed_model.py <do-model.js> DO_MODEL src/models/DOModel.inc`). It follows the commands: head with the right stick, wheels and body lean with the left stick. Drag to orbit the camera, double-click to reset. A small software renderer (`src/DroidView.cpp`) draws it through ImGui -- no extra GPU API.
 
 ## Build
 
