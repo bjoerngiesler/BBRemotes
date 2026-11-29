@@ -466,10 +466,13 @@ class SatLineReader {
 public:
     //! Feed one byte. Returns true when a complete line (from '[' to ']') is available in line().
     bool feed(char c);
+    //! True if the last byte fed was outside a line (e.g. log text from the other end).
+    bool lastWasOutside() const { return outside_; }
     const std::string& line() const { return line_; }
 protected:
     std::string line_;
     bool complete_ = false;
+    bool outside_ = false;
 };
 
 }; // namespace rmt

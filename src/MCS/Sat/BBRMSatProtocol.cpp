@@ -30,7 +30,9 @@ bool MSatProtocol::receiveOne(NodeAddr& addr, MPacket& packet) {
     if(ser_ == nullptr) return false;
     while(ser_->available()) {
         char c = ser_->read();
-        if(reader_.feed(c)) {
+        bool complete = reader_.feed(c);
+        if(reader_.lastWasOutside() && otherTextCB_ != nullptr) otherTextCB_(c);
+        if(complete) {
             if(deserializeSatLine(reader_.line(), addr, packet)) return true;
             bb::rmt::printf("Sat: ignoring invalid line\n");
         }

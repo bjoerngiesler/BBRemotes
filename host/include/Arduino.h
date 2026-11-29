@@ -53,14 +53,21 @@ struct Print {
 };
 
 // By default, writes go to stdout and nothing is ever received. connect() links two ports like a null-modem
-// cable -- each one's writes become the other's input -- e.g. to test MSatProtocol and SatBridge. Thread-safe.
+// cable -- each one's writes become the other's input -- e.g. to test MSatProtocol and SatBridge. openDevice()
+// uses a real serial port instead (e.g. a SatBridge on USB). Thread-safe.
 struct HardwareSerial: public Print {
     void begin(unsigned long) {}
-    void end() {}
+    void end();
     void flush() { fflush(stdout); }
     void connect(HardwareSerial* peer) { peer_ = peer; peer->peer_ = this; }
-    int available() { std::lock_guard<std::mutex> l(m_); return int(rx_.size()); }
+    //! Host only: use a real serial device, e.g. "/dev/cu.usbmodem1101". Returns false if it can't be opened.
+    bool openDevice(const char* path, unsigned long baud = 115200);
+    int available() {
+        if(fd_ >= 0) return deviceAvailable();
+        std::lock_guard<std::mutex> l(m_); return int(rx_.size());
+    }
     int read() {
+        if(fd_ >= 0) return deviceRead();
         std::lock_guard<std::mutex> l(m_);
         if(rx_.empty()) return -1;
         int c = rx_.front(); rx_.pop_front(); return c;
@@ -68,6 +75,7 @@ struct HardwareSerial: public Print {
     size_t write(uint8_t c) { return write(&c, 1); }
     size_t write(const char* s) { return write((const uint8_t*)s, strlen(s)); }
     size_t write(const uint8_t* data, size_t len) {
+        if(fd_ >= 0) return deviceWrite(data, len);
         if(peer_ == nullptr) { fwrite(data, 1, len, stdout); return len; }
         std::lock_guard<std::mutex> l(peer_->m_);
         peer_->rx_.insert(peer_->rx_.end(), data, data + len);
@@ -75,9 +83,13 @@ struct HardwareSerial: public Print {
     }
     operator bool() const { return true; }
 private:
+    int deviceAvailable();
+    int deviceRead();
+    size_t deviceWrite(const uint8_t* data, size_t len);
     std::deque<uint8_t> rx_;
     std::mutex m_;
     HardwareSerial* peer_ = nullptr;
+    int fd_ = -1;
 };
 typedef HardwareSerial Stream; // the host has only one serial class
 extern HardwareSerial Serial, Serial1;

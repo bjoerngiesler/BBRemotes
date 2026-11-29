@@ -50,13 +50,13 @@ void setup() {
 
 void loop() {
   bridge.step();
-#if SATBRIDGE_UART
+  // Status on the USB port. With the link on USB this goes between the Sat lines; MSatProtocol ignores
+  // text outside lines (and can show it, see MSatProtocol::setOtherTextCallback()).
   static unsigned long lastStats = 0;
-  if(millis() - lastStats > 10000) {
+  if(millis() - lastStats > 5000) {
     lastStats = millis();
-    Serial.printf("SatBridge: %lu packets to serial, %lu to radio, %lu invalid lines, %lu send failures\n",
-                  bridge.packetsToSerial(), bridge.packetsToRadio(), bridge.invalidLines(), bridge.sendFailures());
+    Serial.printf("SatBridge: channel %d, %lu packets to serial, %lu to radio, %lu invalid lines, %lu send failures\n",
+                  radio.currentChannel(), bridge.packetsToSerial(), bridge.packetsToRadio(), bridge.invalidLines(), bridge.sendFailures());
   }
-#endif
   delay(1);
 }

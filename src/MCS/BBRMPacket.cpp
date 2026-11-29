@@ -48,8 +48,9 @@ bool bb::rmt::deserializeSatLine(const std::string& line, NodeAddr& addr, MPacke
 
 bool SatLineReader::feed(char c) {
     if(complete_) { line_.clear(); complete_ = false; }
+    outside_ = false;
     if(c == '[') line_.clear();
-    else if(line_.empty()) return false;          // outside a line
+    else if(line_.empty()) { outside_ = true; return false; } // outside a line
     line_ += c;
     if(line_.size() > SAT_LINE_LENGTH) { line_.clear(); return false; }
     if(c == ']') { complete_ = true; return true; }

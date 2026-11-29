@@ -15,7 +15,7 @@ endif
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 LIBOBJ   := $(patsubst ../../%.cpp,$(BUILD)/%.o,$(LIBSRC))
 
-all: udp_rx udp_tx udp_simbridge
+all: udp_rx udp_tx udp_simbridge sat_rx
 
 $(BUILD)/%.o: ../../%.cpp
 	@mkdir -p $(dir $@)
@@ -34,6 +34,9 @@ udp_tx: $(BUILD)/examples/udp_tx.o $(LIBOBJ)
 udp_simbridge: $(BUILD)/examples/udp_simbridge.o $(LIBOBJ)
 	$(CXX) $(LDFLAGS) $^ -o $@
 
+sat_rx: $(BUILD)/examples/sat_rx.o $(LIBOBJ)
+	$(CXX) $(LDFLAGS) $^ -o $@
+
 check: udp_rx udp_tx
 	@./udp_rx CheckRx 6 > $(BUILD)/rx.log 2>&1 & rxpid=$$!; \
 	./udp_tx CheckRx 4 > $(BUILD)/tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \
@@ -41,7 +44,7 @@ check: udp_rx udp_tx
 	if [ $$tx -eq 0 ] && [ $$rx -eq 0 ]; then echo "check PASSED"; else echo "check FAILED (tx $$tx, rx $$rx)"; exit 1; fi
 
 clean:
-	rm -rf $(BUILD) udp_rx udp_tx udp_simbridge
+	rm -rf $(BUILD) udp_rx udp_tx udp_simbridge sat_rx
 
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
 

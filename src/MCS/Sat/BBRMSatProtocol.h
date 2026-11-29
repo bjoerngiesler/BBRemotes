@@ -39,10 +39,14 @@ public:
 
     virtual void printInfo() override;
 
+    //! Text the other end sends outside Sat lines (e.g. a SatBridge's log), byte by byte -- for diagnostics.
+    void setOtherTextCallback(std::function<void(char)> cb) { otherTextCB_ = cb; }
+
 protected:
     //! Reads one packet from the serial line if a complete line is available.
     bool receiveOne(NodeAddr& addr, MPacket& packet);
     SatLineReader reader_;
+    std::function<void(char)> otherTextCB_;
     Stream* ser_;
 };
 
