@@ -441,9 +441,11 @@ private:
         Device& d = devices_[path];
         MBLEEvent e;
         e.type = MBLEEvent::SCAN_RESULT;
+        // BlueZ collects the service UUIDs a device ever advertised, appending new ones: a node that changed roles
+        // (e.g. a remote flashed as a receiver) has its old ID UUIDs in there too. The last one is the current one.
         for(auto& u: d.uuids) {
             std::string s = lower(u);
-            if(s.compare(0, strlen(MBLE_ADV_PREFIX), MBLE_ADV_PREFIX) == 0) e.uuids.push_back(s);
+            if(s.compare(0, strlen(MBLE_ADV_PREFIX), MBLE_ADV_PREFIX) == 0) { e.uuids.clear(); e.uuids.push_back(s); }
         }
         if(e.uuids.empty()) return;
         unsigned long now = nowMS();
