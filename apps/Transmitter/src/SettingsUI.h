@@ -21,6 +21,9 @@ struct AppPrefs {
     int turns = 0;             // quarter turns about the vertical
     std::string modelsDir;     // OBJ and STL files here are listed for picking
     std::string status;        // what is loaded, or why loading failed
+    // Labels on the main screen. They depend on the droid's mappings; empty: the control's own name.
+    std::string stickTitle[2], stickY[2], stickX[2];   // [left, right]
+    std::string buttonLabel[8];                         // D-pad down, right, left, up; A, B, X, Y
     bool changed = false, openDialog = false;
 };
 

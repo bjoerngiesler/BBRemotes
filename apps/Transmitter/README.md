@@ -65,13 +65,19 @@ sudo usermod -aG dialout $USER
 
 ## Controls
 
-| Gamepad | Monaco axis | D-O default mix |
+The handheld is a Monaco remote **pair**: its left half sends the packets of a left (primary) remote, its right half those of a right (secondary) remote. Droid mixes address the right one's axes as `SECONDARY_ADD + n` (shown as "R ..." in the Mappings tab). Buttons 1-4 sit where A, B, X, Y sit: 1 bottom, 2 right, 3 left, 4 top.
+
+| Control | Left remote (primary) | Right remote (secondary) |
 |---|---|---|
-| Left stick | JoyH (0), JoyV (1) | turn, speed |
-| Right stick up/down, left/right | RotR (2), RotH (4) | head pitch, head heading |
-| Left / right trigger | Pot1 (8), Pot2 (9) | volume (Pot1) |
-| A, B, X, Y | Btn1-4 (11-14) | greet, happy, re-center head, sad |
-| Left stick click, L1, R1, Start | BtnJoy, BtnL, BtnR, BtnConf (15-18) | drive mode, ... |
+| Left stick, click | JoyH (0), JoyV (1), BtnJoy (15) | |
+| Right stick, click | | JoyH, JoyV, BtnJoy |
+| D-pad down, right, left, up | Btn1-4 (11-14) | |
+| A, B, X, Y | | Btn1-4 |
+| Handheld orientation (gyro + accelerometer) | RotR (2), RotP (3), RotH (4) | |
+| On-screen sliders beside each stick | Pot1 (8), Pot2 (9) | Pot1, Pot2 |
+| L1, R1, Start | BtnL (16), BtnR (17), BtnConf (18) | |
+
+The orientation comes from the gamepad's motion sensors (Steam Deck; ROG Ally when its controller shows up with sensors, e.g. through Bazzite's handheld daemon): roll and pitch from gravity, heading from the gyro, starting at 0. "No IMU" on the main screen means the controller has no sensors SDL can read. Acceleration isn't sent (neutral). The sliders keep their values like real pots; drag them with a finger. The labels on the main screen (stick titles and values, the eight buttons) depend on the droid's mappings: set them in the settings, tab "Display".
 
 **View/Back** (or `C`, or clicking the droid name) opens the settings window:
 

@@ -227,9 +227,9 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
     ImGui::PopFont();
     ImGui::TextColored(MUTED, "%s", di.hasMix ? ("On the droid: " + mixSummary(di)).c_str() : "Not mapped on the droid");
 
-    float axisVals[Link::NUM_AXES];
+    float axisVals[2 * Link::NUM_AXES];
     Link::axisValues(live, axisVals);
-    auto liveValue = [&](uint8_t axis) { return axis < Link::NUM_AXES ? axisVals[axis] : 0.5f; };
+    auto liveValue = [&](uint8_t axis) { return axis < 2 * Link::NUM_AXES ? axisVals[axis] : 0.5f; };
 
     ImGui::SetNextItemWidth(220 * scale);
     uint8_t ax1 = S.edit.axis1, ax2 = S.edit.axis2;
@@ -341,6 +341,41 @@ void displayTab(AppPrefs& prefs, float scale) {
     if(ImGui::Checkbox("Full screen", &prefs.fullscreen)) prefs.changed = true;
     ImGui::SameLine();
     ImGui::TextColored(MUTED, "(also F11 or Alt+Enter)");
+
+    ImGui::SeparatorText("Labels on the main screen");
+    ImGui::TextColored(MUTED, "What the controls do depends on the droid's mappings. Empty: the control's name.");
+    auto field = [&prefs, scale](const char* id, const char* hint, std::string& value) {
+        char buf[48];
+        snprintf(buf, sizeof(buf), "%s", value.c_str());
+        ImGui::SetNextItemWidth(180 * scale);
+        if(ImGui::InputTextWithHint(id, hint, buf, sizeof(buf))) value = buf;
+        if(ImGui::IsItemDeactivatedAfterEdit()) prefs.changed = true;
+    };
+    static const char* sides[2] = {"Left stick", "Right stick"};
+    static const char* buttons[8] = {"D-pad down", "D-pad right", "D-pad left", "D-pad up", "A", "B", "X", "Y"};
+    if(ImGui::BeginTable("labels", 4, ImGuiTableFlags_SizingFixedFit)) {
+        for(int side = 0; side < 2; side++) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::Text("%s", sides[side]);
+            ImGui::PushID(side);
+            ImGui::TableNextColumn(); field("##title", "title", prefs.stickTitle[side]);
+            ImGui::TableNextColumn(); field("##y", "up/down", prefs.stickY[side]);
+            ImGui::TableNextColumn(); field("##x", "left/right", prefs.stickX[side]);
+            ImGui::PopID();
+        }
+        for(int row = 0; row < 2; row++) {
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn(); ImGui::AlignTextToFramePadding(); ImGui::Text("%s", row == 0 ? "D-pad" : "A B X Y");
+            for(int i = 0; i < 4; i++) {
+                if(i == 3) { ImGui::TableNextRow(); ImGui::TableNextColumn(); }
+                ImGui::TableNextColumn();
+                ImGui::PushID(row * 4 + i);
+                field("##b", buttons[row * 4 + i], prefs.buttonLabel[row * 4 + i]);
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndTable();
+    }
     ImGui::SeparatorText("Droid model");
     // The models folder, rescanned every few seconds (files may be copied in while the app runs)
     static std::vector<std::string> files;

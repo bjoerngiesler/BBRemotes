@@ -15,12 +15,12 @@ bool HardwareSerial::openDevice(const char* path, unsigned long baud) {
     int fd = ::open(path, O_RDWR | O_NOCTTY | O_NONBLOCK);
     if(fd < 0) return false;
     termios t;
-    if(tcgetattr(fd, &t) != 0) { ::close(fd); return false; }
+    if(tcgetattr(fd, &t) != 0) { int e = errno; ::close(fd); errno = e; return false; }  // errno: why, for messages
     cfmakeraw(&t);
     t.c_cflag |= CLOCAL | CREAD;
     speed_t sp = baud >= 230400 ? B230400 : baud >= 115200 ? B115200 : baud >= 57600 ? B57600 : B9600;
     cfsetspeed(&t, sp); // USB CDC ignores the speed anyway
-    if(tcsetattr(fd, TCSANOW, &t) != 0) { ::close(fd); return false; }
+    if(tcsetattr(fd, TCSANOW, &t) != 0) { int e = errno; ::close(fd); errno = e; return false; }
     fd_ = fd;
     return true;
 }

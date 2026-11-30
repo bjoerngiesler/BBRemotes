@@ -39,6 +39,8 @@ const char* RX_PATH  = "/org/bbremotes/app/svc/rx";
 const char* TX_PATH  = "/org/bbremotes/app/svc/tx";
 const char* ID_PATH  = "/org/bbremotes/app/svc/id";
 const char* ADV_PATH = "/org/bbremotes/adv";
+const char* AGENT_PATH = "/org/bbremotes/agent";
+const char* AGENT_IF = "org.bluez.Agent1";
 const char* GATT_SVC_IF = "org.bluez.GattService1";
 const char* GATT_CHR_IF = "org.bluez.GattCharacteristic1";
 const char* ADV_IF = "org.bluez.LEAdvertisement1";
@@ -125,6 +127,13 @@ public:
         sd_bus_match_signal(bus_, nullptr, BLUEZ, nullptr, OBJMGR_IF, "InterfacesAdded", onInterfacesAdded, this);
         sd_bus_match_signal(bus_, nullptr, BLUEZ, nullptr, PROPS_IF, "PropertiesChanged", onPropertiesChanged, this);
         sd_bus_add_fallback(bus_, nullptr, "/org/bbremotes", onObjectCall, this);
+        // Monaco pairs by itself and needs no Bluetooth pairing. Some peers still ask for it when we connect (or BlueZ
+        // does, reading a protected service of theirs). With no way to show or enter a code here, answer as a device
+        // without input and output: such a pairing completes without one ("Just Works").
+        r = sd_bus_call_method(bus_, BLUEZ, "/org/bluez", "org.bluez.AgentManager1", "RegisterAgent", &err, nullptr,
+                               "os", AGENT_PATH, "NoInputNoOutput");
+        if(r < 0) ::printf("BLE: could not register a pairing agent: %s\n", err.message ? err.message : strerror(-r));
+        sd_bus_error_free(&err);
 
         if(pipe(wake_) != 0) return false;
         fcntl(wake_[0], F_SETFL, O_NONBLOCK);
@@ -154,6 +163,8 @@ public:
                                                         "UnregisterAdvertisement", nullptr, nullptr, "o", ADV_PATH);
             sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.GattManager1", "UnregisterApplication",
                                      nullptr, nullptr, "o", APP_PATH);
+            sd_bus_call_method_async(bus_, nullptr, BLUEZ, "/org/bluez", "org.bluez.AgentManager1", "UnregisterAgent",
+                                     nullptr, nullptr, "o", AGENT_PATH);
             for(auto& c: conns_) if(c.second.central) callDevice(c.second.devPath, "Disconnect");
             conns_.clear();
             sd_bus_flush(bus_);
@@ -206,6 +217,7 @@ public:
     bool connect(const std::string& ref) override {
         run([this, ref] {
             for(auto& c: conns_) if(c.second.central && c.second.devPath == ref) return; // already on it
+            ::printf("BLE: connecting to %s\n", ref.c_str());
             int id = nextConn_++;
             Conn& c = conns_[id];
             c.central = true;
@@ -315,6 +327,15 @@ private:
         emit(e);
     }
 
+    // Logs which step of a connection failed and why, then gives up on it.
+    void fail(int id, const char* step, sd_bus_message* m = nullptr) {
+        auto it = conns_.find(id);
+        const char* why = (m != nullptr && sd_bus_message_is_method_error(m, nullptr)) ? sd_bus_message_get_error(m)->message : "";
+        ::printf("BLE: connecting to %s failed at %s%s%s\n", it != conns_.end() ? it->second.devPath.c_str() : "?", step,
+                 *why ? ": " : "", why);
+        connectFailed(id);
+    }
+
     void connectFailed(int id) {
         auto it = conns_.find(id);
         if(it == conns_.end()) return;
@@ -331,7 +352,7 @@ private:
         unsigned long now = nowMS();
         std::vector<int> late;
         for(auto& c: conns_) if(c.second.central && !c.second.ready && now - c.second.startMS > CONNECT_TIMEOUT_MS) late.push_back(c.first);
-        for(int id: late) connectFailed(id);
+        for(int id: late) fail(id, "the time limit (no answer)");
     }
 
     void callDevice(const std::string& path, const char* method) {
@@ -465,6 +486,7 @@ private:
     }
 
     void deviceDisconnected(const std::string& path) {
+        for(auto& c: conns_) if(c.second.devPath == path) { ::printf("BLE: %s disconnected\n", path.c_str()); break; }
         std::vector<int> ids;
         for(auto& c: conns_) if(c.second.devPath == path) ids.push_back(c.first);
         for(int id: ids) {
@@ -483,7 +505,8 @@ private:
         delete ck;
         auto it = self->conns_.find(id);
         if(it == self->conns_.end()) return 0;
-        if(sd_bus_message_is_method_error(m, nullptr)) { self->connectFailed(id); return 0; }
+        if(sd_bus_message_is_method_error(m, nullptr)) { self->fail(id, "Connect", m); return 0; }
+        ::printf("BLE: connected to %s, waiting for its services\n", it->second.devPath.c_str());
         it->second.stage = Conn::RESOLVING;
         // ServicesResolved may already be true (connected before)
         int resolved = 0;
@@ -512,7 +535,7 @@ private:
         auto it = self->conns_.find(id);
         if(it == self->conns_.end()) return 0;
         Conn& c = it->second;
-        if(sd_bus_message_is_method_error(m, nullptr)) { self->connectFailed(id); return 0; }
+        if(sd_bus_message_is_method_error(m, nullptr)) { self->fail(id, "GetManagedObjects", m); return 0; }
         // a{oa{sa{sv}}}: find the Monaco characteristics below the device
         std::string prefix = c.devPath + "/";
         sd_bus_message_enter_container(m, 'a', "{oa{sa{sv}}}");
@@ -543,7 +566,8 @@ private:
             sd_bus_message_exit_container(m);
         }
         sd_bus_message_exit_container(m);
-        if(c.rxPath.empty() || c.txPath.empty() || c.idPath.empty()) { self->connectFailed(id); return 0; }
+        if(c.rxPath.empty() || c.txPath.empty() || c.idPath.empty()) { self->fail(id, "finding the Monaco service (not a Monaco node?)"); return 0; }
+        ::printf("BLE: %s has the Monaco service, reading its ID\n", c.devPath.c_str());
         // 1. read the peer's ID
         sd_bus_call_method_async(self->bus_, nullptr, BLUEZ, c.idPath.c_str(), GATT_CHR_IF, "ReadValue", onIdRead,
                                  new Cookie{self, id}, "a{sv}", 0);
@@ -559,7 +583,7 @@ private:
         const void* p; size_t n = 0;
         if(sd_bus_message_is_method_error(m, nullptr) || sd_bus_message_read_array(m, 'y', &p, &n) < 0 || n != 6) {
             delete ck;
-            self->connectFailed(id);
+            self->fail(id, "reading the node ID", m);
             return 0;
         }
         it->second.peer.fromMACAddress((const uint8_t*)p);
@@ -575,7 +599,7 @@ private:
         int id = ck->conn;
         auto it = self->conns_.find(id);
         if(it == self->conns_.end()) { delete ck; return 0; }
-        if(sd_bus_message_is_method_error(m, nullptr)) { delete ck; self->connectFailed(id); return 0; }
+        if(sd_bus_message_is_method_error(m, nullptr)) { delete ck; self->fail(id, "writing our node ID", m); return 0; }
         // 3. subscribe
         sd_bus_call_method_async(self->bus_, nullptr, BLUEZ, it->second.txPath.c_str(), GATT_CHR_IF, "StartNotify",
                                  onSubscribed, ck, "");
@@ -589,7 +613,8 @@ private:
         delete ck;
         auto it = self->conns_.find(id);
         if(it == self->conns_.end()) return 0;
-        if(sd_bus_message_is_method_error(m, nullptr)) { self->connectFailed(id); return 0; }
+        if(sd_bus_message_is_method_error(m, nullptr)) { self->fail(id, "subscribing to notifications", m); return 0; }
+        ::printf("BLE: link to %s ready\n", it->second.devPath.c_str());
         it->second.stage = Conn::READY;
         it->second.ready = true;
         MBLEEvent e;
@@ -773,6 +798,14 @@ private:
                 for(int id: ids) self->checkPeripheralReady(id);
             }
             sd_bus_message_new_method_return(m, &r);
+        } else if(!strcmp(iface, AGENT_IF)) {
+            // Pairing requests for our connections: confirm without a code, and log them
+            const char* device = "";
+            if(strcmp(member, "Release") && strcmp(member, "Cancel")) sd_bus_message_read(m, "o", &device);
+            ::printf("BLE: pairing request (%s) from %s -- accepted\n", member, device);
+            sd_bus_message_new_method_return(m, &r);
+            if(!strcmp(member, "RequestPinCode")) sd_bus_message_append(r, "s", "0000");
+            else if(!strcmp(member, "RequestPasskey")) sd_bus_message_append(r, "u", 0);
         } else if(!strcmp(iface, ADV_IF) && !strcmp(member, "Release")) {
             self->advRegistered_ = false;
             sd_bus_message_new_method_return(m, &r);

@@ -24,6 +24,7 @@ MTransmitter::MTransmitter(MProtocol *proto):
     axes_.push_back({ "Axis 16", MControlPacket::BITDEPTH4, (1<<(MControlPacket::BITDEPTH4-1))-1 });
     axes_.push_back({ "Axis 17", MControlPacket::BITDEPTH4, (1<<(MControlPacket::BITDEPTH4-1))-1 });
     axes_.push_back({ "Axis 18", MControlPacket::BITDEPTH4, (1<<(MControlPacket::BITDEPTH4-1))-1 });
+    for(auto& v: secondary_) v = 0.5f;
 }
 
 bool MTransmitter::transmit(){
@@ -45,6 +46,17 @@ bool MTransmitter::transmit(){
     }
     // One sequence number per control frame, the same for every receiver.
     protocol_->bumpSeqnum();
+
+    if(sendsSecondary_) { // remote pair mode: the right half's packet right after the left half's
+        MPacket packet2;
+        packet2.type = MPacket::PACKET_TYPE_CONTROL;
+        for(uint8_t i=0; i<NUM_SECONDARY; i++) packet2.payload.control.setAxis(i, secondary_[i], UNIT_UNITY);
+        packet2.payload.control.primary = false;
+        for(auto& n: protocol_->pairedNodes()) {
+            if(n.isReceiver) protocol_->sendPacket(n.addr, packet2, false);
+        }
+        protocol_->bumpSeqnum();
+    }
 
     return true;
 }

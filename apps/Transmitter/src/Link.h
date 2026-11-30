@@ -18,8 +18,11 @@ struct ControlInput {
     float leftX = 0, leftY = 0;     // -1..1, right / up positive
     float rightX = 0, rightY = 0;   // -1..1, right / up positive
     float triggerL = 0, triggerR = 0; // 0..1
-    enum Button { A, B, X, Y, LEFT_STICK, L1, R1, START, NUM_BUTTONS };
+    enum Button { A, B, X, Y, LEFT_STICK, L1, R1, START, DPAD_DOWN, DPAD_RIGHT, DPAD_LEFT, DPAD_UP, RIGHT_STICK, NUM_BUTTONS };
     bool buttons[NUM_BUTTONS] = {};
+    bool haveIMU = false;           // the handheld's orientation, from the gamepad's gyro and accelerometer
+    float roll = 0, pitch = 0, heading = 0; // degrees, -180..180
+    float pots[2][2] = {{0, 0}, {0, 0}};    // [left/right half][Pot1/Pot2], 0..1, from the on-screen sliders
 };
 
 struct LinkOptions {
@@ -87,8 +90,9 @@ public:
     void requestSaveParameters();
 
     static const int NUM_AXES = 19;
-    //! The axis values this input produces, as the droid sees them (UNIT_UNITY, 0..1) -- for previews.
-    static void axisValues(const ControlInput& in, float out[NUM_AXES]);
+    //! The axis values this input produces, as the droid sees them (UNIT_UNITY, 0..1): [0..18] the primary (left)
+    //! packet, [19..37] the secondary (right) one, i.e. the axis numbers receivers use (SECONDARY_ADD = 19).
+    static void axisValues(const ControlInput& in, float out[2 * NUM_AXES]);
     static const char* axisName(int axis);
     //! Serial ports a SatBridge may be plugged into (USB serial devices), for picking one.
     static std::vector<std::string> serialPorts();

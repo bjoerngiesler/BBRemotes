@@ -158,6 +158,14 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
         else if(k == "fullscreen") m.fullscreen = v == "1";
         else if(k == "transport") m.transport = v == "sat" ? AppPrefs::SATBRIDGE : v == "ble" ? AppPrefs::BLUETOOTH : AppPrefs::NETWORK;
         else if(k == "satDevice") m.satDevice = v;
+        else {
+            for(int i = 0; i < 2; i++) {
+                if(k == "label.stickTitle" + std::to_string(i)) m.stickTitle[i] = v;
+                if(k == "label.stickY" + std::to_string(i)) m.stickY[i] = v;
+                if(k == "label.stickX" + std::to_string(i)) m.stickX[i] = v;
+            }
+            for(int i = 0; i < 8; i++) if(k == "label.button" + std::to_string(i)) m.buttonLabel[i] = v;
+        }
     }
 }
 
@@ -165,6 +173,11 @@ static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
     f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
       << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : "udp") << "\nsatDevice=" << m.satDevice << "\n";
+    for(int i = 0; i < 2; i++) {
+        f << "label.stickTitle" << i << "=" << m.stickTitle[i] << "\nlabel.stickY" << i << "=" << m.stickY[i]
+          << "\nlabel.stickX" << i << "=" << m.stickX[i] << "\n";
+    }
+    for(int i = 0; i < 8; i++) f << "label.button" << i << "=" << m.buttonLabel[i] << "\n";
 }
 
 static void applyModel(DroidView& droid, AppPrefs& m) {
@@ -268,8 +281,29 @@ struct Canvas {
     void textCentered(float cx, float y, float size, ImU32 c, const char* t) { text(cx - textWidth(size, t) / 2, y, size, c, t); }
 };
 
+// A pot: a vertical slider, dragged with a finger (touch screen) or the mouse; keeps its value like a real pot.
+static void drawPot(Canvas& c, const char* id, float x, float y, float h, const char* label, float& value, ImU32 color) {
+    const float w = 22;
+    c.rect(x, y, w, h, ui::BG, 11);
+    c.frame(x, y, w, h, ui::TRACK, 11);
+    float fill = value * (h - 4);
+    c.rect(x + 2, y + h - 2 - fill, w - 4, fill, (color & 0x00ffffff) | 0x66000000, 9);
+    c.rect(x - 3, y + h - 2 - fill - 4, w + 6, 8, color, 4);
+    c.textCentered(x + w / 2, y + h + 6, 11, ui::MUTED, label);
+    ImGui::SetNextWindowPos(c.P(x - 10, y - 8));
+    ImGui::SetNextWindowSize(ImVec2((w + 20) * c.s, (h + 16) * c.s));
+    ImGui::Begin(id, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+    ImGui::SetCursorPos(ImVec2(0, 0));
+    ImGui::InvisibleButton("pot", ImVec2((w + 20) * c.s, (h + 16) * c.s));
+    if(ImGui::IsItemActive()) {
+        float my = (ImGui::GetIO().MousePos.y - c.origin.y) / c.s;
+        value = fminf(1, fmaxf(0, 1 - (my - y - 2) / (h - 4)));
+    }
+    ImGui::End();
+}
+
 static void drawStickCard(Canvas& c, float x, float y, const char* title, const char* sub, float sx, float sy,
-                          const char* l1, const char* v1, const char* l2, const char* v2, ImU32 color) {
+                          const char* l1, const char* v1, const char* l2, const char* v2, ImU32 color, float pots[2], int side) {
     c.rect(x, y, 252, 352, ui::PANEL, 20);
     c.frame(x, y, 252, 352, ui::BORDER, 20);
     c.text(x + 18, y + 16, 17, ui::TEXT, title);
@@ -293,6 +327,9 @@ static void drawStickCard(Canvas& c, float x, float y, const char* title, const 
     c.text(x + 30, y + 292, 22, ui::TEXT, v1);
     c.text(x + 142, y + 272, 13, ui::MUTED, l2);
     c.text(x + 142, y + 292, 22, ui::TEXT, v2);
+    // Pot 1 left of the stick, Pot 2 right of it
+    drawPot(c, side == 0 ? "##potL1" : "##potR1", x + 8, y + 74, 152, "Pot1", pots[0], color);
+    drawPot(c, side == 0 ? "##potL2" : "##potR2", x + 252 - 30, y + 74, 152, "Pot2", pots[1], color);
 }
 
 static void drawChip(Canvas& c, float x, float y, float w, const char* key, const char* label, bool on) {
@@ -339,6 +376,11 @@ static ControlInput readInput(SDL_Gamepad* pad) {
         in.buttons[ControlInput::L1] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_SHOULDER);
         in.buttons[ControlInput::R1] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER);
         in.buttons[ControlInput::START] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_START);
+        in.buttons[ControlInput::RIGHT_STICK] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_STICK);
+        in.buttons[ControlInput::DPAD_DOWN] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_DOWN);
+        in.buttons[ControlInput::DPAD_RIGHT] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
+        in.buttons[ControlInput::DPAD_LEFT] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
+        in.buttons[ControlInput::DPAD_UP] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP);
         return in;
     }
     // Keyboard fallback, for trying it out without a gamepad
@@ -351,8 +393,51 @@ static ControlInput readInput(SDL_Gamepad* pad) {
     in.buttons[ControlInput::B] = k[SDL_SCANCODE_2];
     in.buttons[ControlInput::X] = k[SDL_SCANCODE_3];
     in.buttons[ControlInput::Y] = k[SDL_SCANCODE_4];
+    in.buttons[ControlInput::DPAD_DOWN] = k[SDL_SCANCODE_K];
+    in.buttons[ControlInput::DPAD_RIGHT] = k[SDL_SCANCODE_L];
+    in.buttons[ControlInput::DPAD_LEFT] = k[SDL_SCANCODE_J];
+    in.buttons[ControlInput::DPAD_UP] = k[SDL_SCANCODE_I];
     return in;
 }
+
+// The handheld's orientation from the gamepad's gyro and accelerometer (Steam Deck; ROG Ally where its controller
+// shows up with sensors, e.g. through Bazzite's handheld daemon): roll and pitch from gravity, corrected by the gyro
+// (complementary filter), heading integrated from the gyro, starting at 0. SDL's axes: +X right, +Y up, +Z towards
+// the player; gyro in rad/s, counter-clockwise positive. Angles: roll about Z (steering wheel), pitch about X
+// (tilting the top away or towards you), heading about Y.
+struct Orientation {
+    bool active = false, started = false;
+    float roll = 0, pitch = 0, heading = 0;
+    unsigned long lastMs = 0;
+
+    void update(SDL_Gamepad* pad) {
+        active = false;
+        if(pad == nullptr || !SDL_GamepadHasSensor(pad, SDL_SENSOR_GYRO) || !SDL_GamepadHasSensor(pad, SDL_SENSOR_ACCEL)) {
+            started = false;
+            return;
+        }
+        if(!SDL_GamepadSensorEnabled(pad, SDL_SENSOR_GYRO)) SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_GYRO, true);
+        if(!SDL_GamepadSensorEnabled(pad, SDL_SENSOR_ACCEL)) SDL_SetGamepadSensorEnabled(pad, SDL_SENSOR_ACCEL, true);
+        float g[3], a[3];
+        if(!SDL_GetGamepadSensorData(pad, SDL_SENSOR_GYRO, g, 3) || !SDL_GetGamepadSensorData(pad, SDL_SENSOR_ACCEL, a, 3)) return;
+        if(a[0] == 0 && a[1] == 0 && a[2] == 0) return; // no data yet
+        const float R2D = 57.29578f;
+        unsigned long now = millis();
+        float dt = started ? fminf(0.1f, (now - lastMs) / 1000.0f) : 0;
+        lastMs = now;
+        float accRoll = atan2f(a[0], a[1]) * R2D, accPitch = atan2f(-a[2], a[1]) * R2D;
+        if(!started) { roll = accRoll; pitch = accPitch; heading = 0; started = true; }
+        auto blend = [](float angle, float rate, float dt, float measured) {
+            float predicted = angle + rate * dt;
+            float diff = remainderf(measured - predicted, 360.0f);  // shortest way, across +-180
+            return remainderf(predicted + 0.02f * diff, 360.0f);
+        };
+        roll = blend(roll, g[2] * R2D, dt, accRoll);
+        pitch = blend(pitch, g[0] * R2D, dt, accPitch);
+        heading = remainderf(heading + g[1] * R2D * dt, 360.0f);
+        active = true;
+    }
+};
 
 // Test signal, for --demo and headless mode
 static ControlInput demoInput(float t) {
@@ -485,6 +570,9 @@ int main(int argc, char** argv) {
     DroidView::Camera cam, camDefault;
     DroidView::Pose pose;
     unsigned long lastFrameMs = millis();
+    Orientation orientation;
+    float pots[2][2] = {{0, 0}, {0, 0}};   // the on-screen sliders; they keep their values like real pots
+    std::string shownModel = prefs.path + (prefs.zUp ? "|z" : "|y") + std::to_string(prefs.turns);
 
     SDL_Gamepad* pad = nullptr;
     bool panelOpen = !opt.settingsTab.empty(), done = false;
@@ -525,7 +613,14 @@ int main(int argc, char** argv) {
         else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
         // `liveInput` is what the controls do right now; the settings window previews mappings with it.
         ControlInput liveInput = opt.demo ? demoInput((millis() - appStart) / 1000.0f) : readInput(pad);
+        orientation.update(pad);
+        liveInput.haveIMU = orientation.active;
+        liveInput.roll = orientation.roll;
+        liveInput.pitch = orientation.pitch;
+        liveInput.heading = orientation.heading;
+        memcpy(liveInput.pots, pots, sizeof(pots));
         ControlInput in = panelOpen ? ControlInput() : liveInput;
+        memcpy(in.pots, pots, sizeof(pots)); // pots keep their values, also while the menu is open
         link.setInput(in);
         LinkStatus st = link.status();
 
@@ -570,20 +665,29 @@ int main(int argc, char** argv) {
         char v1[32], v2[32], v3[32], v4[32];
         snprintf(v1, sizeof v1, "%.2f", in.leftY); snprintf(v2, sizeof v2, "%.2f", in.leftX);
         snprintf(v3, sizeof v3, "%.2f", in.rightX); snprintf(v4, sizeof v4, "%.2f", in.rightY);
-        drawStickCard(c, 24, 96, "Drive", "Left stick", in.leftX, in.leftY, "Speed", v1, "Turn", v2, ui::ACCENT);
-        drawStickCard(c, 1280 - 24 - 252, 96, "Head", "Right stick", in.rightX, in.rightY, "Heading", v3, "Pitch", v4, ui::BLUE);
-        drawChip(c, 24, 462, 122, "L1", "Shoulder", in.buttons[ControlInput::L1]);
-        drawChip(c, 154, 462, 122, "LS", "Stick click", in.buttons[ControlInput::LEFT_STICK]);
-        drawChip(c, 1280 - 24 - 252, 462, 122, "R1", "Shoulder", in.buttons[ControlInput::R1]);
-        drawChip(c, 1280 - 24 - 122, 462, 122, "Start", "Config", in.buttons[ControlInput::START]);
+        auto label = [](const std::string& l, const char* fallback) { return l.empty() ? fallback : l.c_str(); };
+        // Left half = the primary (left) remote, right half = the secondary (right) one
+        drawStickCard(c, 24, 96, label(prefs.stickTitle[0], "Left stick"), "Left remote", in.leftX, in.leftY,
+                      label(prefs.stickY[0], "Up/down"), v1, label(prefs.stickX[0], "Left/right"), v2, ui::ACCENT, pots[0], 0);
+        drawStickCard(c, 1280 - 24 - 252, 96, label(prefs.stickTitle[1], "Right stick"), "Right remote", in.rightX, in.rightY,
+                      label(prefs.stickY[1], "Up/down"), v4, label(prefs.stickX[1], "Left/right"), v3, ui::BLUE, pots[1], 1);
+        drawChip(c, 24, 462, 80, "L1", "", in.buttons[ControlInput::L1]);
+        drawChip(c, 110, 462, 80, "LS", "", in.buttons[ControlInput::LEFT_STICK]);
+        char imuText[48];
+        if(orientation.active) snprintf(imuText, sizeof imuText, "IMU %.0f %.0f %.0f", in.roll, in.pitch, in.heading);
+        else snprintf(imuText, sizeof imuText, "No IMU");
+        c.text(198, 475, 12, orientation.active ? ui::MUTED : IM_COL32(110, 122, 140, 255), imuText);
+        drawChip(c, 1280 - 24 - 252, 462, 80, "R1", "", in.buttons[ControlInput::R1]);
+        drawChip(c, 1280 - 24 - 166, 462, 80, "RS", "", in.buttons[ControlInput::RIGHT_STICK]);
+        drawChip(c, 1280 - 24 - 80, 462, 80, "Start", "", in.buttons[ControlInput::START]);
 
         // Droid stage: the 3D model follows the commands -- head with the right stick, wheels and body lean
         // with the left stick. (Telemetry from the droid could drive it instead, later.)
         float dt = fminf(0.1f, (millis() - lastFrameMs) / 1000.0f);
         lastFrameMs = millis();
         auto ease = [dt](float& v, float target) { v += (target - v) * fminf(1.0f, dt * 8); };
-        ease(pose.headPitch, in.rightY * 25);
-        ease(pose.headHeading, in.rightX * 60);
+        ease(pose.headPitch, in.haveIMU ? fmaxf(-25, fminf(25, in.pitch)) : 0);
+        ease(pose.headHeading, in.haveIMU ? fmaxf(-60, fminf(60, in.heading)) : 0);
         ease(pose.bodyTilt, in.leftY * 10);
         ease(pose.yaw, in.leftX * 25);
         pose.wheelAngle += in.leftY * (1.0f / 0.114f) * dt; // up to 1 m/s on a 0.114 m wheel
@@ -625,13 +729,20 @@ int main(int argc, char** argv) {
 
         // Action buttons (labels: D-O's default mixes; configurable later)
         c.line(0, 592, 1280, 592, ui::BORDER, 1);
-        drawActionButton(c, 24, 624, 150, "A", IM_COL32(31, 58, 46, 255), IM_COL32(111, 224, 168, 255), "Greet", in.buttons[ControlInput::A]);
-        drawActionButton(c, 184, 624, 150, "B", IM_COL32(71, 38, 26, 255), IM_COL32(255, 154, 138, 255), "Happy", in.buttons[ControlInput::B]);
-        drawActionButton(c, 344, 624, 190, "X", IM_COL32(27, 44, 71, 255), IM_COL32(140, 188, 255, 255), "Re-center head", in.buttons[ControlInput::X]);
-        drawActionButton(c, 544, 624, 150, "Y", IM_COL32(58, 52, 24, 255), IM_COL32(242, 211, 107, 255), "Sad", in.buttons[ControlInput::Y]);
-        char trig[64]; snprintf(trig, sizeof trig, "LT %.0f%%   RT %.0f%%", in.triggerL * 100, in.triggerR * 100);
-        c.text(1280 - 24 - c.textWidth(14, trig), 648, 14, ui::MUTED, trig);
-        if(st.inputStale || panelOpen) c.text(724, 648, 14, ui::WARN, panelOpen ? "Menu open: sending neutral values" : "No input: sending neutral values");
+        // Bottom row: buttons 1-4 of each remote -- D-pad (left), A B X Y (right)
+        static const char* keys[8] = {"Dn", "Rt", "Lt", "Up", "A", "B", "X", "Y"};
+        static const char* names[8] = {"Btn1", "Btn2", "Btn3", "Btn4", "Btn1", "Btn2", "Btn3", "Btn4"};
+        static const int buttonOf[8] = {ControlInput::DPAD_DOWN, ControlInput::DPAD_RIGHT, ControlInput::DPAD_LEFT, ControlInput::DPAD_UP,
+                                        ControlInput::A, ControlInput::B, ControlInput::X, ControlInput::Y};
+        static const ImU32 badgeBg[8] = {IM_COL32(34, 42, 54, 255), IM_COL32(34, 42, 54, 255), IM_COL32(34, 42, 54, 255), IM_COL32(34, 42, 54, 255),
+                                         IM_COL32(31, 58, 46, 255), IM_COL32(71, 38, 26, 255), IM_COL32(27, 44, 71, 255), IM_COL32(58, 52, 24, 255)};
+        static const ImU32 badgeFg[8] = {IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255),
+                                         IM_COL32(111, 224, 168, 255), IM_COL32(255, 154, 138, 255), IM_COL32(140, 188, 255, 255), IM_COL32(242, 211, 107, 255)};
+        for(int i = 0; i < 8; i++) {
+            float x = 24 + i * 153 + (i >= 4 ? 8 : 0);
+            drawActionButton(c, x, 624, 145, keys[i], badgeBg[i], badgeFg[i], label(prefs.buttonLabel[i], names[i]), in.buttons[buttonOf[i]]);
+        }
+        if(st.inputStale || panelOpen) c.textCentered(640, 600, 13, ui::WARN, panelOpen ? "Menu open: sending neutral values" : "No input: sending neutral values");
 
         // Settings window (connection, mappings, parameters)
         if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s, prefs);
@@ -648,10 +759,12 @@ int main(int argc, char** argv) {
         }
         if(prefs.changed) {
             prefs.changed = false;
-            bool linkOnly = prefs.linkChanged;
             if(prefs.linkChanged) { prefs.linkChanged = false; link.stop(); link.start(linkOptions()); }
             if(prefs.fullscreen != windowFullscreen) { SDL_SetWindowFullscreen(window, prefs.fullscreen); windowFullscreen = prefs.fullscreen; }
-            else if(!linkOnly) applyModel(droid, prefs);
+            else {
+                std::string model = prefs.path + (prefs.zUp ? "|z" : "|y") + std::to_string(prefs.turns);
+                if(model != shownModel) { applyModel(droid, prefs); shownModel = model; }
+            }
             savePrefs(prefDir + "settings.txt", prefs);
         }
 

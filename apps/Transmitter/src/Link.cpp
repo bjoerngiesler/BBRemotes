@@ -1,4 +1,7 @@
 #include "Link.h"
+#include "MCS/BBRMTransmitter.h"
+#include <cerrno>
+#include <cstring>
 #include <glob.h>
 #include <algorithm>
 
@@ -88,18 +91,47 @@ std::vector<std::string> Link::serialPorts() {
 
 const char* Link::axisName(int axis) { return axis >= 0 && axis < NUM_AXES ? AXIS_NAMES[axis] : ""; }
 
-void Link::axisValues(const ControlInput& in, float out[NUM_AXES]) {
-    auto centered = [](float v) { return (v + 1) * 0.5f; }; // -1..1 -> 0..1
-    for(int i = 0; i < NUM_AXES; i++) out[i] = 0.5f;
-    out[AX_JOY_H] = centered(in.leftX);
-    out[AX_JOY_V] = centered(in.leftY);
-    out[AX_ROT_R] = centered(in.rightY);
-    out[AX_ROT_H] = centered(in.rightX);
-    out[AX_POT1] = in.triggerL;
-    out[AX_POT2] = in.triggerR;
-    out[AX_BATT] = 1;
-    static const AxisID buttonAxes[ControlInput::NUM_BUTTONS] = { AX_BTN1, AX_BTN2, AX_BTN3, AX_BTN4, AX_BTN_JOY, AX_BTN_L, AX_BTN_R, AX_BTN_CONF };
-    for(int b = 0; b < ControlInput::NUM_BUTTONS; b++) out[buttonAxes[b]] = in.buttons[b] ? 1 : 0;
+// The handheld as a Monaco remote pair: the left half is the primary (left) remote, the right half the secondary
+// (right) one. Buttons 1-4 sit where A, B, X, Y sit: 1 bottom, 2 right, 3 left, 4 top -- on the left half the
+// D-pad, on the right half the face buttons.
+void Link::axisValues(const ControlInput& in, float out[2 * NUM_AXES]) {
+    auto centered = [](float v) { return (v + 1) * 0.5f; };             // -1..1 -> 0..1
+    auto degrees = [](float d) { return (d + 180.0f) / 360.0f; };       // -180..180 -> 0..1
+    auto button = [&in](int b) { return in.buttons[b] ? 1.0f : 0.0f; };
+    for(int i = 0; i < 2 * NUM_AXES; i++) out[i] = 0.5f;               // e.g. acceleration: untouched, neutral
+    float* l = out;
+    float* r = out + NUM_AXES;
+    // Left half (primary)
+    l[AX_JOY_H] = centered(in.leftX);
+    l[AX_JOY_V] = centered(in.leftY);
+    if(in.haveIMU) {
+        l[AX_ROT_R] = degrees(in.roll);
+        l[AX_ROT_P] = degrees(in.pitch);
+        l[AX_ROT_H] = degrees(in.heading);
+    }
+    l[AX_POT1] = in.pots[0][0];
+    l[AX_POT2] = in.pots[0][1];
+    l[AX_BATT] = 1;
+    l[AX_BTN1] = button(ControlInput::DPAD_DOWN);
+    l[AX_BTN2] = button(ControlInput::DPAD_RIGHT);
+    l[AX_BTN3] = button(ControlInput::DPAD_LEFT);
+    l[AX_BTN4] = button(ControlInput::DPAD_UP);
+    l[AX_BTN_JOY] = button(ControlInput::LEFT_STICK);
+    l[AX_BTN_L] = button(ControlInput::L1);
+    l[AX_BTN_R] = button(ControlInput::R1);
+    l[AX_BTN_CONF] = button(ControlInput::START);
+    // Right half (secondary)
+    r[AX_JOY_H] = centered(in.rightX);
+    r[AX_JOY_V] = centered(in.rightY);
+    r[AX_POT1] = in.pots[1][0];
+    r[AX_POT2] = in.pots[1][1];
+    r[AX_BATT] = 1;
+    r[AX_BTN1] = button(ControlInput::A);
+    r[AX_BTN2] = button(ControlInput::B);
+    r[AX_BTN3] = button(ControlInput::X);
+    r[AX_BTN4] = button(ControlInput::Y);
+    r[AX_BTN_JOY] = button(ControlInput::RIGHT_STICK);
+    r[AX_BTN_L] = r[AX_BTN_R] = r[AX_BTN_CONF] = 0;
 }
 
 void Link::loadInputs(const NodeDescription& node) {
@@ -136,8 +168,13 @@ LinkStatus Link::status() {
 bool Link::setupProtocol() {
     if(!options_.satDevice.empty()) {
         if(!satLink_.openDevice(options_.satDevice.c_str())) {
+            int e = errno;
             std::lock_guard<std::mutex> l(mutex_);
-            status_.error = "Could not open " + options_.satDevice;
+            status_.error = "Could not open " + options_.satDevice + ": " + strerror(e);
+#if defined(__linux__)
+            if(e == EACCES) status_.error += " -- add yourself to the group \"dialout\" (see the README) and log in again";
+#endif
+            fprintf(stderr, "%s\n", status_.error.c_str());
             return false;
         }
         MSatProtocol* sat = new MSatProtocol;
@@ -207,11 +244,13 @@ bool Link::setupProtocol() {
 }
 
 void Link::applyInput(const ControlInput& in) {
-    // Right stick: up/down on axis 2, left/right on axis 4 -- where the Monaco remotes put the head pitch and
-    // heading from their IMU, so D-O's head follows the right stick with its default mixes. (axisValues())
-    float v[NUM_AXES];
+    // A remote pair: the primary packet from the left half, the secondary one from the right half (axisValues())
+    float v[2 * NUM_AXES];
     axisValues(in, v);
     for(int i = 0; i < NUM_AXES; i++) tx_->setAxisValue(AxisID(i), v[i], UNIT_UNITY);
+    MTransmitter* mtx = (MTransmitter*)tx_;
+    mtx->setSendsSecondary(true);
+    for(int i = 0; i < NUM_AXES; i++) mtx->setSecondaryAxisValue(AxisID(i), v[NUM_AXES + i]);
 }
 
 void Link::refreshPairedStatus() {
