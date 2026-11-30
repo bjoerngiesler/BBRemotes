@@ -645,7 +645,7 @@ int main(int argc, char** argv) {
         c.ring(38, 36, 12, ui::ACCENT, 2.5f); c.circle(38, 36, 4.5f, ui::ACCENT);
         c.text(58, 25, 19, ui::TEXT, "BBRemotes");
         std::string droidLabel = st.paired ? st.pairedName : "No droid";
-        std::string droidSub = st.paired ? "paired" : (st.ready ? "press View to connect" : "starting...");
+        std::string droidSub = !prefs.connected ? "not connected" : st.paired ? "paired" : (st.ready ? "press View to connect" : "starting...");
         float pillW = fmaxf(c.textWidth(15, droidLabel.c_str()), c.textWidth(12, droidSub.c_str())) + 80;
         c.rect(178, 12, pillW, 48, IM_COL32(22, 28, 37, 255), 24);
         c.frame(178, 12, pillW, 48, ui::TRACK, 24);
@@ -765,7 +765,7 @@ int main(int argc, char** argv) {
         }
         if(prefs.changed) {
             prefs.changed = false;
-            if(prefs.linkChanged) { prefs.linkChanged = false; link.stop(); link.start(linkOptions()); }
+            if(prefs.linkChanged) { prefs.linkChanged = false; link.stop(); if(prefs.connected) link.start(linkOptions()); }
             if(prefs.fullscreen != windowFullscreen) { SDL_SetWindowFullscreen(window, prefs.fullscreen); windowFullscreen = prefs.fullscreen; }
             else {
                 std::string model = prefs.path + (prefs.zUp ? "|z" : "|y") + std::to_string(prefs.turns);

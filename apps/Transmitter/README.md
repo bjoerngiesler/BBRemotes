@@ -81,7 +81,7 @@ The orientation comes from the gamepad's motion sensors (Steam Deck; ROG Ally wh
 
 **View/Back** (or `C`, or clicking the droid name) opens the settings window:
 
-- **Connection:** network or SatBridge (with the USB port), search for droids, pair, unpair.
+- **Connection:** network, Bluetooth or SatBridge (with the USB port and, for a Monaco remote as the bridge, its radio and channel), search for droids, pair, unpair. The app connects at start; to change the transport, port, bridge or channel, press Disconnect first (the choice is locked while connected), then Connect.
 - **Mappings:** the droid's inputs and the receiver-side mix that feeds each one -- axis, 5-point curve (presets or per point), optional second axis added or multiplied. The plot shows where the controls are right now, computed exactly as when sending. "Apply to droid" sends the mix and reads it back to confirm.
 - **Display:** full screen on/off (also F11 or Alt+Enter; saved), and which 3D model the stage shows (see above).
 - **Parameters:** the droid's parameter groups, with a widget per type (slider for bounded numbers, checkbox, text, hidden text for secrets; read-only ones greyed out). A value goes to the droid when you finish editing it; "Save on droid" makes the changes permanent.

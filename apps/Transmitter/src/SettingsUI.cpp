@@ -137,9 +137,13 @@ void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
     static bool scanned = false;
     if(!scanned) { ports = Link::serialPorts(); scanned = true; }
 
+    // Changes only while disconnected: they are saved right away and take effect with Connect. While connected, the
+    // choice is locked, so a half-typed channel or a newly picked port doesn't restart the link (and the bridge).
+    bool locked = prefs.connected;
     static int uiTransport = -1;     // what the radio buttons show; a SatBridge is applied once a device is known
-    if(uiTransport < 0) uiTransport = prefs.transport;
+    if(uiTransport < 0 || locked) uiTransport = prefs.transport;
     std::string device = prefs.satDevice;
+    ImGui::BeginDisabled(locked);
     if(ImGui::RadioButton("Network (Wi-Fi)", uiTransport == AppPrefs::NETWORK)) uiTransport = AppPrefs::NETWORK;
     ImGui::SameLine();
     if(ImGui::RadioButton("Bluetooth", uiTransport == AppPrefs::BLUETOOTH)) uiTransport = AppPrefs::BLUETOOTH;
@@ -166,7 +170,7 @@ void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
         ImGui::SetNextItemWidth(300 * scale);
         if(ImGui::Combo("Bridge", &sel, radioNames, 5)) {
             prefs.satRadio = radios[sel];
-            if(!device.empty()) prefs.linkChanged = prefs.changed = true;
+            prefs.changed = true;
         }
         if(sel != 0) {
             ImGui::SameLine();
@@ -175,21 +179,32 @@ void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
             ImGui::InputInt("Channel", &ch);
             if(ch < 0) ch = 0;
             if(ch != prefs.satChannel) prefs.satChannel = ch;
-            if(ImGui::IsItemDeactivatedAfterEdit() && !device.empty()) prefs.linkChanged = prefs.changed = true;
+            if(ImGui::IsItemDeactivatedAfterEdit()) prefs.changed = true;
             ImGui::TextColored(MUTED, "0: the radio's default channel");
         }
     }
     if((uiTransport != prefs.transport || (useSat && device != prefs.satDevice)) && (!useSat || !device.empty())) {
         prefs.transport = uiTransport;
         prefs.satDevice = device;
+        prefs.changed = true;
+    }
+    ImGui::EndDisabled();
+
+    bool canConnect = uiTransport == prefs.transport && (!useSat || !prefs.satDevice.empty());
+    ImGui::BeginDisabled(!locked && !canConnect);
+    if(ImGui::Button(locked ? "Disconnect" : "Connect")) {
+        prefs.connected = !locked;
         prefs.linkChanged = prefs.changed = true;
     }
+    ImGui::EndDisabled();
+    if(!locked) { ImGui::SameLine(); ImGui::TextColored(MUTED, "Change the settings above, then connect."); }
 }
 
 void connectionTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     transportChoice(st, prefs, scale);
     ImGui::TextColored(MUTED, "%s", st.transport.c_str());
     if(!st.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "%s", st.error.c_str());
+    if(!prefs.connected) return;     // pairing and search need the link
     ImGui::Separator();
     if(st.paired) {
         ImGui::Text("Paired with %s", st.pairedName.c_str());

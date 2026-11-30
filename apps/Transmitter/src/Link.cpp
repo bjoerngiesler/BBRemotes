@@ -34,6 +34,9 @@ bool Link::start(const LinkOptions& options) {
 void Link::stop() {
     stop_ = true;
     if(thread_.joinable()) thread_.join();
+    std::lock_guard<std::mutex> l(mutex_);
+    status_ = LinkStatus();
+    status_.transport = "Not connected";
 }
 
 void Link::setInput(const ControlInput& input) {
