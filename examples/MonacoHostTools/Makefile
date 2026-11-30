@@ -15,10 +15,15 @@ endif
 
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 LIBOBJ   := $(patsubst ../../%.cpp,$(BUILD)/%.o,$(LIBSRC))
-# Bluetooth LE backend: CoreBluetooth on macOS (with the Info.plist it needs), none (yet) elsewhere
+# Bluetooth LE backend: CoreBluetooth on macOS (with the Info.plist it needs), BlueZ on Linux (needs libsystemd:
+# dnf install systemd-devel / apt install libsystemd-dev), else none. "make BLE=0": without BLE
 ifeq ($(shell uname),Darwin)
 LIBOBJ   += $(BUILD)/host/ble_macos.o
 LDFLAGS  += -framework CoreBluetooth -framework Foundation -Wl,-sectcreate,__TEXT,__info_plist,$(HOST)/Info.plist
+else ifeq ($(BLE)$(shell pkg-config --exists libsystemd && echo yes),yes)
+LIBOBJ   += $(BUILD)/host/ble_bluez.o
+CXXFLAGS += $(shell pkg-config --cflags libsystemd)
+LDFLAGS  += $(shell pkg-config --libs libsystemd)
 else
 LIBOBJ   += $(BUILD)/host/ble_none.o
 endif

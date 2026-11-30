@@ -1,0 +1,792 @@
+// MBLEBackend for Linux: BlueZ over D-Bus (sd-bus from libsystemd). See src/MCS/BLE/BBRMBLEBackend.h for what a
+// backend does.
+//
+// All D-Bus traffic runs on one thread: sd-bus isn't thread safe, so the application's calls are posted to it.
+// Central: org.bluez.Device1.Connect, then the GATT objects BlueZ creates for the peer. Peripheral: our own GATT
+// application (org.bluez.GattManager1.RegisterApplication) and advertisement (LEAdvertisingManager1).
+//
+// Limits: notifications from our TX characteristic go to every central subscribed to it (BlueZ doesn't send them
+// to one); with one central connected -- the usual case for a receiver -- that doesn't matter. Only one BLE host
+// program per computer: two would register the Monaco service twice.
+#include "BBRConfig.h"
+#include "MCS/BLE/BBRMBLEBackend.h"
+
+#include <systemd/sd-bus.h>
+#include <poll.h>
+#include <unistd.h>
+#include <fcntl.h>
+#include <time.h>
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <future>
+#include <map>
+#include <mutex>
+#include <string>
+#include <thread>
+#include <vector>
+
+using namespace bb::rmt;
+
+namespace {
+
+const char* BLUEZ = "org.bluez";
+const char* APP_PATH = "/org/bbremotes/app";
+const char* SVC_PATH = "/org/bbremotes/app/svc";
+const char* RX_PATH  = "/org/bbremotes/app/svc/rx";
+const char* TX_PATH  = "/org/bbremotes/app/svc/tx";
+const char* ID_PATH  = "/org/bbremotes/app/svc/id";
+const char* ADV_PATH = "/org/bbremotes/adv";
+const char* GATT_SVC_IF = "org.bluez.GattService1";
+const char* GATT_CHR_IF = "org.bluez.GattCharacteristic1";
+const char* ADV_IF = "org.bluez.LEAdvertisement1";
+const char* PROPS_IF = "org.freedesktop.DBus.Properties";
+const char* OBJMGR_IF = "org.freedesktop.DBus.ObjectManager";
+const unsigned long CONNECT_TIMEOUT_MS = 8000;
+
+unsigned long nowMS() {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (unsigned long)(ts.tv_sec * 1000 + ts.tv_nsec / 1000000);
+}
+
+std::string lower(std::string s) { for(auto& c: s) c = (char)tolower((unsigned char)c); return s; }
+
+// Reads one "a{sv}" dictionary; calls `fn(key, message)` positioned at each variant's content, which `fn` must
+// read completely or skip (return false: skipped for it).
+template<typename F> int readDict(sd_bus_message* m, F fn) {
+    int r = sd_bus_message_enter_container(m, 'a', "{sv}");
+    if(r < 0) return r;
+    while((r = sd_bus_message_enter_container(m, 'e', "sv")) > 0) {
+        const char* key;
+        if((r = sd_bus_message_read(m, "s", &key)) < 0) return r;
+        char type;
+        const char* contents;
+        if((r = sd_bus_message_peek_type(m, &type, &contents)) < 0) return r;
+        if((r = sd_bus_message_enter_container(m, 'v', contents)) < 0) return r;
+        if(!fn(std::string(key), std::string(contents), m)) {
+            if((r = sd_bus_message_skip(m, contents)) < 0) return r;
+        }
+        if((r = sd_bus_message_exit_container(m)) < 0) return r;   // v
+        if((r = sd_bus_message_exit_container(m)) < 0) return r;   // e
+    }
+    if(r < 0) return r;
+    return sd_bus_message_exit_container(m);
+}
+
+std::vector<std::string> readStrv(sd_bus_message* m) {
+    std::vector<std::string> v;
+    char** l = nullptr;
+    if(sd_bus_message_read_strv(m, &l) >= 0 && l != nullptr) {
+        for(char** p = l; *p; p++) { v.push_back(*p); free(*p); }
+        free(l);
+    }
+    return v;
+}
+
+class BlueZBackend: public MBLEBackend {
+public:
+    ~BlueZBackend() override { end(); }
+
+    // ---- MBLEBackend (application thread) ----
+
+    bool begin(const std::string& name, const NodeAddr& ownId, EventFn fn) override {
+        fn_ = fn;
+        id_ = ownId;
+        if(id_.isZero()) {
+            uint8_t b[6];
+            for(auto& x: b) x = (uint8_t)(rand() >> 8);
+            b[0] = (b[0] & 0xfc) | 0x02; // locally administered, unicast: can't clash with a real address
+            id_.fromMACAddress(b);
+            ::printf("Monaco over BLE: no node ID set, using the random %s for this run\n", id_.toString().c_str());
+        }
+        if(const char* a = getenv("BBR_BLE_ADAPTER")) adapter_ = std::string("/org/bluez/") + a;
+        int r = sd_bus_open_system(&bus_);
+        if(r < 0) { ::printf("Can't reach the system D-Bus: %s\n", strerror(-r)); return false; }
+
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        int powered = 0;
+        r = sd_bus_get_property_trivial(bus_, BLUEZ, adapter_.c_str(), "org.bluez.Adapter1", "Powered", &err, 'b', &powered);
+        if(r < 0) {
+            ::printf("No Bluetooth adapter %s (is bluetoothd running?): %s\n", adapter_.c_str(), err.message ? err.message : strerror(-r));
+            sd_bus_error_free(&err);
+            sd_bus_flush_close_unref(bus_);
+            bus_ = nullptr;
+            return false;
+        }
+        if(!powered) {
+            r = sd_bus_set_property(bus_, BLUEZ, adapter_.c_str(), "org.bluez.Adapter1", "Powered", &err, "b", 1);
+            sd_bus_error_free(&err);
+            if(r < 0) { ::printf("Bluetooth is switched off\n"); sd_bus_flush_close_unref(bus_); bus_ = nullptr; return false; }
+        }
+
+        sd_bus_match_signal(bus_, nullptr, BLUEZ, nullptr, OBJMGR_IF, "InterfacesAdded", onInterfacesAdded, this);
+        sd_bus_match_signal(bus_, nullptr, BLUEZ, nullptr, PROPS_IF, "PropertiesChanged", onPropertiesChanged, this);
+        sd_bus_add_fallback(bus_, nullptr, "/org/bbremotes", onObjectCall, this);
+
+        if(pipe(wake_) != 0) return false;
+        fcntl(wake_[0], F_SETFL, O_NONBLOCK);
+        running_ = true;
+        thread_ = std::thread([this] { loop(); });
+
+        // Register the GATT application; wait for BlueZ's answer
+        std::promise<bool> registered;
+        runSync([this, &registered] {
+            registerPromise_ = &registered;
+            sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.GattManager1",
+                                     "RegisterApplication", onRegistered, this, "oa{sv}", APP_PATH, 0);
+        });
+        auto f = registered.get_future();
+        if(f.wait_for(std::chrono::seconds(5)) != std::future_status::ready || !f.get()) {
+            ::printf("BlueZ didn't accept the Monaco GATT service\n");
+            end();
+            return false;
+        }
+        return true;
+    }
+
+    void end() override {
+        if(!running_) return;
+        runSync([this] {
+            if(advRegistered_) sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.LEAdvertisingManager1",
+                                                        "UnregisterAdvertisement", nullptr, nullptr, "o", ADV_PATH);
+            sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.GattManager1", "UnregisterApplication",
+                                     nullptr, nullptr, "o", APP_PATH);
+            for(auto& c: conns_) if(c.second.central) callDevice(c.second.devPath, "Disconnect");
+            conns_.clear();
+            sd_bus_flush(bus_);
+        });
+        running_ = false;
+        wake();
+        if(thread_.joinable()) thread_.join();
+        close(wake_[0]);
+        close(wake_[1]);
+        sd_bus_flush_close_unref(bus_);
+        bus_ = nullptr;
+    }
+
+    NodeAddr ownId() override { return id_; }
+
+    bool advertise(const std::string& uuid, const std::string& name) override {
+        // At most 8 characters, as on macOS: flags, the 128-bit UUID and a longer name exceed an advertisement.
+        std::string u = uuid, n = name.substr(0, 8);
+        run([this, u, n] {
+            advUUID_ = u;
+            advName_ = n;
+            // BlueZ reads the properties when registering: re-register (after the old one is gone)
+            if(advRegistered_) {
+                advRegistered_ = false;
+                sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.LEAdvertisingManager1",
+                                         "UnregisterAdvertisement", onAdvUnregistered, this, "o", ADV_PATH);
+            } else {
+                registerAdvertisement();
+            }
+        });
+        return true;
+    }
+
+    bool scan(bool on, bool aggressive) override {
+        run([this, on] {
+            if(on) {
+                sd_bus_call_method(bus_, BLUEZ, adapter_.c_str(), "org.bluez.Adapter1", "SetDiscoveryFilter", nullptr,
+                                   nullptr, "a{sv}", 2, "Transport", "s", "le", "DuplicateData", "b", 1);
+                sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.Adapter1", "StartDiscovery",
+                                         nullptr, nullptr, "");
+                lastSeen_.clear();
+            } else {
+                sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.Adapter1", "StopDiscovery",
+                                         nullptr, nullptr, "");
+            }
+        });
+        return true;
+    }
+
+    bool connect(const std::string& ref) override {
+        run([this, ref] {
+            for(auto& c: conns_) if(c.second.central && c.second.devPath == ref) return; // already on it
+            int id = nextConn_++;
+            Conn& c = conns_[id];
+            c.central = true;
+            c.devPath = ref;
+            c.startMS = nowMS();
+            c.stage = Conn::CONNECTING;
+            sd_bus_call_method_async(bus_, nullptr, BLUEZ, ref.c_str(), "org.bluez.Device1", "Connect", onConnectReply,
+                                     new Cookie{this, id}, "");
+        });
+        return true;
+    }
+
+    void disconnect(int conn) override {
+        run([this, conn] {
+            auto it = conns_.find(conn);
+            if(it == conns_.end()) return;
+            callDevice(it->second.devPath, "Disconnect"); // -> Connected false -> LINK_DOWN
+        });
+    }
+
+    bool send(int conn, const void* data, size_t len) override {
+        std::vector<uint8_t> d((const uint8_t*)data, (const uint8_t*)data + len);
+        run([this, conn, d] {
+            auto it = conns_.find(conn);
+            if(it == conns_.end() || !it->second.ready) return;
+            if(it->second.central) {
+                writeValue(it->second.rxPath, d, "command", nullptr, nullptr);
+            } else {
+                txValue_ = d;   // notifies every subscribed central (see the comment at the top)
+                emitTxValue();
+            }
+        });
+        return true;
+    }
+
+private:
+    struct Conn {
+        bool central = false;
+        std::string devPath;                 // the peer's org.bluez.Device1 object
+        enum Stage { CONNECTING, RESOLVING, HANDSHAKE, READY } stage = CONNECTING;
+        unsigned long startMS = 0;
+        std::string rxPath, txPath, idPath;  // central: the peer's characteristics
+        NodeAddr peer = {};
+        bool idKnown = false, ready = false;
+    };
+    struct Cookie { BlueZBackend* self; int conn; };
+
+    std::map<int, Conn> conns_;
+    int nextConn_ = 0;
+    EventFn fn_;
+    NodeAddr id_ = {};
+    std::string adapter_ = "/org/bluez/hci0";
+    sd_bus* bus_ = nullptr;
+    std::thread thread_;
+    std::atomic<bool> running_{false};
+    int wake_[2] = {-1, -1};
+    std::mutex tasksMutex_;
+    std::deque<std::function<void()>> tasks_;
+    std::promise<bool>* registerPromise_ = nullptr;
+    bool advRegistered_ = false;
+    std::string advUUID_, advName_;
+    std::vector<uint8_t> txValue_;
+    bool notifying_ = false;
+    struct Device { std::string name; std::vector<std::string> uuids; };
+    std::map<std::string, Device> devices_;
+    std::map<std::string, unsigned long> lastSeen_;
+
+    // ---- the D-Bus thread ----
+
+    void run(std::function<void()> fn) {
+        { std::lock_guard<std::mutex> l(tasksMutex_); tasks_.push_back(fn); }
+        wake();
+    }
+
+    void runSync(std::function<void()> fn) {
+        std::promise<void> done;
+        run([&fn, &done] { fn(); done.set_value(); });
+        done.get_future().wait();
+    }
+
+    void wake() { char c = 1; if(write(wake_[1], &c, 1) < 0) {} }
+
+    void loop() {
+        while(running_) {
+            std::deque<std::function<void()>> tasks;
+            { std::lock_guard<std::mutex> l(tasksMutex_); tasks.swap(tasks_); }
+            for(auto& t: tasks) t();
+            while(sd_bus_process(bus_, nullptr) > 0) {}
+            checkTimeouts();
+            pollfd fds[2] = {{sd_bus_get_fd(bus_), (short)sd_bus_get_events(bus_), 0}, {wake_[0], POLLIN, 0}};
+            ::poll(fds, 2, 50);
+            char buf[64];
+            while(read(wake_[0], buf, sizeof(buf)) > 0) {}
+        }
+        // Tasks posted while stopping (runSync from end()) still run
+        std::deque<std::function<void()>> tasks;
+        { std::lock_guard<std::mutex> l(tasksMutex_); tasks.swap(tasks_); }
+        for(auto& t: tasks) t();
+    }
+
+    void emit(const MBLEEvent& e) { fn_(e); }
+
+    void linkDown(int id) {
+        MBLEEvent e;
+        e.type = MBLEEvent::LINK_DOWN;
+        e.conn = id;
+        emit(e);
+    }
+
+    void connectFailed(int id) {
+        auto it = conns_.find(id);
+        if(it == conns_.end()) return;
+        MBLEEvent e;
+        e.type = MBLEEvent::CONNECT_FAILED;
+        e.ref = it->second.devPath;
+        std::string path = it->second.devPath;
+        conns_.erase(it);
+        callDevice(path, "Disconnect");
+        emit(e);
+    }
+
+    void checkTimeouts() {
+        unsigned long now = nowMS();
+        std::vector<int> late;
+        for(auto& c: conns_) if(c.second.central && !c.second.ready && now - c.second.startMS > CONNECT_TIMEOUT_MS) late.push_back(c.first);
+        for(int id: late) connectFailed(id);
+    }
+
+    void callDevice(const std::string& path, const char* method) {
+        sd_bus_call_method_async(bus_, nullptr, BLUEZ, path.c_str(), "org.bluez.Device1", method, nullptr, nullptr, "");
+    }
+
+    void writeValue(const std::string& path, const std::vector<uint8_t>& d, const char* type,
+                    sd_bus_message_handler_t cb, void* userdata) {
+        sd_bus_message* m = nullptr;
+        if(sd_bus_message_new_method_call(bus_, &m, BLUEZ, path.c_str(), GATT_CHR_IF, "WriteValue") < 0) return;
+        sd_bus_message_append_array(m, 'y', d.data(), d.size());
+        sd_bus_message_append(m, "a{sv}", 1, "type", "s", type);
+        sd_bus_call_async(bus_, nullptr, m, cb, userdata, 0);
+        sd_bus_message_unref(m);
+    }
+
+    void emitTxValue() {
+        sd_bus_message* m = nullptr;
+        if(sd_bus_message_new_signal(bus_, &m, TX_PATH, PROPS_IF, "PropertiesChanged") < 0) return;
+        sd_bus_message_append(m, "s", GATT_CHR_IF);
+        sd_bus_message_open_container(m, 'a', "{sv}");
+        sd_bus_message_open_container(m, 'e', "sv");
+        sd_bus_message_append(m, "s", "Value");
+        sd_bus_message_open_container(m, 'v', "ay");
+        sd_bus_message_append_array(m, 'y', txValue_.data(), txValue_.size());
+        sd_bus_message_close_container(m);
+        sd_bus_message_close_container(m);
+        sd_bus_message_close_container(m);
+        sd_bus_message_append(m, "as", 0);
+        sd_bus_send(bus_, m, nullptr);
+        sd_bus_message_unref(m);
+    }
+
+    // -- scanning and devices --
+
+    void deviceProperties(const std::string& path, sd_bus_message* m, bool* connectedChanged, bool* connected,
+                          bool* resolvedChanged, bool* resolved) {
+        Device& d = devices_[path];
+        bool advChanged = false;
+        readDict(m, [&](const std::string& key, const std::string& type, sd_bus_message* mm) {
+            if((key == "Name" || key == "Alias") && type == "s") {
+                const char* s; sd_bus_message_read(mm, "s", &s);
+                if(key == "Name" || d.name.empty()) d.name = s;
+                return true;
+            }
+            if(key == "UUIDs" && type == "as") { d.uuids = readStrv(mm); advChanged = true; return true; }
+            if(key == "RSSI" && type == "n") { int16_t v; sd_bus_message_read(mm, "n", &v); advChanged = true; return true; }
+            if(key == "Connected" && type == "b") {
+                int v; sd_bus_message_read(mm, "b", &v);
+                if(connectedChanged) { *connectedChanged = true; *connected = v; }
+                return true;
+            }
+            if(key == "ServicesResolved" && type == "b") {
+                int v; sd_bus_message_read(mm, "b", &v);
+                if(resolvedChanged) { *resolvedChanged = true; *resolved = v; }
+                return true;
+            }
+            return false;
+        });
+        if(advChanged) reportDevice(path);
+    }
+
+    void reportDevice(const std::string& path) {
+        Device& d = devices_[path];
+        MBLEEvent e;
+        e.type = MBLEEvent::SCAN_RESULT;
+        for(auto& u: d.uuids) {
+            std::string s = lower(u);
+            if(s.compare(0, strlen(MBLE_ADV_PREFIX), MBLE_ADV_PREFIX) == 0) e.uuids.push_back(s);
+        }
+        if(e.uuids.empty()) return;
+        unsigned long now = nowMS();
+        auto& last = lastSeen_[path];
+        if(last != 0 && now - last < 1000) return;   // at most once a second
+        last = now;
+        e.ref = path;
+        e.name = d.name;
+        emit(e);
+    }
+
+    static int onInterfacesAdded(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        BlueZBackend* self = (BlueZBackend*)userdata;
+        const char* path;
+        if(sd_bus_message_read(m, "o", &path) < 0) return 0;
+        std::string p = path;
+        if(sd_bus_message_enter_container(m, 'a', "{sa{sv}}") < 0) return 0;
+        while(sd_bus_message_enter_container(m, 'e', "sa{sv}") > 0) {
+            const char* iface;
+            sd_bus_message_read(m, "s", &iface);
+            if(!strcmp(iface, "org.bluez.Device1")) self->deviceProperties(p, m, nullptr, nullptr, nullptr, nullptr);
+            else sd_bus_message_skip(m, "a{sv}");
+            sd_bus_message_exit_container(m);
+        }
+        sd_bus_message_exit_container(m);
+        return 0;
+    }
+
+    static int onPropertiesChanged(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        BlueZBackend* self = (BlueZBackend*)userdata;
+        const char* iface;
+        if(sd_bus_message_read(m, "s", &iface) < 0) return 0;
+        std::string path = sd_bus_message_get_path(m);
+        if(!strcmp(iface, "org.bluez.Device1")) {
+            bool cc = false, c = false, rc = false, r = false;
+            self->deviceProperties(path, m, &cc, &c, &rc, &r);
+            if(cc && !c) self->deviceDisconnected(path);
+            if(rc && r) self->servicesResolved(path);
+        } else if(!strcmp(iface, GATT_CHR_IF)) {
+            // A notification from a peer's TX characteristic
+            int conn = -1;
+            for(auto& cn: self->conns_) if(cn.second.central && cn.second.ready && cn.second.txPath == path) conn = cn.first;
+            if(conn < 0) return 0;
+            readDictValue(m, [self, conn](const void* p, size_t n) {
+                MBLEEvent e;
+                e.type = MBLEEvent::DATA;
+                e.conn = conn;
+                e.data.assign((const uint8_t*)p, (const uint8_t*)p + n);
+                self->emit(e);
+            });
+        }
+        return 0;
+    }
+
+    template<typename F> static void readDictValue(sd_bus_message* m, F fn) {
+        readDict(m, [&fn](const std::string& key, const std::string& type, sd_bus_message* mm) {
+            if(key != "Value" || type != "ay") return false;
+            const void* p; size_t n;
+            if(sd_bus_message_read_array(mm, 'y', &p, &n) >= 0) fn(p, n);
+            return true;
+        });
+    }
+
+    void deviceDisconnected(const std::string& path) {
+        std::vector<int> ids;
+        for(auto& c: conns_) if(c.second.devPath == path) ids.push_back(c.first);
+        for(int id: ids) {
+            if(conns_[id].ready) { conns_.erase(id); linkDown(id); }
+            else if(conns_[id].central) connectFailed(id);
+            else conns_.erase(id);
+        }
+    }
+
+    // -- central: connect, find the characteristics, handshake --
+
+    static int onConnectReply(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        Cookie* ck = (Cookie*)userdata;
+        BlueZBackend* self = ck->self;
+        int id = ck->conn;
+        delete ck;
+        auto it = self->conns_.find(id);
+        if(it == self->conns_.end()) return 0;
+        if(sd_bus_message_is_method_error(m, nullptr)) { self->connectFailed(id); return 0; }
+        it->second.stage = Conn::RESOLVING;
+        // ServicesResolved may already be true (connected before)
+        int resolved = 0;
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        sd_bus_get_property_trivial(self->bus_, BLUEZ, it->second.devPath.c_str(), "org.bluez.Device1",
+                                    "ServicesResolved", &err, 'b', &resolved);
+        sd_bus_error_free(&err);
+        if(resolved) self->servicesResolved(it->second.devPath);
+        return 0;
+    }
+
+    void servicesResolved(const std::string& path) {
+        for(auto& c: conns_) {
+            if(!c.second.central || c.second.devPath != path || c.second.stage != Conn::RESOLVING) continue;
+            c.second.stage = Conn::HANDSHAKE;
+            sd_bus_call_method_async(bus_, nullptr, BLUEZ, "/", OBJMGR_IF, "GetManagedObjects", onObjects,
+                                     new Cookie{this, c.first}, "");
+        }
+    }
+
+    static int onObjects(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        Cookie* ck = (Cookie*)userdata;
+        BlueZBackend* self = ck->self;
+        int id = ck->conn;
+        delete ck;
+        auto it = self->conns_.find(id);
+        if(it == self->conns_.end()) return 0;
+        Conn& c = it->second;
+        if(sd_bus_message_is_method_error(m, nullptr)) { self->connectFailed(id); return 0; }
+        // a{oa{sa{sv}}}: find the Monaco characteristics below the device
+        std::string prefix = c.devPath + "/";
+        sd_bus_message_enter_container(m, 'a', "{oa{sa{sv}}}");
+        while(sd_bus_message_enter_container(m, 'e', "oa{sa{sv}}") > 0) {
+            const char* opath;
+            sd_bus_message_read(m, "o", &opath);
+            bool below = strncmp(opath, prefix.c_str(), prefix.size()) == 0;
+            sd_bus_message_enter_container(m, 'a', "{sa{sv}}");
+            while(sd_bus_message_enter_container(m, 'e', "sa{sv}") > 0) {
+                const char* iface;
+                sd_bus_message_read(m, "s", &iface);
+                if(below && !strcmp(iface, GATT_CHR_IF)) {
+                    std::string uuid;
+                    readDict(m, [&uuid](const std::string& key, const std::string& type, sd_bus_message* mm) {
+                        if(key != "UUID" || type != "s") return false;
+                        const char* s; sd_bus_message_read(mm, "s", &s); uuid = lower(s);
+                        return true;
+                    });
+                    if(uuid == MBLE_RX_UUID) c.rxPath = opath;
+                    else if(uuid == MBLE_TX_UUID) c.txPath = opath;
+                    else if(uuid == MBLE_ID_UUID) c.idPath = opath;
+                } else {
+                    sd_bus_message_skip(m, "a{sv}");
+                }
+                sd_bus_message_exit_container(m);
+            }
+            sd_bus_message_exit_container(m);
+            sd_bus_message_exit_container(m);
+        }
+        sd_bus_message_exit_container(m);
+        if(c.rxPath.empty() || c.txPath.empty() || c.idPath.empty()) { self->connectFailed(id); return 0; }
+        // 1. read the peer's ID
+        sd_bus_call_method_async(self->bus_, nullptr, BLUEZ, c.idPath.c_str(), GATT_CHR_IF, "ReadValue", onIdRead,
+                                 new Cookie{self, id}, "a{sv}", 0);
+        return 0;
+    }
+
+    static int onIdRead(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        Cookie* ck = (Cookie*)userdata;
+        BlueZBackend* self = ck->self;
+        int id = ck->conn;
+        auto it = self->conns_.find(id);
+        if(it == self->conns_.end()) { delete ck; return 0; }
+        const void* p; size_t n = 0;
+        if(sd_bus_message_is_method_error(m, nullptr) || sd_bus_message_read_array(m, 'y', &p, &n) < 0 || n != 6) {
+            delete ck;
+            self->connectFailed(id);
+            return 0;
+        }
+        it->second.peer.fromMACAddress((const uint8_t*)p);
+        // 2. write ours (ck goes on)
+        std::vector<uint8_t> own(self->id_.byte, self->id_.byte + 6);
+        self->writeValue(it->second.idPath, own, "request", onIdWritten, ck);
+        return 0;
+    }
+
+    static int onIdWritten(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        Cookie* ck = (Cookie*)userdata;
+        BlueZBackend* self = ck->self;
+        int id = ck->conn;
+        auto it = self->conns_.find(id);
+        if(it == self->conns_.end()) { delete ck; return 0; }
+        if(sd_bus_message_is_method_error(m, nullptr)) { delete ck; self->connectFailed(id); return 0; }
+        // 3. subscribe
+        sd_bus_call_method_async(self->bus_, nullptr, BLUEZ, it->second.txPath.c_str(), GATT_CHR_IF, "StartNotify",
+                                 onSubscribed, ck, "");
+        return 0;
+    }
+
+    static int onSubscribed(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        Cookie* ck = (Cookie*)userdata;
+        BlueZBackend* self = ck->self;
+        int id = ck->conn;
+        delete ck;
+        auto it = self->conns_.find(id);
+        if(it == self->conns_.end()) return 0;
+        if(sd_bus_message_is_method_error(m, nullptr)) { self->connectFailed(id); return 0; }
+        it->second.stage = Conn::READY;
+        it->second.ready = true;
+        MBLEEvent e;
+        e.type = MBLEEvent::LINK_READY;
+        e.conn = id;
+        e.peerId = it->second.peer;
+        e.weConnected = true;
+        self->emit(e);
+        return 0;
+    }
+
+    // -- peripheral: our GATT application and advertisement --
+
+    static int onRegistered(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        BlueZBackend* self = (BlueZBackend*)userdata;
+        bool ok = !sd_bus_message_is_method_error(m, nullptr);
+        if(!ok) ::printf("RegisterApplication: %s\n", sd_bus_message_get_error(m)->message);
+        if(self->registerPromise_ != nullptr) { self->registerPromise_->set_value(ok); self->registerPromise_ = nullptr; }
+        return 0;
+    }
+
+    void registerAdvertisement() {
+        sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.LEAdvertisingManager1",
+                                 "RegisterAdvertisement", onAdvRegistered, this, "oa{sv}", ADV_PATH, 0);
+    }
+
+    static int onAdvUnregistered(sd_bus_message*, void* userdata, sd_bus_error*) {
+        ((BlueZBackend*)userdata)->registerAdvertisement();
+        return 0;
+    }
+
+    static int onAdvRegistered(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        BlueZBackend* self = (BlueZBackend*)userdata;
+        if(sd_bus_message_is_method_error(m, nullptr)) ::printf("BLE advertising failed: %s\n", sd_bus_message_get_error(m)->message);
+        else self->advRegistered_ = true;
+        return 0;
+    }
+
+    // Properties of our objects, as a{sv}
+    void appendProperties(sd_bus_message* r, const std::string& path, const std::string& iface) {
+        sd_bus_message_open_container(r, 'a', "{sv}");
+        auto str = [r](const char* k, const char* v) { sd_bus_message_append(r, "{sv}", k, "s", v); };
+        auto obj = [r](const char* k, const char* v) { sd_bus_message_append(r, "{sv}", k, "o", v); };
+        auto strv = [r](const char* k, std::vector<const char*> v) {
+            sd_bus_message_open_container(r, 'e', "sv");
+            sd_bus_message_append(r, "s", k);
+            sd_bus_message_open_container(r, 'v', "as");
+            sd_bus_message_open_container(r, 'a', "s");
+            for(auto s: v) sd_bus_message_append(r, "s", s);
+            sd_bus_message_close_container(r);
+            sd_bus_message_close_container(r);
+            sd_bus_message_close_container(r);
+        };
+        if(path == SVC_PATH && iface == GATT_SVC_IF) {
+            str("UUID", MBLE_SERVICE_UUID);
+            sd_bus_message_append(r, "{sv}", "Primary", "b", 1);
+        } else if(path == RX_PATH && iface == GATT_CHR_IF) {
+            str("UUID", MBLE_RX_UUID); obj("Service", SVC_PATH); strv("Flags", {"write", "write-without-response"});
+        } else if(path == TX_PATH && iface == GATT_CHR_IF) {
+            str("UUID", MBLE_TX_UUID); obj("Service", SVC_PATH); strv("Flags", {"notify"});
+            sd_bus_message_append(r, "{sv}", "Notifying", "b", notifying_ ? 1 : 0);
+        } else if(path == ID_PATH && iface == GATT_CHR_IF) {
+            str("UUID", MBLE_ID_UUID); obj("Service", SVC_PATH); strv("Flags", {"read", "write"});
+        } else if(path == ADV_PATH && iface == ADV_IF) {
+            str("Type", "peripheral");
+            strv("ServiceUUIDs", {advUUID_.c_str()});
+            str("LocalName", advName_.c_str());
+        }
+        sd_bus_message_close_container(r);
+    }
+
+    void appendObject(sd_bus_message* r, const char* path, const char* iface) {
+        sd_bus_message_open_container(r, 'e', "oa{sa{sv}}");
+        sd_bus_message_append(r, "o", path);
+        sd_bus_message_open_container(r, 'a', "{sa{sv}}");
+        sd_bus_message_open_container(r, 'e', "sa{sv}");
+        sd_bus_message_append(r, "s", iface);
+        appendProperties(r, path, iface);
+        sd_bus_message_close_container(r);
+        sd_bus_message_close_container(r);
+        sd_bus_message_close_container(r);
+    }
+
+    int connForDevice(const std::string& devPath) {
+        for(auto& c: conns_) if(!c.second.central && c.second.devPath == devPath) return c.first;
+        int id = nextConn_++;
+        conns_[id].devPath = devPath;
+        return id;
+    }
+
+    void checkPeripheralReady(int id) {
+        Conn& c = conns_[id];
+        if(c.ready || !c.idKnown || !notifying_) return;
+        c.ready = true;
+        c.stage = Conn::READY;
+        MBLEEvent e;
+        e.type = MBLEEvent::LINK_READY;
+        e.conn = id;
+        e.peerId = c.peer;
+        e.weConnected = false;
+        emit(e);
+    }
+
+    // Method calls to our objects (GATT application, advertisement), from BlueZ
+    static int onObjectCall(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        BlueZBackend* self = (BlueZBackend*)userdata;
+        if(!sd_bus_message_is_method_call(m, nullptr, nullptr)) return 0;
+        std::string path = sd_bus_message_get_path(m) ? sd_bus_message_get_path(m) : "";
+        const char* member = sd_bus_message_get_member(m);
+        const char* iface = sd_bus_message_get_interface(m);
+        if(member == nullptr || iface == nullptr) return 0;
+        sd_bus_message* r = nullptr;
+
+        if(!strcmp(iface, OBJMGR_IF) && !strcmp(member, "GetManagedObjects") && path == APP_PATH) {
+            sd_bus_message_new_method_return(m, &r);
+            sd_bus_message_open_container(r, 'a', "{oa{sa{sv}}}");
+            self->appendObject(r, SVC_PATH, GATT_SVC_IF);
+            self->appendObject(r, RX_PATH, GATT_CHR_IF);
+            self->appendObject(r, TX_PATH, GATT_CHR_IF);
+            self->appendObject(r, ID_PATH, GATT_CHR_IF);
+            sd_bus_message_close_container(r);
+        } else if(!strcmp(iface, PROPS_IF) && !strcmp(member, "GetAll")) {
+            const char* which;
+            sd_bus_message_read(m, "s", &which);
+            sd_bus_message_new_method_return(m, &r);
+            self->appendProperties(r, path, which);
+        } else if(!strcmp(iface, PROPS_IF) && !strcmp(member, "Get")) {
+            // Only what BlueZ may ask for one by one; everything also comes with GetAll / GetManagedObjects
+            const char *which, *prop;
+            sd_bus_message_read(m, "ss", &which, &prop);
+            sd_bus_message_new_method_return(m, &r);
+            if(!strcmp(prop, "Value")) {
+                sd_bus_message_open_container(r, 'v', "ay");
+                sd_bus_message_append_array(r, 'y', self->txValue_.data(), path == TX_PATH ? self->txValue_.size() : 0);
+                sd_bus_message_close_container(r);
+            } else {
+                sd_bus_message_unref(r);
+                return sd_bus_reply_method_errorf(m, "org.freedesktop.DBus.Error.UnknownProperty", "%s", prop);
+            }
+        } else if(!strcmp(iface, GATT_CHR_IF) && !strcmp(member, "ReadValue") && path == ID_PATH) {
+            uint16_t offset = 0;
+            readDict(m, [&offset](const std::string& key, const std::string& type, sd_bus_message* mm) {
+                if(key != "offset" || type != "q") return false;
+                sd_bus_message_read(mm, "q", &offset);
+                return true;
+            });
+            if(offset > 6) offset = 6;
+            sd_bus_message_new_method_return(m, &r);
+            sd_bus_message_append_array(r, 'y', self->id_.byte + offset, 6 - offset);
+        } else if(!strcmp(iface, GATT_CHR_IF) && !strcmp(member, "WriteValue") && (path == ID_PATH || path == RX_PATH)) {
+            const void* p; size_t n = 0;
+            sd_bus_message_read_array(m, 'y', &p, &n);
+            std::vector<uint8_t> value((const uint8_t*)p, (const uint8_t*)p + n);
+            std::string device;
+            readDict(m, [&device](const std::string& key, const std::string& type, sd_bus_message* mm) {
+                if(key != "device" || type != "o") return false;
+                const char* s; sd_bus_message_read(mm, "o", &s); device = s;
+                return true;
+            });
+            if(!device.empty()) {
+                int id = self->connForDevice(device);
+                Conn& c = self->conns_[id];
+                if(path == ID_PATH && value.size() == 6) {
+                    c.peer.fromMACAddress(value.data());
+                    c.idKnown = true;
+                    self->checkPeripheralReady(id);
+                } else if(path == RX_PATH && c.ready) {
+                    MBLEEvent e;
+                    e.type = MBLEEvent::DATA;
+                    e.conn = id;
+                    e.data = value;
+                    self->emit(e);
+                }
+            }
+            sd_bus_message_new_method_return(m, &r);
+        } else if(!strcmp(iface, GATT_CHR_IF) && (!strcmp(member, "StartNotify") || !strcmp(member, "StopNotify")) && path == TX_PATH) {
+            self->notifying_ = !strcmp(member, "StartNotify");
+            if(self->notifying_) {
+                std::vector<int> ids;
+                for(auto& c: self->conns_) if(!c.second.central) ids.push_back(c.first);
+                for(int id: ids) self->checkPeripheralReady(id);
+            }
+            sd_bus_message_new_method_return(m, &r);
+        } else if(!strcmp(iface, ADV_IF) && !strcmp(member, "Release")) {
+            self->advRegistered_ = false;
+            sd_bus_message_new_method_return(m, &r);
+        } else {
+            return 0;
+        }
+        sd_bus_send(nullptr, r, nullptr);
+        sd_bus_message_unref(r);
+        return 1;
+    }
+};
+
+} // namespace
+
+MBLEBackend* bb::rmt::createPlatformMBLEBackend() {
+    return new BlueZBackend;
+}

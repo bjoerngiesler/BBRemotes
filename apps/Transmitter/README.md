@@ -13,7 +13,7 @@ The models folder is `~/Library/Application Support/Bavarian Builders/BBRTransmi
 ## Build
 
 - **macOS:** `brew install sdl3`, then `make`.
-- **Linux (Fedora):** `sudo dnf install SDL3-devel gcc-c++ make`, then `make`. Other distributions: the SDL3 development package and a C++17 compiler.
+- **Linux (Fedora):** `sudo dnf install SDL3-devel systemd-devel gcc-c++ make`, then `make`. Other distributions: the SDL3 development package, libsystemd's (for Bluetooth LE through BlueZ; without it the app builds without BLE) and a C++17 compiler.
 - **Bazzite (ROG Ally, Steam Deck):** see below.
 
 `make check` runs a headless end-to-end test against `examples/MonacoHostTools/monaco_rx` over loopback.
@@ -38,7 +38,7 @@ Bazzite's system image is read-only; build in a distrobox (preinstalled). The bo
 ```
 distrobox create --name bbr --image registry.fedoraproject.org/fedora-toolbox:42
 distrobox enter bbr
-sudo dnf install -y SDL3-devel gcc-c++ make git python3
+sudo dnf install -y SDL3-devel systemd-devel gcc-c++ make git python3
 git clone https://github.com/bjoerngiesler/BBRemotes.git ~/BBRemotes
 cd ~/BBRemotes/apps/Transmitter
 make && make check
