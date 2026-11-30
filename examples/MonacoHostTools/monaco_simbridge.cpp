@@ -218,6 +218,22 @@ static void handleLine(char* line) {
 }
 
 int main(int argc, char** argv) {
+    if(wantsHelp(argc, argv)) {
+        ::printf("monaco_simbridge -- a Monaco receiver with D-O's inputs that serves browser pages over a WebSocket:\n"
+               "the remote viewer (viewer.html) and the droid simulations (button \"Network remote\")\n\n"
+               "Usage: monaco_simbridge [options] [name] [ws-port]\n\n"
+               "  name                  what remotes and transmitters see when they search (default: SimBridge)\n"
+               "  ws-port               the WebSocket port (default: 7702, ws://localhost:7702)\n\n"
+               "Examples:\n"
+               "  monaco_simbridge                                      remotes on Wi-Fi (UDP)\n"
+               "  monaco_simbridge --ble                                remotes or a handheld on Bluetooth LE\n"
+               "  monaco_simbridge --sat /dev/cu.usbmodem2101           through a SatBridge board (ESP-NOW)\n"
+               "  monaco_simbridge --sat /dev/ttyACM0 --sat-bridge xbee through a Monaco remote as an XBee bridge\n\n"
+               "%s\n"
+               "UDP uses the LAN unless --loopback or --if is given. Pairing and mixes are kept in\n"
+               "monaco_simbridge_<name>_<transport>_state.bin in the working directory.\n", transportHelp());
+        return 0;
+    }
     setvbuf(stdout, nullptr, _IOLBF, 0); // line by line, also into a file: logs survive a crash
     TransportOptions transport;
     std::vector<std::string> args;

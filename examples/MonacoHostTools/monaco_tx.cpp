@@ -21,6 +21,19 @@ using namespace bb::rmt;
 static unsigned long telemetryPackets = 0;
 
 int main(int argc, char** argv) {
+    if(wantsHelp(argc, argv)) {
+        ::printf("monaco_tx -- a Monaco transmitter for testing receivers: pairs and sends a test signal\n\n"
+               "Usage: monaco_tx [options] [receiver] [seconds]\n\n"
+               "  receiver              the receiver's name to pair with (default: the first one found)\n"
+               "  seconds               stop after this long (default: run until Ctrl-C)\n\n"
+               "Sends a sine on axis 1 (vel) and a cosine on axis 0 (turn) at 25 Hz and prints the telemetry it gets.\n"
+               "Exit code 2 if no telemetry came back, 3 if no receiver was found.\n\n"
+               "%s\n"
+               "UDP stays on this computer unless --lan or --if is given.\n\n"
+               "Tests: BBR_UNPAIRED=1 sends without pairing (a receiver must ignore it), BBR_INVERT_VEL=1 inverts the\n"
+               "receiver's \"vel\" mix after pairing.\n", transportHelp());
+        return 0;
+    }
     setvbuf(stdout, nullptr, _IOLBF, 0); // line by line, also into a file: logs survive a crash
     TransportOptions transport;
     std::vector<std::string> args;

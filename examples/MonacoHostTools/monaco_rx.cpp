@@ -51,6 +51,19 @@ static int readParams(const std::string& key, void* data, size_t maxSize) {
 }
 
 int main(int argc, char** argv) {
+    if(wantsHelp(argc, argv)) {
+        ::printf("monaco_rx -- a Monaco receiver that behaves like a small droid, for testing remotes and transmitters\n\n"
+               "Usage: monaco_rx [options] [name] [seconds]\n\n"
+               "  name                  what transmitters see when they search (default: HostRx)\n"
+               "  seconds               stop after this long (default: run until Ctrl-C)\n\n"
+               "It accepts pairing, prints the inputs \"turn\" and \"vel\" (mixes from axes 0 and 1), sends telemetry back\n"
+               "(parameter telemetry.rateHz, default 10 Hz), and has example parameters of every type for configurators.\n"
+               "Pairing and mixes: monaco_rx_<name>_<transport>_state.bin, parameters: monaco_rx_<name>_<group>.par,\n"
+               "in the working directory.\n\n"
+               "%s\n"
+               "UDP stays on this computer unless --lan or --if is given.\n", transportHelp());
+        return 0;
+    }
     setvbuf(stdout, nullptr, _IOLBF, 0); // line by line, also into a file: logs survive a crash
     TransportOptions transport;
     std::vector<std::string> args;

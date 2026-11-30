@@ -58,6 +58,32 @@ inline bool parseTransportOptions(int argc, char** argv, TransportOptions& o, st
     return true;
 }
 
+//! The transport options for --help texts.
+inline const char* transportHelp() {
+    return
+        "Transport (default: UDP):\n"
+        "  --udp                 Monaco over UDP (Wi-Fi / Ethernet)\n"
+        "    --loopback          this computer only (no network needed)\n"
+        "    --lan               the LAN interface (to reach remotes and droids on the network)\n"
+        "    --if <ip>           this interface\n"
+        "    --port <n>          this local port (default: 7710 or the next free one)\n"
+        "  --sat <device>        through a SatBridge on this serial port: a small ESP32 board with examples/SatBridge\n"
+        "                        (its radio as flashed), or a Monaco remote with --sat-bridge\n"
+        "    --sat-bridge <radio>  the bridge is a Monaco remote: switch it into bridge mode with this radio:\n"
+        "                        espnow, xbee, ble or udp (\"rss satbridge <radio> [<channel>]\")\n"
+        "    --sat-channel <n>   ... on this channel (default: the radio's own)\n"
+        "  --ble                 Monaco over Bluetooth LE (macOS: CoreBluetooth, Linux: BlueZ)\n"
+        "\n"
+        "Environment: BBR_UDP_IF=<ip>, BBR_UDP_LAN=1, BBR_UDP_PORT=<n> (as --if, --lan, --port), BBR_BLE_ADAPTER=hci1\n"
+        "(Linux: another Bluetooth adapter).\n";
+}
+
+//! True if argv asks for help (-h, --help).
+inline bool wantsHelp(int argc, char** argv) {
+    for(int i = 1; i < argc; i++) if(!strcmp(argv[i], "-h") || !strcmp(argv[i], "--help")) return true;
+    return false;
+}
+
 //! Short name for file names and messages: "udp", "sat", "ble".
 inline const char* transportKey(const TransportOptions& o) {
     return o.type == TransportOptions::SAT ? "sat" : o.type == TransportOptions::BLE ? "ble" : "udp";
