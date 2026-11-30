@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Embedded into host programs on macOS (linker: -sectcreate __TEXT __info_plist): CoreBluetooth needs the
+     usage description, or macOS stops the program at its first Bluetooth call. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>org.bavarianbuilders.bbremotes.host</string>
+    <key>CFBundleName</key>
+    <string>BBRemotes</string>
+    <key>NSBluetoothAlwaysUsageDescription</key>
+    <string>Talks to droids and remotes over Bluetooth LE (Monaco over BLE).</string>
+</dict>
+</plist>

@@ -4,6 +4,7 @@
 #if BBR_HAS_BLE
 
 #include "BBRBLEProtocol.h"
+#include "../BBRNimBLE.h"
 
 using namespace bb;
 using namespace bb::rmt;
@@ -25,7 +26,7 @@ bool BLEProtocol::init(const std::string& nodeName) {
     }
 
     bb::rmt::printf("Initializing BLE device\n");
-    NimBLEDevice::init(nodeName);
+    if(!nimble::acquire(nodeName)) return false;
     nodeName_ = nodeName;
     initialized_ = true;
     return true;
@@ -41,7 +42,7 @@ void BLEProtocol::deinit() {
     myDevice_ = nullptr;
     pBLEScan_ = nullptr;
     connected_ = false;
-    NimBLEDevice::deinit(true);
+    nimble::release();
 
 	initialized_ = false;
 }

@@ -1,7 +1,7 @@
 /*
-  udp_simbridge -- SimBridge on the PC: a Monaco receiver that serves browser pages (simulations, the
-  remote viewer in viewer/) over a local WebSocket. Reaches the remotes either over UDP (remote on Wi-Fi,
-  no extra hardware) or through a SatBridge on a serial port (remote on ESP-NOW, examples/SatBridge).
+  monaco_simbridge -- SimBridge on the PC: a Monaco receiver that serves browser pages (simulations, the
+  remote viewer viewer.html) over a local WebSocket. Reaches the remotes over UDP (remote on Wi-Fi, no extra
+  hardware), through a SatBridge on a serial port (remote on ESP-NOW, examples/SatBridge), or over Bluetooth LE.
 
   Like examples/SimBridge (the ESP-NOW/USB variant) it has D-O's inputs and default mixes, so a remote
   set up for D-O works unchanged. Remotes pair with it as "SimBridge". It speaks the same line protocol
@@ -17,14 +17,15 @@
   Any number of WebSocket clients (simulation pages, scripts) can connect; all get the BBR lines, and
   TEL lines from any of them are forwarded to the paired remote(s).
 
-    ./udp_simbridge [--sat <serial device>] [name] [ws-port]     defaults: UDP, "SimBridge", 7702
+    ./monaco_simbridge [transport options] [name] [ws-port]     defaults: UDP on the LAN, "SimBridge", 7702
 
-  UDP: the remote reaches the PC over the LAN (or the remote's own access point), so by default this uses
-  the LAN interface; BBR_UDP_IF=<ip> picks one explicitly. On macOS the terminal app needs the Local Network
-  permission.
-  --sat: a SatBridge on that port (e.g. /dev/cu.usbmodem2101); remotes see the bridge's ESP-NOW address.
+  Transport options: see Transport.h. UDP: the remote reaches the PC over the LAN (or the remote's own access
+  point), so this uses the LAN interface unless --loopback or --if <ip> says otherwise; on macOS the terminal
+  app needs the Local Network permission. --sat <device>: a SatBridge on that port (e.g. /dev/cu.usbmodem2101);
+  remotes see the bridge's ESP-NOW address. --ble: Bluetooth LE.
 */
 #include <LibBBRemotes.h>
+#include "Transport.h"
 #include "../SimBridge/src/SimBridgeCore.h"
 
 #include <sys/socket.h>
@@ -217,43 +218,25 @@ static void handleLine(char* line) {
 }
 
 int main(int argc, char** argv) {
-    const char* satDevice = nullptr;
-    std::vector<const char*> args;
-    for(int i=1; i<argc; i++) {
-        if(!strcmp(argv[i], "--sat") && i+1 < argc) satDevice = argv[++i];
-        else args.push_back(argv[i]);
-    }
-    const char* name = args.size() > 0 ? args[0] : "SimBridge";
-    uint16_t wsPort = args.size() > 1 ? atoi(args[1]) : 7702;
+    TransportOptions transport;
+    std::vector<std::string> args;
+    if(!parseTransportOptions(argc, argv, transport, args)) return 1;
+    std::string nameStr = args.size() > 0 ? args[0] : "SimBridge";
+    const char* name = nameStr.c_str();
+    uint16_t wsPort = args.size() > 1 ? atoi(args[1].c_str()) : 7702;
 
-    static MUDPProtocol udp;
-    static MSatProtocol sat;
-    static HardwareSerial satLink;
-    if(satDevice != nullptr) {
-        if(!satLink.openDevice(satDevice)) {
-            Serial.printf("Could not open %s\n", satDevice);
-            return 1;
-        }
-        if(!sat.init(name, &satLink)) return 1;
-        static std::string bridgeText; // the bridge's log lines, to the console and to the viewer
-        sat.setOtherTextCallback([](char c) {
-            if(c == '\n') {
-                if(!bridgeText.empty()) { Serial.printf("[bridge] %s\n", bridgeText.c_str()); wsBroadcast("LOG " + bridgeText); }
-                bridgeText.clear();
-            } else if(c != '\r') bridgeText += c;
-        });
-        protocol = &sat;
-    } else {
-        if(getenv("BBR_UDP_IF") != nullptr) udp.setInterface(getenv("BBR_UDP_IF"));
-        if(!udp.init(name)) return 1;
-        protocol = &udp;
-    }
+    // A SatBridge's log lines go to the console and to the viewer
+    protocol = createTransport(transport, name, false, [](const std::string& line) {
+        Serial.printf("[bridge] %s\n", line.c_str());
+        wsBroadcast("LOG " + line);
+    });
+    if(protocol == nullptr) return 1;
     if(!wsListen(wsPort)) return 1;
 
     Receiver* rx = protocol->createReceiver();
     simbridge::setupInputs(rx);
     // Pairing and mixes (also those a remote sets) survive a restart; the protocol saves them when they change.
-    useFileStorage(*protocol, std::string("udp_simbridge_") + name + "_state.bin");
+    useFileStorage(*protocol, std::string("monaco_simbridge_") + name + "_" + transportKey(transport) + "_state.bin");
     protocol->restore();
 
     rx->setDataReceivedCallback([](const NodeAddr&, uint8_t, const void* data, uint8_t len) {
@@ -277,7 +260,7 @@ int main(int argc, char** argv) {
     });
 
     Serial.printf("SimBridge ready (%s): pair your remote with \"%s\", connect the simulation to ws://localhost:%u\n",
-                  satDevice ? satDevice : "UDP", name, wsPort);
+                  transportDescription(transport, protocol).c_str(), name, wsPort);
     while(true) {
         protocol->step();
         wsStep();

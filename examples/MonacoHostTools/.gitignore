@@ -1,9 +1,9 @@
 build/
-udp_rx
-udp_tx
-udp_simbridge
-sat_rx
+monaco_rx
+monaco_tx
+monaco_simbridge
 *_state.bin
 *_state.bin.tmp
 *_pairing.bin
 *.par
+ble_id_*.bin

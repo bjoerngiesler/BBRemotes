@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>BBRemotes viewer</title>
 <!--
-  Shows what the remotes send, live: connects to udp_simbridge's WebSocket (default ws://localhost:7702,
+  Shows what the remotes send, live: connects to monaco_simbridge's WebSocket (default ws://localhost:7702,
   or ?ws=ws://host:port) and visualizes its lines:
     AX L|R <axis>=<value> ...   raw axes of each control packet from the left (primary) / right remote
     BBR <input>=<value> ...     the receiver's inputs after mixing
@@ -354,7 +354,7 @@ function connect() {
   try { ws = new WebSocket(wsUrl); } catch(e) { setConn(false, "invalid address"); return; }
   ws.onopen = () => { setConn(true, "connected"); log(`Connected to ${wsUrl}`); };
   ws.onmessage = e => { for(const l of String(e.data).split("\n")) if(l) handleLine(l.trim()); };
-  ws.onclose = () => { setConn(false, "not connected -- is udp_simbridge running? retrying…"); setTimeout(connect, 2000); };
+  ws.onclose = () => { setConn(false, "not connected -- is monaco_simbridge running? retrying…"); setTimeout(connect, 2000); };
 }
 function setConn(live, text) { $("conn").classList.toggle("live", live); $("connText").textContent = text; }
 

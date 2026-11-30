@@ -16,20 +16,20 @@ The models folder is `~/Library/Application Support/Bavarian Builders/BBRTransmi
 - **Linux (Fedora):** `sudo dnf install SDL3-devel gcc-c++ make`, then `make`. Other distributions: the SDL3 development package and a C++17 compiler.
 - **Bazzite (ROG Ally, Steam Deck):** see below.
 
-`make check` runs a headless end-to-end test against `examples/HostUDP/udp_rx` over loopback.
+`make check` runs a headless end-to-end test against `examples/MonacoHostTools/monaco_rx` over loopback.
 
 ## Run
 
 ```
 ./bbr_transmitter                       # as chosen in the settings (default: UDP on the LAN)
-./bbr_transmitter --loopback            # UDP on this computer only, e.g. with udp_rx for testing
+./bbr_transmitter --loopback            # UDP on this computer only, e.g. with monaco_rx for testing
 ./bbr_transmitter --sat /dev/cu.usbmodem2101   # ESP-NOW droids through a SatBridge (also in the settings)
 ./bbr_transmitter --windowed            # in a window (default: full screen, except on macOS)
 ```
 
 **Network or SatBridge:** over the network (UDP), the droid must be on the same Wi-Fi as the handheld. A **SatBridge** -- a small ESP32 board (e.g. Seeed XIAO ESP32-S3/C3) running `examples/SatBridge`, plugged into the handheld's USB -- brings ESP-NOW to it instead: the range of the Monaco remotes, no network needed, and it reaches every ESP-NOW droid. Choose in the settings, tab "Connection" (saved). The pairing is kept per transport, so after a restart the droid is still paired.
 
-Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5); `--model <file>` shows that model (without saving the choice), `--settings connection|mappings|parameters|display` opens the settings window on that tab. `--config-test` (headless, with `--pair`) changes a mapping and some parameters on the droid, checks the read-back and restores them -- `make check` runs it against `udp_rx`, whose example parameters cover every type.
+Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5); `--model <file>` shows that model (without saving the choice), `--settings connection|mappings|parameters|display` opens the settings window on that tab. `--config-test` (headless, with `--pair`) changes a mapping and some parameters on the droid, checks the read-back and restores them -- `make check` runs it against `monaco_rx`, whose example parameters cover every type.
 
 ## On a handheld with Bazzite
 
@@ -87,9 +87,9 @@ While it is open, the gamepad steers the menu and the droid gets neutral values.
 ## Trying it out without a droid
 
 ```
-cd ../../examples/HostUDP && make
-./udp_rx MyDroid                            # terminal 1: a receiver on this computer
+cd ../../examples/MonacoHostTools && make
+./monaco_rx MyDroid                            # terminal 1: a receiver on this computer
 ../../apps/Transmitter/bbr_transmitter --loopback   # terminal 2: View/C -> Connection -> search -> pair MyDroid
 ```
 
-Or watch it in the remote viewer: `BBR_UDP_IF=127.0.0.1 ./udp_simbridge`, open `viewer.html`, and pair the transmitter (`--loopback`) with "SimBridge" -- it shows up as the left remote.
+Or watch it in the remote viewer: `./monaco_simbridge --loopback`, open `viewer.html`, and pair the transmitter (`--loopback`) with "SimBridge" -- it shows up as the left remote.

@@ -1,0 +1,116 @@
+// Transport choice shared by the Monaco host tools: UDP (default), a SatBridge on a serial port, or Bluetooth LE.
+//
+//   --udp              UDP (default); --loopback / --lan / --if <ip> pick the interface, --port <n> the local port
+//   --sat <device>     through a SatBridge (examples/SatBridge) on that serial port; peers see the bridge's address
+//   --ble              Bluetooth LE (Monaco over BLE)
+//
+// The environment variables of the earlier HostUDP tools still work: BBR_UDP_IF=<ip>, BBR_UDP_LAN=1, BBR_UDP_PORT=<n>.
+#pragma once
+
+#include <LibBBRemotes.h>
+#include <cstdlib>
+#include <functional>
+#include <cstdio>
+#include <ctime>
+#include <unistd.h>
+#include <cstring>
+#include <string>
+#include <vector>
+
+struct TransportOptions {
+    enum Type { UDP, SAT, BLE } type = UDP;
+    std::string satDevice;
+    std::string udpInterface;      // empty: as the tool's default (loopback or LAN)
+    bool udpLan = false;
+    uint16_t udpPort = 0;          // 0: default (7710 or the next free one)
+};
+
+//! Takes the transport options out of argv; the rest (positional arguments, tool options) stays in `rest`.
+//! Returns false (after printing why) for a bad option.
+inline bool parseTransportOptions(int argc, char** argv, TransportOptions& o, std::vector<std::string>& rest) {
+    if(getenv("BBR_UDP_IF") != nullptr) o.udpInterface = getenv("BBR_UDP_IF");
+    if(getenv("BBR_UDP_LAN") != nullptr) o.udpLan = true;
+    if(getenv("BBR_UDP_PORT") != nullptr) o.udpPort = atoi(getenv("BBR_UDP_PORT"));
+    for(int i = 1; i < argc; i++) {
+        std::string a = argv[i];
+        auto value = [&](std::string& v) {
+            if(i + 1 >= argc) { Serial.printf("%s needs a value\n", a.c_str()); return false; }
+            v = argv[++i];
+            return true;
+        };
+        std::string v;
+        if(a == "--udp") o.type = TransportOptions::UDP;
+        else if(a == "--ble") o.type = TransportOptions::BLE;
+        else if(a == "--sat") { if(!value(o.satDevice)) return false; o.type = TransportOptions::SAT; }
+        else if(a == "--loopback") o.udpInterface = "127.0.0.1";
+        else if(a == "--lan") o.udpLan = true;
+        else if(a == "--if") { if(!value(o.udpInterface)) return false; }
+        else if(a == "--port") { if(!value(v)) return false; o.udpPort = atoi(v.c_str()); }
+        else rest.push_back(a);
+    }
+    return true;
+}
+
+//! Short name for file names and messages: "udp", "sat", "ble".
+inline const char* transportKey(const TransportOptions& o) {
+    return o.type == TransportOptions::SAT ? "sat" : o.type == TransportOptions::BLE ? "ble" : "udp";
+}
+
+//! Creates and initializes the protocol. `udpLoopbackDefault`: without --lan / --if, UDP stays on this computer
+//! (no network or macOS "Local Network" permission needed). Returns nullptr (after printing why) on failure.
+//! A SatBridge's own log lines go to `bridgeText` line by line, if given.
+static unsigned int seedForId = (unsigned int)time(nullptr) ^ (unsigned int)getpid();
+
+inline bb::rmt::MProtocol* createTransport(const TransportOptions& o, const std::string& name, bool udpLoopbackDefault,
+                                           std::function<void(const std::string&)> bridgeText = nullptr) {
+    using namespace bb::rmt;
+    if(o.type == TransportOptions::SAT) {
+        static HardwareSerial link;
+        if(!link.openDevice(o.satDevice.c_str())) { Serial.printf("Could not open %s\n", o.satDevice.c_str()); return nullptr; }
+        MSatProtocol* sat = new MSatProtocol;
+        if(!sat->init(name, &link)) { delete sat; return nullptr; }
+        static std::string line;
+        static std::function<void(const std::string&)> cb;
+        cb = bridgeText != nullptr ? bridgeText : [](const std::string& l) { Serial.printf("[bridge] %s\n", l.c_str()); };
+        sat->setOtherTextCallback([](char c) {
+            if(c == '\n') { if(!line.empty()) cb(line); line.clear(); }
+            else if(c != '\r') line += c;
+        });
+        return sat;
+    }
+    if(o.type == TransportOptions::BLE) {
+#if BBR_HAS_MONACO_BLE
+        MBLEProtocol* ble = new MBLEProtocol;
+        // The node ID peers pair with: created once per name, kept in ble_id_<name>.bin
+        std::string idFile = "ble_id_" + name + ".bin";
+        NodeAddr id = {};
+        if(FILE* f = fopen(idFile.c_str(), "rb")) { if(fread(id.byte, 1, 6, f) != 6) id = NodeAddr(); fclose(f); }
+        if(id.isZero()) {
+            uint8_t b[6];
+            for(auto& x: b) x = uint8_t(rand_r(&seedForId) >> 8);
+            b[0] = (b[0] & 0xfc) | 0x02;   // locally administered, unicast: can't clash with a real address
+            id.fromMACAddress(b);
+            if(FILE* f = fopen(idFile.c_str(), "wb")) { fwrite(id.byte, 1, 6, f); fclose(f); }
+        }
+        ble->setNodeId(id);
+        if(!ble->init(name)) { delete ble; return nullptr; }
+        return ble;
+#else
+        Serial.printf("Bluetooth LE is not available on this platform yet\n");
+        return nullptr;
+#endif
+    }
+    MUDPProtocol* udp = new MUDPProtocol;
+    if(!o.udpInterface.empty()) udp->setInterface(o.udpInterface.c_str());
+    else if(udpLoopbackDefault && !o.udpLan) udp->setInterface("127.0.0.1");
+    if(o.udpPort != 0) udp->setLocalPort(o.udpPort);
+    if(!udp->init(name)) { delete udp; return nullptr; }
+    return udp;
+}
+
+//! Where the transport is, for "ready" messages.
+inline std::string transportDescription(const TransportOptions& o, bb::rmt::MProtocol* p) {
+    if(o.type == TransportOptions::SAT) return "SatBridge on " + o.satDevice;
+    if(o.type == TransportOptions::BLE) return "Bluetooth LE";
+    return "UDP " + ((bb::rmt::MUDPProtocol*)p)->localAddress().toString();
+}

@@ -7,6 +7,7 @@
 #if BBR_HAS_ESPNOW
 #include "MCS/ESP/BBRMESPProtocol.h"
 #endif
+#include "MCS/BLE/BBRMBLEProtocol.h"
 #if BBR_HAS_BLE
 #include "CommercialBLE/DroidDepot/BBRDroidDepotProtocol.h"
 #include "CommercialBLE/Sphero/BBRSpheroProtocol.h"
@@ -118,8 +119,13 @@ Protocol* ProtocolFactory::getOrCreateProtocol(ProtocolType type) {
 #endif
 
     case MONACO_BLE:
-        printf("Error creating Protocol: MONACO_BLE not yet implemented\n");
+#if BBR_HAS_MONACO_BLE
+        proto = new MBLEProtocol;
+        break;
+#else
+        printf("Error creating Protocol: Target does not support BLE\n");
         return nullptr;
+#endif
         
     case SPEKTRUM_DSSS:
         printf("Error creating Protocol: SPEKTRUM_DSSS protocol not yet implemented\n");

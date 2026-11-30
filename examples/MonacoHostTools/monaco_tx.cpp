@@ -1,32 +1,35 @@
 /*
-  udp_tx -- a Monaco transmitter over UDP that runs on a PC (see README.md)
+  monaco_tx -- a Monaco transmitter on a PC, over UDP, a SatBridge, or Bluetooth LE (see README.md)
 
   Discovers receivers, pairs with the one named on the command line (or the first one found), and
   sends a slow sine on axis 1 (vel) and a cosine on axis 0 (turn) at the default 25 Hz. Prints the
   telemetry the receiver sends back.
 
-    ./udp_tx [receiver-name] [seconds]     defaults: first receiver found, run forever
+    ./monaco_tx [transport options] [receiver-name] [seconds]     defaults: UDP on this computer, first receiver found, run forever
+
+  Transport options: see Transport.h (--udp, --lan, --if <ip>, --port <n>, --sat <device>, --ble).
 
   BBR_UNPAIRED=1 makes it an intruder for tests: it discovers the receiver but does not pair, then sends
   control packets (full deflection) and tries to change a mix. A receiver must ignore all of it.
+  BBR_INVERT_VEL=1 (test): after pairing, inverts the receiver's "vel" mix (input 1).
 */
 #include <LibBBRemotes.h>
+#include "Transport.h"
 
 using namespace bb::rmt;
 
 static unsigned long telemetryPackets = 0;
 
 int main(int argc, char** argv) {
-    std::string target = argc > 1 ? argv[1] : "";
-    float seconds = argc > 2 ? atof(argv[2]) : 0;
+    TransportOptions transport;
+    std::vector<std::string> args;
+    if(!parseTransportOptions(argc, argv, transport, args)) return 1;
+    std::string target = args.size() > 0 ? args[0] : "";
+    float seconds = args.size() > 1 ? atof(args[1].c_str()) : 0;
 
-    MUDPProtocol protocol;
-    // Loopback by default: works on one computer without network or macOS "Local Network" permission.
-    // BBR_UDP_LAN=1 uses the LAN instead (e.g. to talk to an ESP32); BBR_UDP_IF=<ip> picks the interface.
-    if(getenv("BBR_UDP_IF") != nullptr) protocol.setInterface(getenv("BBR_UDP_IF"));
-    else if(getenv("BBR_UDP_LAN") == nullptr) protocol.setInterface("127.0.0.1");
-    if(getenv("BBR_UDP_PORT") != nullptr) protocol.setLocalPort(atoi(getenv("BBR_UDP_PORT"))); // e.g. fixed ports in tests
-    if(!protocol.init("HostTx")) return 1;
+    MProtocol* proto = createTransport(transport, "HostTx", true);
+    if(proto == nullptr) return 1;
+    MProtocol& protocol = *proto;
     Transmitter* tx = protocol.createTransmitter();
     // Monaco transmitters have fixed axes 0..18 (addAxis() would append after them); name the first two.
     const AxisID horAxis = 0, verAxis = 1;
@@ -79,7 +82,7 @@ int main(int argc, char** argv) {
         NodeDescription d = *found;
         if(protocol.pairWith(d)) Serial.printf("TX paired with \"%s\"\n", std::string(d.name).c_str());
     }
-    if(getenv("BBR_INVERT_VEL") != nullptr) { // test: change a mix on the receiver (input 1 = "vel" on udp_rx)
+    if(getenv("BBR_INVERT_VEL") != nullptr) { // test: change a mix on the receiver (input 1 = "vel" on monaco_rx)
         const NodeDescription& d = protocol.pairedNodes()[0];
         protocol.mixManager(d.addr).setMix(1, AxisMix(1, INTERP_LIN_CENTERED_INV));
         Serial.printf("TX inverting vel on \"%s\": %s\n", std::string(d.name).c_str(), protocol.sendMixes(d) ? "ok" : "failed");
