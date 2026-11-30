@@ -115,17 +115,20 @@ bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan,
 	// Play with energy detect, and possibly auto-channel association
 	// Play with transmit power (PL)
 
-	// MAC mode: 0 is Digi mode w/ACKs, 1 802.15.4 no ACKS, 2 802.15.4 with ACKS, 3 is Digi mode no ACKS
-	// We probably want Digi mode with ACKs; FIXME.
-	retval = sendStringAndWaitForResponse("ATMM=3");
+	// MAC mode: 0 is Digi mode w/ACKs, 1 802.15.4 no ACKS, 2 802.15.4 with ACKS, 3 is Digi mode no ACKS.
+	// 0: the receiver acknowledges each unicast, the MAC retries up to 3 times if the acknowledgement is missing,
+	// and filters the duplicates a lost acknowledgement causes. (Was 3: every packet went out once, 2-23 % were
+	// lost.) Nodes with different MM don't understand each other: every XBee node needs this library version.
+	retval = sendStringAndWaitForResponse("ATMM=0");
 	if(retval != "OK") {
-		printf("MM=3 response: %s\n", retval.c_str());
+		printf("MM=0 response: %s\n", retval.c_str());
 	}
 
-
-	retval = sendStringAndWaitForResponse("ATRR");
+	// No extra retry rounds (RR) on top of the MAC's: if a receiver is gone, frames would pile up in the XBee and
+	// the latency grow -- for control data only the newest state matters. Config requests retry by themselves.
+	retval = sendStringAndWaitForResponse("ATRR=0");
 	if(retval != "OK") {
-		printf("RR response: %s\n", retval.c_str());
+		printf("RR=0 response: %s\n", retval.c_str());
 	}
 
 	if(setConnectionInfo(chan, pan, true) != true) {
@@ -443,7 +446,8 @@ bool MXBProtocol::transmitRawBroadcast(const MPacket& packet) {
 
 bool MXBProtocol::transmitRaw(const NodeAddr& dest, const MPacket& packet) {
 	uint8_t buf[11+sizeof(packet)];
-	bool ack = false;
+	// Unicasts with acknowledgement (MAC retries, see MM in init()); broadcasts can't be acknowledged.
+	bool ack = !(dest.addrHi() == 0 && dest.addrLo() == 0xffff);
 
 	buf[0] = 0x0;  // transmit request - 64bit frame. This is deprecated.
 	buf[1] = 0x0;  // no response frame
