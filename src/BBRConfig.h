@@ -34,6 +34,16 @@
 #  endif
 #endif
 
+//! Monaco over Bluetooth LE: on ESP32s with BLE (NimBLE), and in host builds (CoreBluetooth on macOS, BlueZ on
+//! Linux; without a backend, MBLEProtocol::init() fails).
+#if !defined(BBR_HAS_MONACO_BLE)
+#  if BBR_HAS_BLE || defined(BBR_HOST)
+#    define BBR_HAS_MONACO_BLE 1
+#  else
+#    define BBR_HAS_MONACO_BLE 0
+#  endif
+#endif
+
 //! UDP transport (Monaco over UDP/IP). Uses BSD sockets: lwIP on the ESP32 (needs a WiFi network
 //! connection), the operating system on a PC (host builds, see host/).
 #if !defined(BBR_HAS_UDP)

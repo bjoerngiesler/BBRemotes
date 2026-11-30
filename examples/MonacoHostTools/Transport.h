@@ -74,7 +74,7 @@ inline bb::rmt::MProtocol* createTransport(const TransportOptions& o, const std:
         return sat;
     }
     if(o.type == TransportOptions::BLE) {
-#if BBR_HAS_BLE
+#if BBR_HAS_MONACO_BLE
         MBLEProtocol* ble = new MBLEProtocol;
         if(!ble->init(name)) { delete ble; return nullptr; }
         return ble;

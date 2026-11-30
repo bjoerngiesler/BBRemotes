@@ -119,7 +119,7 @@ Protocol* ProtocolFactory::getOrCreateProtocol(ProtocolType type) {
 #endif
 
     case MONACO_BLE:
-#if BBR_HAS_BLE
+#if BBR_HAS_MONACO_BLE
         proto = new MBLEProtocol;
         break;
 #else
