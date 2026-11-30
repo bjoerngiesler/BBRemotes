@@ -205,7 +205,7 @@ static int runHeadless(const AppOptions& o) {
     link.start(o.link);
     unsigned long start = millis();
     // A Monaco remote as the bridge first has to set up its radio (an XBee takes several seconds)
-    unsigned long wait = o.link.satCommand.empty() ? 3000 : 20000;
+    unsigned long wait = o.link.satCommand.empty() ? 3000 : 35000;
     while(!link.status().ready && link.status().error.empty() && millis() - start < wait) delay(10);
     if(!link.status().ready) { fprintf(stderr, "Link failed: %s\n", link.status().error.c_str()); link.stop(); return 1; }
     printf("Transmitter ready on %s\n", link.status().transport.c_str());

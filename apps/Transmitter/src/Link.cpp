@@ -187,7 +187,7 @@ bool Link::setupProtocol() {
                 std::lock_guard<std::mutex> l(mutex_);
                 status_.transport = "Starting the bridge on " + options_.satDevice + "...";
             }
-            bool ok = MSatProtocol::startRemoteBridge(&satLink_, options_.satCommand, 10,
+            bool ok = MSatProtocol::startRemoteBridge(&satLink_, options_.satCommand, 30,
                                                       [](const std::string& line) { ::printf("[bridge] %s\n", line.c_str()); });
             if(!ok) {
                 std::lock_guard<std::mutex> l(mutex_);
@@ -198,6 +198,12 @@ bool Link::setupProtocol() {
         }
         MSatProtocol* sat = new MSatProtocol;
         if(!sat->init(options_.name, &satLink_)) { delete sat; return false; }
+        // The bridge's own text (status and timing lines of a remote as the bridge) goes to the log
+        sat->setOtherTextCallback([](char c) {
+            static std::string line;
+            if(c == '\n') { if(!line.empty()) ::printf("[bridge] %s\n", line.c_str()); line.clear(); }
+            else if(c != '\r' && line.size() < 300) line += c;
+        });
         protocol_ = sat;
         std::lock_guard<std::mutex> l(mutex_);
         status_.transport = "SatBridge " + options_.satDevice;

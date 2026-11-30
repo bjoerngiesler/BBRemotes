@@ -78,8 +78,9 @@ bool MSatProtocol::startRemoteBridge(Stream* serial, const std::string& command,
     if(serial == nullptr) return false;
     std::string line, cmd = command + "\r\n";
     unsigned long start = millis(), lastSent = 0;
+    bool received = false;   // the remote took the command (echoed it, or is setting up the radio): don't repeat it
     while(millis() - start < (unsigned long)(timeoutSeconds * 1000)) {
-        if(lastSent == 0 || millis() - lastSent > 1000) {
+        if(!received && (lastSent == 0 || millis() - lastSent > 1000)) {
             serial->write((const uint8_t*)cmd.data(), cmd.size());
             lastSent = millis();
         }
@@ -90,6 +91,7 @@ bool MSatProtocol::startRemoteBridge(Stream* serial, const std::string& command,
             if(log != nullptr) log(line);
             // NewRemote: "Sat Bridge mode: ..." when it starts, "SatBridge: ..." every 5 s while it runs
             bool confirmed = line.find("Sat Bridge mode") != std::string::npos || line.find("SatBridge:") != std::string::npos;
+            if(line.find("satbridge") != std::string::npos || line.find("Setting up") != std::string::npos) received = true;
             line.clear();
             if(confirmed) return true;
         }

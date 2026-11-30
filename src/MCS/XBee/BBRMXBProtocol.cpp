@@ -447,7 +447,13 @@ bool MXBProtocol::transmitRawBroadcast(const MPacket& packet) {
 bool MXBProtocol::transmitRaw(const NodeAddr& dest, const MPacket& packet) {
 	uint8_t buf[11+sizeof(packet)];
 	// Unicasts with acknowledgement (MAC retries, see MM in init()); broadcasts can't be acknowledged.
-	bool ack = !(dest.addrHi() == 0 && dest.addrLo() == 0xffff);
+	// Telemetry (state packets) goes out without: with acknowledged traffic in both directions -- control packets
+	// one way, telemetry back -- the acknowledged exchanges fail often enough that the control stream lost 2-3
+	// packets in a row several times a second (gaps of 100-200 ms at 10 Hz telemetry, stalls of seconds at
+	// 25 Hz; more retries, RR=2, made it worse). Without ACKs on the telemetry the control stream stays at 25
+	// packets/s with gaps under ~100 ms even at 25 Hz telemetry. Telemetry is a periodic state, the newest
+	// value counts: an occasional lost packet doesn't matter.
+	bool ack = !(dest.addrHi() == 0 && dest.addrLo() == 0xffff) && packet.type != MPacket::PACKET_TYPE_STATE;
 
 	buf[0] = 0x0;  // transmit request - 64bit frame. This is deprecated.
 	buf[1] = 0x0;  // no response frame
