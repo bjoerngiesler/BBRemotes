@@ -10,6 +10,7 @@ using namespace bb::rmt;
 
 BLEProtocol::BLEProtocol() {
     pBLEScan_ = nullptr;
+    myDevice_ = nullptr;
     pRemoteCharacteristic_ = nullptr;
     pClient_ = nullptr;
     connected_ = false;
@@ -37,6 +38,7 @@ void BLEProtocol::deinit() {
 	}
 
     pClient_ = nullptr;
+    myDevice_ = nullptr;
     pBLEScan_ = nullptr;
     connected_ = false;
     NimBLEDevice::deinit(true);

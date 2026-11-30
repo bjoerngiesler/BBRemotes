@@ -27,6 +27,7 @@ static const std::string EMPTY("");
 
 DroidDepotProtocol::DroidDepotProtocol() {
     pBLEScan_ = nullptr;
+    myDevice_ = nullptr;
     pCharacteristic_ = nullptr;
 }
 

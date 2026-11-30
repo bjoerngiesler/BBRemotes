@@ -50,6 +50,7 @@ protected:
     NimBLEClient* client();
 
     NimBLEScan* pBLEScan_;
+    const NimBLEAdvertisedDevice* myDevice_;
     NimBLERemoteCharacteristic* pRemoteCharacteristic_;
 
     NimBLEClient* pClient_;
