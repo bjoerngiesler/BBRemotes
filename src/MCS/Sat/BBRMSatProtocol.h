@@ -39,6 +39,15 @@ public:
 
     virtual void printInfo() override;
 
+    /**
+     * For a Monaco remote as the bridge (NewRemote): sends `command` (e.g. "rss satbridge ble 3") until the remote
+     * confirms bridge mode, or says it already is in it -- once a second, so a remote that is still booting (e.g.
+     * just powered through this USB port) gets it too. Call before init(). Returns false if no confirmation came
+     * within `timeoutSeconds`. Text the remote prints meanwhile goes to `log`, line by line, if given.
+     */
+    static bool startRemoteBridge(Stream* serial, const std::string& command, float timeoutSeconds = 10,
+                                  std::function<void(const std::string&)> log = nullptr);
+
     //! Text the other end sends outside Sat lines (e.g. a SatBridge's log), byte by byte -- for diagnostics.
     void setOtherTextCallback(std::function<void(char)> cb) { otherTextCB_ = cb; }
 

@@ -77,12 +77,13 @@ inline bb::rmt::MProtocol* createTransport(const TransportOptions& o, const std:
             Serial.printf("Could not open %s: %s\n", o.satDevice.c_str(), strerror(errno));
             return nullptr;
         }
-        if(!o.satRadio.empty()) { // a Monaco remote as the bridge: switch it into bridge mode, give it a moment
+        if(!o.satRadio.empty()) { // a Monaco remote as the bridge: switch it into bridge mode (it may still be booting)
             std::string cmd = "rss satbridge " + o.satRadio + (o.satChannel > 0 ? " " + std::to_string(o.satChannel) : "");
-            Serial.printf("Sent to the bridge: %s\n", cmd.c_str());
-            cmd += "\r\n";
-            link.write((const uint8_t*)cmd.data(), cmd.size());
-            delay(500);
+            Serial.printf("Sending to the bridge: %s\n", cmd.c_str());
+            if(!MSatProtocol::startRemoteBridge(&link, cmd, 10, [](const std::string& l) { Serial.printf("[bridge] %s\n", l.c_str()); })) {
+                Serial.printf("The remote on %s didn't confirm bridge mode\n", o.satDevice.c_str());
+                return nullptr;
+            }
         }
         MSatProtocol* sat = new MSatProtocol;
         if(!sat->init(name, &link)) { delete sat; return nullptr; }

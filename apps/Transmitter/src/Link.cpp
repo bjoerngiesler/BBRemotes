@@ -178,11 +178,20 @@ bool Link::setupProtocol() {
             return false;
         }
         if(!options_.satCommand.empty()) {
-            // A Monaco remote as the bridge: switch it into bridge mode with its radio, then give it a moment
-            std::string cmd = options_.satCommand + "\r\n";
-            satLink_.write((const uint8_t*)cmd.data(), cmd.size());
-            ::printf("Sent to the bridge: %s\n", options_.satCommand.c_str());
-            delay(500);
+            // A Monaco remote as the bridge: switch it into bridge mode with its radio (it may still be booting)
+            ::printf("Sending to the bridge: %s\n", options_.satCommand.c_str());
+            {
+                std::lock_guard<std::mutex> l(mutex_);
+                status_.transport = "Starting the bridge on " + options_.satDevice + "...";
+            }
+            bool ok = MSatProtocol::startRemoteBridge(&satLink_, options_.satCommand, 10,
+                                                      [](const std::string& line) { ::printf("[bridge] %s\n", line.c_str()); });
+            if(!ok) {
+                std::lock_guard<std::mutex> l(mutex_);
+                status_.error = "The remote on " + options_.satDevice + " didn't confirm bridge mode";
+                ::printf("%s\n", status_.error.c_str());
+                return false;
+            }
         }
         MSatProtocol* sat = new MSatProtocol;
         if(!sat->init(options_.name, &satLink_)) { delete sat; return false; }

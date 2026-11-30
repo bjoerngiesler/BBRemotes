@@ -73,6 +73,31 @@ bool MSatProtocol::transmitRawBroadcast(const MPacket& packet) {
     return transmitRaw(SAT_BROADCAST_ADDR, packet);
 }
 
+bool MSatProtocol::startRemoteBridge(Stream* serial, const std::string& command, float timeoutSeconds,
+                                     std::function<void(const std::string&)> log) {
+    if(serial == nullptr) return false;
+    std::string line, cmd = command + "\r\n";
+    unsigned long start = millis(), lastSent = 0;
+    while(millis() - start < (unsigned long)(timeoutSeconds * 1000)) {
+        if(lastSent == 0 || millis() - lastSent > 1000) {
+            serial->write((const uint8_t*)cmd.data(), cmd.size());
+            lastSent = millis();
+        }
+        while(serial->available()) {
+            char c = serial->read();
+            if(c != '\n' && c != '\r') { if(line.size() < 300) line += c; continue; }
+            if(line.empty()) continue;
+            if(log != nullptr) log(line);
+            // NewRemote: "Sat Bridge mode: ..." when it starts, "SatBridge: ..." every 5 s while it runs
+            bool confirmed = line.find("Sat Bridge mode") != std::string::npos || line.find("SatBridge:") != std::string::npos;
+            line.clear();
+            if(confirmed) return true;
+        }
+        delay(10);
+    }
+    return false;
+}
+
 void MSatProtocol::printInfo() {
 
 }
