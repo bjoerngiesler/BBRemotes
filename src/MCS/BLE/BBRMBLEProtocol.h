@@ -39,7 +39,7 @@ public:
     //! A link that has neither a paired nor a discovered node behind it is closed after this long.
     static const unsigned long IDLE_LINK_TIMEOUT_MS = 15000;
     //! How long pairing waits for a connection to a discovered node.
-    static const unsigned long CONNECT_TIMEOUT_MS = 10000;
+    static const unsigned long CONNECT_TIMEOUT_MS = 30000;   // a peer may want Bluetooth pairing confirmed first
 
     //! `backend` nullptr: the platform's (createPlatformMBLEBackend()). The protocol owns it.
     MBLEProtocol(MBLEBackend* backend = nullptr);

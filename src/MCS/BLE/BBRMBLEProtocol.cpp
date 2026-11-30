@@ -12,7 +12,7 @@ using namespace bb::rmt;
 
 static const unsigned long SIGHTING_VALID_MS = 30000;    // a seen address is tried for this long
 static const unsigned long SIGHTING_FRESH_MS = 10000;    // younger: no need to scan for the node
-static const unsigned long CONNECT_GIVE_UP_MS = 10000;   // if the backend never reports back
+static const unsigned long CONNECT_GIVE_UP_MS = 30000;   // if the backend never reports back
 static const unsigned long SCAN_RESTART_MS = 10000;      // light scans restart, so changed adverts are seen again
 
 MBLEProtocol::MBLEProtocol(MBLEBackend* backend) {

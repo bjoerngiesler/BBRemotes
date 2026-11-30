@@ -46,7 +46,8 @@ const char* GATT_CHR_IF = "org.bluez.GattCharacteristic1";
 const char* ADV_IF = "org.bluez.LEAdvertisement1";
 const char* PROPS_IF = "org.freedesktop.DBus.Properties";
 const char* OBJMGR_IF = "org.freedesktop.DBus.ObjectManager";
-const unsigned long CONNECT_TIMEOUT_MS = 8000;
+const unsigned long CONNECT_TIMEOUT_MS = 25000;   // includes time to confirm a pairing on the other device
+const unsigned long SERVICES_RETRY_MS = 1000;
 
 unsigned long nowMS() {
     timespec ts;
@@ -255,8 +256,9 @@ private:
     struct Conn {
         bool central = false;
         std::string devPath;                 // the peer's org.bluez.Device1 object
-        enum Stage { CONNECTING, RESOLVING, HANDSHAKE, READY } stage = CONNECTING;
-        unsigned long startMS = 0;
+        enum Stage { CONNECTING, RESOLVING, HANDSHAKE, WAIT_SERVICES, READY } stage = CONNECTING;
+        unsigned long startMS = 0, retryMS = 0;
+        bool pairingTried = false;
         std::string rxPath, txPath, idPath;  // central: the peer's characteristics
         NodeAddr peer = {};
         bool idKnown = false, ready = false;
@@ -349,6 +351,13 @@ private:
 
     void checkTimeouts() {
         unsigned long now = nowMS();
+        // Peers whose services weren't there yet (pairing under way): look again
+        for(auto& c: conns_) {
+            if(c.second.stage != Conn::WAIT_SERVICES || now < c.second.retryMS) continue;
+            c.second.stage = Conn::HANDSHAKE;
+            sd_bus_call_method_async(bus_, nullptr, BLUEZ, "/", OBJMGR_IF, "GetManagedObjects", onObjects,
+                                     new Cookie{this, c.first}, "");
+        }
         std::vector<int> late;
         for(auto& c: conns_) if(c.second.central && !c.second.ready && now - c.second.startMS > CONNECT_TIMEOUT_MS) late.push_back(c.first);
         for(int id: late) fail(id, "the time limit (no answer)");
@@ -586,6 +595,21 @@ private:
             sd_bus_message_exit_container(m);
         }
         sd_bus_message_exit_container(m);
+        if((c.rxPath.empty() || c.txPath.empty() || c.idPath.empty()) && nowMS() - c.startMS < CONNECT_TIMEOUT_MS - SERVICES_RETRY_MS) {
+            // Not there (yet). A peer that wants Bluetooth pairing first (a Mac does) shows no services until it is
+            // done: pair from here -- BlueZ then asks our agent, which confirms without a code; the other side may
+            // still ask its user -- and keep looking.
+            if(!c.pairingTried) {
+                c.pairingTried = true;
+                ::printf("BLE: %s shows no Monaco service (%u services): pairing, confirm on the other device if it asks\n",
+                         c.devPath.c_str(), (unsigned)services.size());
+                sd_bus_call_method_async(self->bus_, nullptr, BLUEZ, c.devPath.c_str(), "org.bluez.Device1", "Pair",
+                                         onPairReply, new Cookie{self, id}, "");
+            }
+            c.stage = Conn::WAIT_SERVICES;
+            c.retryMS = nowMS() + SERVICES_RETRY_MS;
+            return 0;
+        }
         if(c.rxPath.empty() || c.txPath.empty() || c.idPath.empty()) {
             ::printf("BLE: %s offers %u service(s), not the Monaco one:\n", c.devPath.c_str(), (unsigned)services.size());
             for(auto& u: services) ::printf("BLE:   %s\n", u.c_str());
@@ -599,6 +623,14 @@ private:
         sd_bus_call_method_async(self->bus_, nullptr, BLUEZ, c.idPath.c_str(), GATT_CHR_IF, "ReadValue", onIdRead,
                                  new Cookie{self, id}, "a{sv}", 0);
         return 0;
+    }
+
+    static int onPairReply(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        Cookie* ck = (Cookie*)userdata;
+        if(sd_bus_message_is_method_error(m, nullptr)) ::printf("BLE: pairing: %s\n", sd_bus_message_get_error(m)->message);
+        else ::printf("BLE: paired\n");
+        delete ck;
+        return 0;   // checkTimeouts() keeps looking for the services
     }
 
     static int onIdRead(sd_bus_message* m, void* userdata, sd_bus_error*) {
