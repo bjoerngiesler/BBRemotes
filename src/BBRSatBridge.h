@@ -41,11 +41,20 @@ public:
     unsigned long invalidLines() const { return invalid_; }
     unsigned long sendFailures() const { return sendFailures_; }
 
+    /**
+     * Text lines from the serial side that aren't Monaco packets (outside '[' ... ']'), e.g. a console command
+     * such as "rss satbridge ble 3" to switch the bridge to another radio or channel while it is bridging.
+     * Called from step(), with the line without its line end. The callback may end() the bridge.
+     */
+    void setTextLineCallback(std::function<void(const std::string&)> cb) { textLineCB_ = cb; }
+
 protected:
     MProtocol* radio_;
     Stream* serial_;
     SatLineReader reader_;
     bool running_ = false;
+    std::string text_;
+    std::function<void(const std::string&)> textLineCB_;
     unsigned long toSerial_ = 0, toRadio_ = 0, invalid_ = 0, sendFailures_ = 0;
 };
 

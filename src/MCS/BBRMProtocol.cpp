@@ -122,7 +122,11 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 	switch(packet.type) {
 	case MPacket::PACKET_TYPE_CONTROL:
 		if(receiver_ == nullptr) {
-			printf("Got control packet from %s but we are not a receiver.\n", addr.toString().c_str());
+			static unsigned long lastWarning = 0;   // e.g. another node's transmitter, 25 times a second
+			if(lastWarning == 0 || millis() - lastWarning > 5000) {
+				lastWarning = millis() | 1;
+				printf("Got control packets from %s but we are not a receiver.\n", addr.toString().c_str());
+			}
 			return false;
 		}
 		// Only paired transmitters drive us. (Anyone else on the same network or radio channel could otherwise.)

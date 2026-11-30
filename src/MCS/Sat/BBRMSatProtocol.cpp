@@ -33,7 +33,20 @@ bool MSatProtocol::receiveOne(NodeAddr& addr, MPacket& packet) {
         bool complete = reader_.feed(c);
         if(reader_.lastWasOutside() && otherTextCB_ != nullptr) otherTextCB_(c);
         if(complete) {
-            if(deserializeSatLine(reader_.line(), addr, packet)) return true;
+            if(deserializeSatLine(reader_.line(), addr, packet)) {
+                // A bridge forwards packets with their senders' addresses, never the broadcast address: this is our
+                // own line coming back, i.e. the other end echoes (a console, not a bridge in bridge mode).
+                if(addr == SAT_BROADCAST_ADDR) {
+                    static unsigned long lastWarning = 0;
+                    if(lastWarning == 0 || millis() - lastWarning > 5000) {
+                        lastWarning = millis() | 1;
+                        bb::rmt::printf("Sat: the other end sends our own packets back -- is it in bridge mode? (A console "
+                                        "echoes what it gets.)\n");
+                    }
+                    continue;
+                }
+                return true;
+            }
             bb::rmt::printf("Sat: ignoring invalid line\n");
         }
     }
