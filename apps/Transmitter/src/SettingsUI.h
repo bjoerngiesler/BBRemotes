@@ -14,6 +14,8 @@ struct AppPrefs {
     enum Transport { NETWORK, SATBRIDGE, BLUETOOTH };
     int transport = NETWORK;   // NETWORK: UDP; SATBRIDGE: through a SatBridge on satDevice; BLUETOOTH: Monaco over BLE
     std::string satDevice;
+    std::string satRadio;      // empty: a SatBridge board (radio as flashed); else a Monaco remote as the bridge, with
+    int satChannel = 0;        // this radio ("espnow", "xbee", "ble", "udp") and channel (0: its default)
     bool linkChanged = false;
     bool fullscreen = true;    // borderless full screen; F11 / Alt+Enter toggle
     std::string path;          // model file; empty = the built-in D-O, if compiled in

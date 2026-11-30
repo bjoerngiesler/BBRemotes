@@ -158,6 +158,8 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
         else if(k == "fullscreen") m.fullscreen = v == "1";
         else if(k == "transport") m.transport = v == "sat" ? AppPrefs::SATBRIDGE : v == "ble" ? AppPrefs::BLUETOOTH : AppPrefs::NETWORK;
         else if(k == "satDevice") m.satDevice = v;
+        else if(k == "satRadio") m.satRadio = v;
+        else if(k == "satChannel") m.satChannel = atoi(v.c_str());
         else {
             for(int i = 0; i < 2; i++) {
                 if(k == "label.stickTitle" + std::to_string(i)) m.stickTitle[i] = v;
@@ -172,7 +174,8 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
 static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
     f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
-      << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : "udp") << "\nsatDevice=" << m.satDevice << "\n";
+      << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : "udp") << "\nsatDevice=" << m.satDevice
+      << "\nsatRadio=" << m.satRadio << "\nsatChannel=" << m.satChannel << "\n";
     for(int i = 0; i < 2; i++) {
         f << "label.stickTitle" << i << "=" << m.stickTitle[i] << "\nlabel.stickY" << i << "=" << m.stickY[i]
           << "\nlabel.stickX" << i << "=" << m.stickX[i] << "\n";
@@ -557,6 +560,8 @@ int main(int argc, char** argv) {
         LinkOptions lo = opt.link;
         bool sat = prefs.transport == AppPrefs::SATBRIDGE, ble = prefs.transport == AppPrefs::BLUETOOTH;
         lo.satDevice = sat ? prefs.satDevice : "";
+        if(sat && !prefs.satRadio.empty())
+            lo.satCommand = "rss satbridge " + prefs.satRadio + (prefs.satChannel > 0 ? " " + std::to_string(prefs.satChannel) : "");
         lo.ble = ble;
         if(!prefDir.empty()) lo.bleIdFile = prefDir + "ble-id.bin";
         bool loopback = !sat && !ble && lo.udpInterface == "127.0.0.1";  // test setups get their own file

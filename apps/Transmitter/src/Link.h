@@ -28,6 +28,7 @@ struct ControlInput {
 struct LinkOptions {
     std::string name = "Handheld";   // our node name
     std::string satDevice;           // non-empty: Monaco through a SatBridge on this serial port
+    std::string satCommand;          // sent to the bridge first, e.g. "rss satbridge espnow 6" for a Monaco remote
     std::string udpInterface;        // UDP: interface IP ("127.0.0.1" = this computer only); empty = LAN
     bool ble = false;                // Monaco over Bluetooth LE (instead of UDP)
     std::string bleIdFile;           // BLE: our node ID is kept here (droids pair with it); created if missing

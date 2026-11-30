@@ -14,7 +14,7 @@ All three programs take the same options (`Transport.h`):
 | Option | Transport |
 |---|---|
 | `--udp` (default) | Monaco over UDP. `--loopback` (this computer only), `--lan` (the LAN interface), `--if <ip>` (that interface), `--port <n>` (local port; default 7710 or the next free one) |
-| `--sat <device>` | Through a SatBridge (`../SatBridge`, e.g. a XIAO on USB) on that serial port: reaches ESP-NOW remotes and droids. Peers see the bridge's address. The bridge's log lines show up as `[bridge] ...` |
+| `--sat <device>` | Through a SatBridge (`../SatBridge`, e.g. a XIAO on USB) on that serial port: reaches ESP-NOW remotes and droids. Peers see the bridge's address. The bridge's log lines show up as `[bridge] ...`. If the bridge is a Monaco remote: `--sat-bridge espnow\|xbee\|ble\|udp` (and `--sat-channel <n>`) switches it into bridge mode with that radio |
 | `--ble` | Monaco over Bluetooth LE: CoreBluetooth on macOS, BlueZ on Linux. The program keeps its node ID -- the address remotes pair with -- in `ble_id_<name>.bin` |
 
 `monaco_rx` and `monaco_tx` use the loopback interface by default (no network, no macOS permission needed); `monaco_simbridge` uses the LAN, because the remote is a real device. Pairing and mixes are kept per transport in `<program>_<name>_<transport>_state.bin`, so a receiver restarted with the same transport still knows its transmitters.

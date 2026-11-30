@@ -86,7 +86,7 @@ Transmitter --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --
 
 **The bridges:**
 - A Seeed XIAO ESP32-S3 or C3 with `examples/SatBridge` from the BBRemotes repository, flashed with PlatformIO: `pio run -t upload` in that folder.
-- A Monaco remote (left or right) as a bridge is planned, but not available yet.
+- A Monaco remote (left or right), on USB. It needs a NewRemote firmware with bridge mode (the `rss satbridge` command; in the works). The Transmitter switches it into bridge mode itself: choose "Monaco remote, ESP-NOW" (or the radio you need) under "Bridge", and a channel if not the default.
 
 **Serial port permission on the handheld:** the bridge's USB serial port belongs to a group that the user isn't in by default. If the Transmitter says "Could not open ...: Permission denied", fix that once, then log out and in again (on the Steam Deck: restart):
 - Steam Deck (SteamOS), group `uucp`: `sudo usermod -aG uucp deck`. If `sudo` asks for a password nobody has set: set one with `passwd` first.
@@ -97,8 +97,8 @@ Transmitter --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --
   ```
 
 **Steps:**
-1. On the Mac, with bridge 2 plugged in: `./monaco_simbridge --sat /dev/cu.usbmodem...`. `ls /dev/cu.usbmodem*` shows the name.
-2. In the Transmitter: settings, tab Connection, **SatBridge (USB radio)**, pick bridge 1 from the list.
+1. On the Mac, with bridge 2 plugged in: `./monaco_simbridge --sat /dev/cu.usbmodem...`. `ls /dev/cu.usbmodem*` shows the name. If bridge 2 is a Monaco remote, add `--sat-bridge espnow` (and `--sat-channel <n>` for a channel other than the default).
+2. In the Transmitter: settings, tab Connection, **SatBridge (USB radio)**, pick bridge 1 from the list, and under "Bridge" what it is.
 3. Then **Search for droids**, pair, and drive, as above.
 
 ## If something doesn't work

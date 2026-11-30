@@ -2,6 +2,8 @@
 //
 //   --udp              UDP (default); --loopback / --lan / --if <ip> pick the interface, --port <n> the local port
 //   --sat <device>     through a SatBridge (examples/SatBridge) on that serial port; peers see the bridge's address
+//     --sat-bridge <radio> [--sat-channel <n>]   the bridge is a Monaco remote: switch it into bridge mode with this
+//                        radio (espnow, xbee, ble, udp) and channel ("rss satbridge <radio> [<channel>]")
 //   --ble              Bluetooth LE (Monaco over BLE)
 //
 // The environment variables of the earlier HostUDP tools still work: BBR_UDP_IF=<ip>, BBR_UDP_LAN=1, BBR_UDP_PORT=<n>.
@@ -14,12 +16,15 @@
 #include <ctime>
 #include <unistd.h>
 #include <cstring>
+#include <cerrno>
 #include <string>
 #include <vector>
 
 struct TransportOptions {
     enum Type { UDP, SAT, BLE } type = UDP;
     std::string satDevice;
+    std::string satRadio;          // non-empty: the bridge is a Monaco remote, put into bridge mode with this radio
+    int satChannel = 0;            // and channel (0: the radio's default)
     std::string udpInterface;      // empty: as the tool's default (loopback or LAN)
     bool udpLan = false;
     uint16_t udpPort = 0;          // 0: default (7710 or the next free one)
@@ -42,6 +47,8 @@ inline bool parseTransportOptions(int argc, char** argv, TransportOptions& o, st
         if(a == "--udp") o.type = TransportOptions::UDP;
         else if(a == "--ble") o.type = TransportOptions::BLE;
         else if(a == "--sat") { if(!value(o.satDevice)) return false; o.type = TransportOptions::SAT; }
+        else if(a == "--sat-bridge") { if(!value(o.satRadio)) return false; }
+        else if(a == "--sat-channel") { if(!value(v)) return false; o.satChannel = atoi(v.c_str()); }
         else if(a == "--loopback") o.udpInterface = "127.0.0.1";
         else if(a == "--lan") o.udpLan = true;
         else if(a == "--if") { if(!value(o.udpInterface)) return false; }
@@ -66,7 +73,17 @@ inline bb::rmt::MProtocol* createTransport(const TransportOptions& o, const std:
     using namespace bb::rmt;
     if(o.type == TransportOptions::SAT) {
         static HardwareSerial link;
-        if(!link.openDevice(o.satDevice.c_str())) { Serial.printf("Could not open %s\n", o.satDevice.c_str()); return nullptr; }
+        if(!link.openDevice(o.satDevice.c_str())) {
+            Serial.printf("Could not open %s: %s\n", o.satDevice.c_str(), strerror(errno));
+            return nullptr;
+        }
+        if(!o.satRadio.empty()) { // a Monaco remote as the bridge: switch it into bridge mode, give it a moment
+            std::string cmd = "rss satbridge " + o.satRadio + (o.satChannel > 0 ? " " + std::to_string(o.satChannel) : "");
+            Serial.printf("Sent to the bridge: %s\n", cmd.c_str());
+            cmd += "\r\n";
+            link.write((const uint8_t*)cmd.data(), cmd.size());
+            delay(500);
+        }
         MSatProtocol* sat = new MSatProtocol;
         if(!sat->init(name, &link)) { delete sat; return nullptr; }
         static std::string line;

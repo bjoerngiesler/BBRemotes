@@ -177,6 +177,13 @@ bool Link::setupProtocol() {
             fprintf(stderr, "%s\n", status_.error.c_str());
             return false;
         }
+        if(!options_.satCommand.empty()) {
+            // A Monaco remote as the bridge: switch it into bridge mode with its radio, then give it a moment
+            std::string cmd = options_.satCommand + "\r\n";
+            satLink_.write((const uint8_t*)cmd.data(), cmd.size());
+            ::printf("Sent to the bridge: %s\n", options_.satCommand.c_str());
+            delay(500);
+        }
         MSatProtocol* sat = new MSatProtocol;
         if(!sat->init(options_.name, &satLink_)) { delete sat; return false; }
         protocol_ = sat;

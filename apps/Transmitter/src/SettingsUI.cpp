@@ -156,6 +156,28 @@ void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
         }
         ImGui::SameLine();
         if(ImGui::Button("Refresh")) ports = Link::serialPorts();
+        // What the bridge is: a SatBridge board (radio as flashed), or a Monaco remote that we switch into bridge
+        // mode with the radio and channel to use
+        static const char* radios[] = {"", "espnow", "xbee", "ble", "udp"};
+        static const char* radioNames[] = {"SatBridge board", "Monaco remote, ESP-NOW", "Monaco remote, XBee",
+                                           "Monaco remote, Bluetooth LE", "Monaco remote, UDP"};
+        int sel = 0;
+        for(int i = 0; i < 5; i++) if(prefs.satRadio == radios[i]) sel = i;
+        ImGui::SetNextItemWidth(300 * scale);
+        if(ImGui::Combo("Bridge", &sel, radioNames, 5)) {
+            prefs.satRadio = radios[sel];
+            if(!device.empty()) prefs.linkChanged = prefs.changed = true;
+        }
+        if(sel != 0) {
+            ImGui::SameLine();
+            int ch = prefs.satChannel;
+            ImGui::SetNextItemWidth(120 * scale);
+            ImGui::InputInt("Channel", &ch);
+            if(ch < 0) ch = 0;
+            if(ch != prefs.satChannel) prefs.satChannel = ch;
+            if(ImGui::IsItemDeactivatedAfterEdit() && !device.empty()) prefs.linkChanged = prefs.changed = true;
+            ImGui::TextColored(MUTED, "0: the radio's default channel");
+        }
     }
     if((uiTransport != prefs.transport || (useSat && device != prefs.satDevice)) && (!useSat || !device.empty())) {
         prefs.transport = uiTransport;
