@@ -7,9 +7,13 @@
 #include "imgui.h"
 #include <string>
 
-//! Settings saved between runs: display mode and which 3D model the stage shows. The settings window edits them
-//! and sets `changed` (main then applies and saves them) or `openDialog` (main shows the file dialog).
+//! Settings saved between runs: how to reach droids, display mode and which 3D model the stage shows. The settings
+//! window edits them and sets `changed` (main then applies and saves them; `linkChanged`: restarts the link with
+//! the new transport) or `openDialog` (main shows the file dialog).
 struct AppPrefs {
+    bool useSat = false;       // false: UDP over the network; true: through a SatBridge on satDevice
+    std::string satDevice;
+    bool linkChanged = false;
     bool fullscreen = true;    // borderless full screen; F11 / Alt+Enter toggle
     std::string path;          // model file; empty = the built-in D-O, if compiled in
     bool zUp = false;          // the file's up axis is z (common for STL)

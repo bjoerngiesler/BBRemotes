@@ -130,8 +130,44 @@ ImGuiTabItemFlags tabFlags(const char* name) {
     return ImGuiTabItemFlags_SetSelected;
 }
 
-void connectionTab(Link& link, const LinkStatus& st, float scale) {
+// How to reach droids: over the network (UDP), or through a SatBridge -- a small ESP32 board on USB that brings
+// ESP-NOW (or XBee) to the handheld, with the range of the Monaco remotes.
+void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
+    static std::vector<std::string> ports;
+    static bool scanned = false;
+    if(!scanned) { ports = Link::serialPorts(); scanned = true; }
+
+    static int uiSat = -1;           // what the radio buttons show; applied once a device is known
+    if(uiSat < 0) uiSat = prefs.useSat ? 1 : 0;
+    bool useSat = uiSat == 1;
+    std::string device = prefs.satDevice;
+    if(ImGui::RadioButton("Network (Wi-Fi)", !useSat)) useSat = false;
+    ImGui::SameLine();
+    if(ImGui::RadioButton("SatBridge (USB radio)", useSat)) { useSat = true; ports = Link::serialPorts(); }
+    uiSat = useSat ? 1 : 0;
+    if(useSat) {
+        if(device.empty() && !ports.empty()) device = ports[0];
+        auto label = [](const std::string& p) { size_t s = p.rfind('/'); return s == std::string::npos ? p : p.substr(s + 1); };
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 110 * scale);
+        if(ImGui::BeginCombo("##port", device.empty() ? "No USB serial device found" : label(device).c_str())) {
+            for(auto& p: ports) if(ImGui::Selectable(label(p).c_str(), p == device)) device = p;
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        if(ImGui::Button("Refresh")) ports = Link::serialPorts();
+    }
+    if((useSat != prefs.useSat || device != prefs.satDevice) && (!useSat || !device.empty())) {
+        prefs.useSat = useSat;
+        prefs.satDevice = device;
+        prefs.linkChanged = prefs.changed = true;
+    }
+}
+
+void connectionTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
+    transportChoice(st, prefs, scale);
     ImGui::TextColored(MUTED, "%s", st.transport.c_str());
+    if(!st.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "%s", st.error.c_str());
+    ImGui::Separator();
     if(st.paired) {
         ImGui::Text("Paired with %s", st.pairedName.c_str());
         ImGui::SameLine();
@@ -380,7 +416,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
     ImGui::PushFont(font, 16 * scale);
     ImGui::Begin("Settings", open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
     if(ImGui::BeginTabBar("tabs")) {
-        if(ImGui::BeginTabItem("Connection", nullptr, tabFlags("connection"))) { connectionTab(link, st, scale); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Connection", nullptr, tabFlags("connection"))) { connectionTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Display", nullptr, tabFlags("display"))) { displayTab(prefs, scale); ImGui::EndTabItem(); }

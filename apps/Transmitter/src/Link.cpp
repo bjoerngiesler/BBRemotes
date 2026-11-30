@@ -1,4 +1,6 @@
 #include "Link.h"
+#include <glob.h>
+#include <algorithm>
 
 using namespace bb::rmt;
 
@@ -17,6 +19,11 @@ static const char* const AXIS_NAMES[19] = {
 bool Link::start(const LinkOptions& options) {
     options_ = options;
     stop_ = false;
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        status_ = LinkStatus();
+        commands_.clear();
+    }
     thread_ = std::thread([this] { run(); });
     return true;
 }
@@ -58,6 +65,26 @@ void Link::requestParameters() { Command c; c.type = GET_PARAMS; push(c); }
 void Link::requestSetParameter(uint8_t group, uint8_t index, double value) { Command c; c.type = SET_PARAM; c.a = group; c.b = index; c.value = value; push(c); }
 void Link::requestSetStringParameter(uint8_t group, uint8_t index, const std::string& value) { Command c; c.type = SET_STRING_PARAM; c.a = group; c.b = index; c.text = value; push(c); }
 void Link::requestSaveParameters() { Command c; c.type = SAVE_PARAMS; push(c); }
+
+std::vector<std::string> Link::serialPorts() {
+    std::vector<std::string> ports;
+    auto add = [&ports](const char* pattern) {
+        glob_t g;
+        if(glob(pattern, 0, nullptr, &g) == 0) for(size_t i = 0; i < g.gl_pathc; i++) ports.push_back(g.gl_pathv[i]);
+        globfree(&g);
+    };
+#if defined(__APPLE__)
+    add("/dev/cu.usbmodem*");
+    add("/dev/cu.usbserial*");
+    add("/dev/cu.wchusbserial*");
+    add("/dev/cu.SLAB_USBtoUART*");
+#else
+    add("/dev/serial/by-id/*");      // stable, readable names (e.g. ...Espressif_USB_JTAG_serial_debug_unit...)
+    if(ports.empty()) { add("/dev/ttyACM*"); add("/dev/ttyUSB*"); }
+#endif
+    std::sort(ports.begin(), ports.end());
+    return ports;
+}
 
 const char* Link::axisName(int axis) { return axis >= 0 && axis < NUM_AXES ? AXIS_NAMES[axis] : ""; }
 
@@ -134,6 +161,12 @@ bool Link::setupProtocol() {
 
     tx_ = protocol_->createTransmitter();
     for(AxisID i = 0; i < 19; i++) tx_->setAxisName(i, AXIS_NAMES[i]);
+    if(!options_.stateFile.empty()) {
+        // The pairing (and our copies of the droid's mixes) survive a restart; the protocol saves them on changes.
+        useFileStorage(*protocol_, options_.stateFile);
+        protocol_->restore();
+        refreshPairedStatus();
+    }
     protocol_->setTelemetryReceivedCB([this](Protocol*, const NodeAddr&, uint8_t, const Telemetry& t) {
         std::lock_guard<std::mutex> l(mutex_);
         status_.telemetry = t;
@@ -266,6 +299,9 @@ void Link::run() {
         delay(2);
     }
 
+    if(!options_.stateFile.empty()) protocol_->saveNow(); // a change from the last second may still be pending
     delete protocol_;
     protocol_ = nullptr;
+    tx_ = nullptr;
+    satLink_.end();
 }

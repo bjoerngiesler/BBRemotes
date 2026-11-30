@@ -21,11 +21,13 @@ The models folder is `~/Library/Application Support/Bavarian Builders/BBRTransmi
 ## Run
 
 ```
-./bbr_transmitter                       # UDP on the LAN (droids, udp_simbridge on Wi-Fi)
+./bbr_transmitter                       # as chosen in the settings (default: UDP on the LAN)
 ./bbr_transmitter --loopback            # UDP on this computer only, e.g. with udp_rx for testing
-./bbr_transmitter --sat /dev/cu.usbmodem2101   # ESP-NOW droids through a SatBridge (examples/SatBridge)
+./bbr_transmitter --sat /dev/cu.usbmodem2101   # ESP-NOW droids through a SatBridge (also in the settings)
 ./bbr_transmitter --windowed            # in a window (default: full screen, except on macOS)
 ```
+
+**Network or SatBridge:** over the network (UDP), the droid must be on the same Wi-Fi as the handheld. A **SatBridge** -- a small ESP32 board (e.g. Seeed XIAO ESP32-S3/C3) running `examples/SatBridge`, plugged into the handheld's USB -- brings ESP-NOW to it instead: the range of the Monaco remotes, no network needed, and it reaches every ESP-NOW droid. Choose in the settings, tab "Connection" (saved). The pairing is kept per transport, so after a restart the droid is still paired.
 
 Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5); `--model <file>` shows that model (without saving the choice), `--settings connection|mappings|parameters|display` opens the settings window on that tab. `--config-test` (headless, with `--pair`) changes a mapping and some parameters on the droid, checks the read-back and restores them -- `make check` runs it against `udp_rx`, whose example parameters cover every type.
 
@@ -54,6 +56,13 @@ exec distrobox enter bbr -- "$HOME/BBRemotes/apps/Transmitter/bbr_transmitter"
 
 Then in Steam (Desktop Mode): Games > Add a Non-Steam Game > Browse > the script. In Game Mode, set its controller layout to plain "Gamepad" so Steam Input doesn't turn a stick into a mouse. If "Search for droids" finds nothing on the LAN, check the firewall (`sudo firewall-cmd --list-all`): the transmitter uses UDP port 7701 (multicast group 239.255.66.82) and ports from 7711 up.
 
+SatBridge on Bazzite: the USB serial port (`/dev/ttyACM0`, listed by its name from `/dev/serial/by-id/`) belongs to the group `dialout`. If the Connection tab says it can't open the port, add yourself to that group -- on Bazzite (Fedora Atomic) the group must be copied into `/etc/group` first -- then log out and in:
+
+```
+grep -E '^dialout:' /usr/lib/group | sudo tee -a /etc/group
+sudo usermod -aG dialout $USER
+```
+
 ## Controls
 
 | Gamepad | Monaco axis | D-O default mix |
@@ -66,7 +75,7 @@ Then in Steam (Desktop Mode): Games > Add a Non-Steam Game > Browse > the script
 
 **View/Back** (or `C`, or clicking the droid name) opens the settings window:
 
-- **Connection:** search for droids, pair, unpair.
+- **Connection:** network or SatBridge (with the USB port), search for droids, pair, unpair.
 - **Mappings:** the droid's inputs and the receiver-side mix that feeds each one -- axis, 5-point curve (presets or per point), optional second axis added or multiplied. The plot shows where the controls are right now, computed exactly as when sending. "Apply to droid" sends the mix and reads it back to confirm.
 - **Display:** full screen on/off (also F11 or Alt+Enter; saved), and which 3D model the stage shows (see above).
 - **Parameters:** the droid's parameter groups, with a widget per type (slider for bounded numbers, checkbox, text, hidden text for secrets; read-only ones greyed out). A value goes to the droid when you finish editing it; "Save on droid" makes the changes permanent.

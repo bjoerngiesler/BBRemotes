@@ -26,6 +26,7 @@ struct LinkOptions {
     std::string name = "Handheld";   // our node name
     std::string satDevice;           // non-empty: Monaco through a SatBridge on this serial port
     std::string udpInterface;        // UDP: interface IP ("127.0.0.1" = this computer only); empty = LAN
+    std::string stateFile;           // non-empty: pairing kept in this file, so the droid is still paired after a restart
 };
 
 //! One input of the paired droid and how it is computed from the transmitter axes (receiver-side mixing).
@@ -87,6 +88,8 @@ public:
     //! The axis values this input produces, as the droid sees them (UNIT_UNITY, 0..1) -- for previews.
     static void axisValues(const ControlInput& in, float out[NUM_AXES]);
     static const char* axisName(int axis);
+    //! Serial ports a SatBridge may be plugged into (USB serial devices), for picking one.
+    static std::vector<std::string> serialPorts();
 
     LinkStatus status();
 

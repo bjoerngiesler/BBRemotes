@@ -155,12 +155,15 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
         else if(k == "modelZUp") m.zUp = v == "1";
         else if(k == "modelTurns") m.turns = atoi(v.c_str()) & 3;
         else if(k == "fullscreen") m.fullscreen = v == "1";
+        else if(k == "transport") m.useSat = v == "sat";
+        else if(k == "satDevice") m.satDevice = v;
     }
 }
 
 static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
-    f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0) << "\n";
+    f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
+      << "\ntransport=" << (m.useSat ? "sat" : "udp") << "\nsatDevice=" << m.satDevice << "\n";
 }
 
 static void applyModel(DroidView& droid, AppPrefs& m) {
@@ -459,8 +462,18 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
 
+    // Transport: as saved in the settings, unless --sat was given. Each transport keeps its own pairing file
+    // (through a SatBridge, droids see the bridge's radio address, not ours).
+    if(!opt.link.satDevice.empty()) { prefs.useSat = true; prefs.satDevice = opt.link.satDevice; }
+    auto linkOptions = [&opt, &prefs, &prefDir]() {
+        LinkOptions lo = opt.link;
+        lo.satDevice = prefs.useSat ? prefs.satDevice : "";
+        bool loopback = !prefs.useSat && lo.udpInterface == "127.0.0.1";  // test setups get their own file
+        if(!prefDir.empty()) lo.stateFile = prefDir + (prefs.useSat ? "pairing-sat.bin" : loopback ? "pairing-loopback.bin" : "pairing-udp.bin");
+        return lo;
+    };
     Link link;
-    link.start(opt.link);
+    link.start(linkOptions());
 
     DroidView droid;
     applyModel(droid, prefs);
@@ -630,8 +643,10 @@ int main(int argc, char** argv) {
         }
         if(prefs.changed) {
             prefs.changed = false;
+            bool linkOnly = prefs.linkChanged;
+            if(prefs.linkChanged) { prefs.linkChanged = false; link.stop(); link.start(linkOptions()); }
             if(prefs.fullscreen != windowFullscreen) { SDL_SetWindowFullscreen(window, prefs.fullscreen); windowFullscreen = prefs.fullscreen; }
-            else applyModel(droid, prefs);
+            else if(!linkOnly) applyModel(droid, prefs);
             savePrefs(prefDir + "settings.txt", prefs);
         }
 
