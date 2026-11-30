@@ -218,6 +218,7 @@ static void handleLine(char* line) {
 }
 
 int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IOLBF, 0); // line by line, also into a file: logs survive a crash
     TransportOptions transport;
     std::vector<std::string> args;
     if(!parseTransportOptions(argc, argv, transport, args)) return 1;

@@ -186,14 +186,7 @@ public:
         run([this, u, n] {
             advUUID_ = u;
             advName_ = n;
-            // BlueZ reads the properties when registering: re-register (after the old one is gone)
-            if(advRegistered_) {
-                advRegistered_ = false;
-                sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.LEAdvertisingManager1",
-                                         "UnregisterAdvertisement", onAdvUnregistered, this, "o", ADV_PATH);
-            } else {
-                registerAdvertisement();
-            }
+            updateAdvertisement();
         });
         return true;
     }
@@ -277,7 +270,7 @@ private:
     std::mutex tasksMutex_;
     std::deque<std::function<void()>> tasks_;
     std::promise<bool>* registerPromise_ = nullptr;
-    bool advRegistered_ = false;
+    bool advRegistered_ = false, advBusy_ = false, advDirty_ = false;
     std::string advUUID_, advName_;
     std::vector<uint8_t> txValue_;
     bool notifying_ = false;
@@ -636,6 +629,22 @@ private:
         return 0;
     }
 
+    // BlueZ reads the advertisement's properties when it is registered: to change it, unregister and register it
+    // again. One change at a time -- a change that comes while one is under way is done right after it (registering
+    // the same object twice fails with "Already Exists").
+    void updateAdvertisement() {
+        if(advBusy_) { advDirty_ = true; return; }
+        advBusy_ = true;
+        advDirty_ = false;
+        if(advRegistered_) {
+            advRegistered_ = false;
+            sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.LEAdvertisingManager1",
+                                     "UnregisterAdvertisement", onAdvUnregistered, this, "o", ADV_PATH);
+        } else {
+            registerAdvertisement();
+        }
+    }
+
     void registerAdvertisement() {
         sd_bus_call_method_async(bus_, nullptr, BLUEZ, adapter_.c_str(), "org.bluez.LEAdvertisingManager1",
                                  "RegisterAdvertisement", onAdvRegistered, this, "oa{sv}", ADV_PATH, 0);
@@ -650,6 +659,8 @@ private:
         BlueZBackend* self = (BlueZBackend*)userdata;
         if(sd_bus_message_is_method_error(m, nullptr)) ::printf("BLE advertising failed: %s\n", sd_bus_message_get_error(m)->message);
         else self->advRegistered_ = true;
+        self->advBusy_ = false;
+        if(self->advDirty_) self->updateAdvertisement();
         return 0;
     }
 

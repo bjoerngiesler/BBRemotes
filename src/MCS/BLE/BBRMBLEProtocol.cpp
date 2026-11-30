@@ -153,6 +153,37 @@ bool MBLEProtocol::waitForLink(const NodeAddr& id, unsigned long timeoutMS) {
     return false;
 }
 
+bool MBLEProtocol::findNode(const NodeAddr& id, unsigned long timeoutMS) {
+    // Scan (fully) until the node advertises; link events are handled, packets stay queued.
+    if(scanState_ != 2) {
+        if(scanState_ != 0) backend_->scan(false, false);
+        backend_->scan(true, true);
+        scanState_ = 2;
+        scanStartedMS_ = millis();
+    }
+    unsigned long start = millis();
+    bool found = false;
+    while(!found && millis() - start < timeoutMS) {
+        backend_->poll();
+        std::deque<MBLEEvent> events = takeEvents(), keep;
+        for(auto& e: events) {
+            if(e.type == MBLEEvent::DATA) { keep.push_back(e); continue; }
+            NodeAddr a; MPacket p;
+            handleEvent(e, a, p);
+        }
+        if(!keep.empty()) {
+            std::lock_guard<std::mutex> lock(eventsMutex_);
+            events_.insert(events_.begin(), keep.begin(), keep.end());
+        }
+        auto s = seen_.find(id);
+        found = s != seen_.end() && s->second.ms >= start;
+        if(!found) delay(10);
+    }
+    backend_->scan(false, false);
+    scanState_ = 0;
+    return found;
+}
+
 void MBLEProtocol::linkUp(Link& l) {
     // What other transports broadcast at boot: each node gets it once its link is up for the first time.
     if(sentComealive_ && !l.comealiveSent && isPaired(l.id)) {
@@ -261,7 +292,13 @@ bool MBLEProtocol::transmitRaw(const NodeAddr& addr, const MPacket& packet) {
         Link& nl = link(addr);
         if(!nl.connecting) {
             printf("Connecting to %s...\n", addr.toString().c_str());
-            if(!startConnect(nl)) { printf("Don't know where %s is\n", addr.toString().c_str()); return false; }
+            if(!startConnect(nl)) {
+                // Seen too long ago (e.g. a retry after the search): look for it again for a moment
+                if(!findNode(addr, FIND_TIMEOUT_MS) || !startConnect(nl)) {
+                    printf("Can't find %s (not advertising?)\n", addr.toString().c_str());
+                    return false;
+                }
+            }
         }
         if(waitForLink(addr, CONNECT_TIMEOUT_MS)) {
             Link* r = findLink(addr);

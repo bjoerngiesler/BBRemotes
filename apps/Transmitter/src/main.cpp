@@ -477,6 +477,7 @@ static ImFont* loadFont(ImGuiIO& io) {
 // ------------------------------------------------------------------------------------------------
 
 int main(int argc, char** argv) {
+    setvbuf(stdout, nullptr, _IOLBF, 0); // line by line, also into a file: logs survive a crash
     AppOptions opt;
     if(!parseArgs(argc, argv, opt)) return 1;
     if(opt.headless) return runHeadless(opt);

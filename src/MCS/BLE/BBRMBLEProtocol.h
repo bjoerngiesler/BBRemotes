@@ -107,7 +107,10 @@ protected:
     bool handleEvent(const MBLEEvent& e, NodeAddr& addr, MPacket& packet);
     std::deque<MBLEEvent> takeEvents();
 
+    static const unsigned long FIND_TIMEOUT_MS = 4000;
     bool startConnect(Link& l);
+    //! Scans until the node advertises (or timeoutMS); true if it was seen.
+    bool findNode(const NodeAddr& id, unsigned long timeoutMS);
     bool waitForLink(const NodeAddr& id, unsigned long timeoutMS);
     void maintainLinks();
     void updateAdvertising();
