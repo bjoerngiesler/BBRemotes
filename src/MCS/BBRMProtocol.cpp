@@ -125,6 +125,17 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 			printf("Got control packet from %s but we are not a receiver.\n", addr.toString().c_str());
 			return false;
 		}
+		// Only paired transmitters drive us. (Anyone else on the same network or radio channel could otherwise.)
+		if(!isPaired(addr)) {
+			static bool warned = false;
+			static unsigned long lastWarning = 0;
+			if(!warned || millis() - lastWarning > 5000) {
+				warned = true;
+				lastWarning = millis();
+				printf("Ignoring control packets from %s: not paired\n", addr.toString().c_str());
+			}
+			return false;
+		}
 		if(packet.payload.control.primary) commHappened();
 
 		return ((MReceiver*)receiver_)->incomingControlPacket(addr, packet.source, packet.seqnum, packet.payload.control);
@@ -177,9 +188,10 @@ bool MProtocol::incomingConfigPacket(const NodeAddr& addr, MPacket::PacketSource
 		return handleParameterRequest(addr, packet);
 	}
 
+	// Inputs and mixes: only for paired configurators
 	if(!isPairedAsConfigurator(addr)) {
-		printf("Warning: Shouldn't accept config packets from %s because it's not a configurator\n", addr.toString().c_str());
-		//return false;
+		printf("Rejecting config request from %s: not a paired configurator\n", addr.toString().c_str());
+		return false;
 	}
 
 	if(packet.type == packet.CONFIG_GET_NUM_INPUTS) {
@@ -357,6 +369,10 @@ bool MProtocol::moveNodesToChannel(const std::vector<NodeDescription>& nodes, ui
 bool MProtocol::handleParameterRequest(const NodeAddr& addr, MConfigPacket& packet) {
 	ParameterRegistry* reg = parameterRegistry_;
 	if(reg == nullptr) return false;
+	if(!isPaired(addr)) {
+		printf("Rejecting parameter request from %s: not paired\n", addr.toString().c_str());
+		return false;
+	}
 
 	switch(packet.type) {
 	case MConfigPacket::CONFIG_GET_NUM_PARAM_GROUPS:

@@ -14,6 +14,7 @@
     ./udp_rx [name] [seconds]     defaults: "HostRx", run forever
 */
 #include <LibBBRemotes.h>
+#include "PairingFile.h"
 #include <cstdio>
 
 using namespace bb::rmt;
@@ -81,6 +82,8 @@ int main(int argc, char** argv) {
         if(reg.load()) Serial.printf("Loaded saved parameters: telemetry rate %d Hz\n", telemetryRateHz);
     }
     Receiver* rx = protocol.createReceiver();
+    const std::string pairingFile = std::string("udp_rx_") + name + "_pairing.bin";
+    loadPairing(protocol, pairingFile);
     InputID turnI = rx->addInput("turn", turn);
     InputID velI = rx->addInput("vel", vel);
     rx->setMix(turnI, AxisMix(0, INTERP_LIN_CENTERED));
@@ -94,7 +97,12 @@ int main(int argc, char** argv) {
         if(packets++ % 25 == 0) Serial.printf("RX from %s: vel=%.3f turn=%.3f (%lu packets)\n", addr.toString().c_str(), vel, turn, packets);
     });
     protocol.setCommTimeoutWatchdog(0.5, [](Protocol*, float s) { Serial.printf("RX timeout (%.1f s without data)\n", s); });
-    protocol.setPairingCallback([](Protocol*, const NodeDescription& n) {
+    protocol.setUnpairingCallback([pairingFile](Protocol* p, const NodeDescription& n) {
+        savePairing(*p, pairingFile);
+        Serial.printf("Unpaired from \"%s\"\n", std::string(n.name).c_str());
+    });
+    protocol.setPairingCallback([pairingFile](Protocol* p, const NodeDescription& n) {
+        savePairing(*p, pairingFile);
         Serial.printf("RX paired with \"%s\" at %s\n", std::string(n.name).c_str(), n.addr.toString().c_str());
     });
 

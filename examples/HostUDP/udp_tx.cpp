@@ -6,6 +6,9 @@
   telemetry the receiver sends back.
 
     ./udp_tx [receiver-name] [seconds]     defaults: first receiver found, run forever
+
+  BBR_UNPAIRED=1 makes it an intruder for tests: it discovers the receiver but does not pair, then sends
+  control packets (full deflection) and tries to change a mix. A receiver must ignore all of it.
 */
 #include <LibBBRemotes.h>
 
@@ -33,8 +36,35 @@ int main(int argc, char** argv) {
         if(telemetryPackets++ % 10 == 0) Serial.printf("TX telemetry from %s: speed=%.2f heading=%.0f\n", addr.toString().c_str(), t.speed, t.imuHeading);
     });
 
-    // Discover and pair. The time limit includes this, so a test run can't hang here.
     unsigned long start = millis();
+    if(getenv("BBR_UNPAIRED") != nullptr) {
+        NodeDescription target_d;
+        bool found = false;
+        while(!found && (seconds <= 0 || millis() - start < seconds * 1000)) {
+            protocol.discoverNodes(1);
+            for(unsigned int i=0; i<protocol.numDiscoveredNodes(); i++) {
+                const NodeDescription& d = protocol.discoveredNode(i);
+                if(d.isReceiver && (target.empty() || std::string(d.name) == target)) { target_d = d; found = true; }
+            }
+        }
+        if(!found) { Serial.printf("TX: no receiver found\n"); return 3; }
+        Serial.printf("TX (unpaired) found \"%s\" -- sending without pairing\n", std::string(target_d.name).c_str());
+        protocol.mixManager(target_d.addr).setMix(0, AxisMix(5, INTERP_LIN_CENTERED_INV));
+        protocol.sendMixes(target_d);
+        while(seconds <= 0 || millis() - start < seconds * 1000) {
+            MPacket packet;
+            packet.type = MPacket::PACKET_TYPE_CONTROL;
+            for(int a = 0; a < 19; a++) packet.payload.control.setAxis(a, 0.5f, UNIT_UNITY_CENTERED);
+            packet.payload.control.primary = true;
+            protocol.sendPacket(target_d.addr, packet);
+            protocol.step();
+            delay(40);
+        }
+        Serial.printf("TX (unpaired) done\n");
+        return 0;
+    }
+
+    // Discover and pair. The time limit includes this, so a test run can't hang here.
     while(!protocol.isPaired()) {
         if(seconds > 0 && millis() - start > seconds * 1000) { Serial.printf("TX: no receiver found\n"); return 3; }
         protocol.discoverNodes(2);

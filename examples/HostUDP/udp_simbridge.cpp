@@ -25,6 +25,7 @@
   --sat: a SatBridge on that port (e.g. /dev/cu.usbmodem2101); remotes see the bridge's ESP-NOW address.
 */
 #include <LibBBRemotes.h>
+#include "PairingFile.h"
 #include "../SimBridge/src/SimBridgeCore.h"
 
 #include <sys/socket.h>
@@ -251,6 +252,8 @@ int main(int argc, char** argv) {
     if(!wsListen(wsPort)) return 1;
 
     Receiver* rx = protocol->createReceiver();
+    const std::string pairingFile = std::string("udp_simbridge_") + name + "_pairing.bin";
+    loadPairing(*protocol, pairingFile);
     simbridge::setupInputs(rx);
 
     rx->setDataReceivedCallback([](const NodeAddr&, uint8_t, const void* data, uint8_t len) {
@@ -265,7 +268,12 @@ int main(int argc, char** argv) {
         wsBroadcast(line);
     });
     protocol->setCommTimeoutWatchdog(0.5, [](Protocol*, float) { wsBroadcast("BBR timeout"); });
-    protocol->setPairingCallback([](Protocol*, const NodeDescription& n) {
+    protocol->setUnpairingCallback([pairingFile](Protocol* p, const NodeDescription& n) {
+        savePairing(*p, pairingFile);
+        Serial.printf("Unpaired from \"%s\"\n", std::string(n.name).c_str());
+    });
+    protocol->setPairingCallback([pairingFile](Protocol* p, const NodeDescription& n) {
+        savePairing(*p, pairingFile);
         Serial.printf("Paired with \"%s\" at %s\n", std::string(n.name).c_str(), n.addr.toString().c_str());
         wsBroadcast("NODE paired \"" + std::string(n.name) + "\" " + n.addr.toString());
     });
