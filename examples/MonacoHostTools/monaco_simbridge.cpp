@@ -13,9 +13,15 @@
                      NODE paired "LeftRemote" 64:e8:33:7e:b5:8c  a remote paired
                      LOG <text>                                  log output of a SatBridge
     sim -> bridge:   TEL speed=0.42 pitch=-3.1 roll=0 heading=271.5 mode=1 [batt=11.8]
+                     ACK <T>                                     flow control, see below
+                     DIAG <text>                                 diagnostics: printed and passed on to all clients
 
   Any number of WebSocket clients (simulation pages, scripts) can connect; all get the BBR lines, and
-  TEL lines from any of them are forwarded to the paired remote(s).
+  TEL lines from any of them are forwarded to the paired remote(s). A message may hold several lines
+  (separated by '\n'): lines that come within 10 ms are sent together, after a line "T <ms>" with the wall clock
+  time (ms since 1970). A client that answers each message with "ACK <that time>" has at most 2 messages
+  unconfirmed, with the newest AX/BBR lines merged meanwhile -- so a busy page (a simulation that handles one
+  message per frame) never falls behind.
 
     ./monaco_simbridge [transport options] [name] [ws-port]     defaults: UDP on the LAN, "SimBridge", 7702
 
@@ -29,6 +35,9 @@
 #include "../SimBridge/src/SimBridgeCore.h"
 
 #include <sys/socket.h>
+#include <chrono>
+#include <deque>
+#include <algorithm>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
@@ -87,6 +96,16 @@ struct WSClient {
     int fd;
     bool open = false;       // handshake done
     std::string in;          // bytes received, not yet parsed
+    // Flow control, for clients that confirm each message with "ACK <its T>" (the droid simulations): at most
+    // ACK_WINDOW messages are unconfirmed at a time; lines that come meanwhile are merged into `held`, newest state
+    // only. An ACK confirms that message and all before it, so messages that went out before flow control started
+    // drain instead of staying queued. A window of 1 (stop and wait) stalls: the browser holds back the small ACK
+    // until its previous segment is acknowledged, and our side delays that TCP acknowledgement (up to ~200 ms on
+    // macOS) because we have nothing to send while we wait -- with 2, data keeps flowing and carries the TCP acks.
+    bool acks = false;
+    std::vector<std::string> held;
+    std::deque<long long> inflight; // time stamps of the unconfirmed messages, oldest first
+    long long lastT = 0;     // time stamp of the newest message sent (unique per client: strictly increasing)
 };
 
 static int listenFd = -1;
@@ -128,11 +147,91 @@ static void wsSendFrame(WSClient& c, uint8_t opcode, const std::string& payload)
     wsSendRaw(c, f + payload);
 }
 
+// Lines for the clients are collected and sent as one message once the oldest is BATCH_MS old (wsFlush()). A
+// browser handles about one queued message per frame when its frames are heavy (the droid simulations): with a
+// message per line -- an AX and a BBR line per packet, two packets per cycle, about 100 per second -- they queue
+// up in the page and the simulation lags further and further behind. A remote's left and right packets arrive
+// within a few ms, so this makes it about one message per control cycle. Clients split messages into lines.
+static const unsigned long BATCH_MS = 10;
+static std::string pending;
+static unsigned long pendingSinceMs = 0;
+
 static void wsBroadcast(const std::string& text) {
-    for(auto& c: clients) if(c.open && c.fd >= 0) wsSendFrame(c, 1, text);
+    if(pending.empty()) pendingSinceMs = millis();
+    else pending += '\n';
+    pending += text;
+    if(pending.size() > 16000) pendingSinceMs = millis() - BATCH_MS; // a frame holds at most 64 KB
 }
 
-static void handleLine(char* line); // TEL lines from clients
+// Each message starts with "T <ms>", the wall clock time it was sent (ms since 1970), so a page on this computer
+// can show how long messages take to reach it.
+static std::string timestampLine(WSClient& c) {
+    using namespace std::chrono;
+    long long ms = duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count();
+    c.lastT = ms > c.lastT ? ms : c.lastT + 1;
+    return "T " + std::to_string(c.lastT) + "\n";
+}
+
+// Merges lines into a held message: of the AX L / AX R / BBR lines (state), only the newest of each is kept;
+// other lines (NODE, LOG) all stay, in order.
+static void holdLines(std::vector<std::string>& held, const std::string& text) {
+    size_t p = 0;
+    while(p <= text.size()) {
+        size_t q = text.find('\n', p);
+        std::string line = text.substr(p, q == std::string::npos ? std::string::npos : q - p);
+        std::string key = line.compare(0, 3, "AX ") == 0 ? line.substr(0, 4) : line.compare(0, 3, "BBR") == 0 ? "BBR" : "";
+        if(!key.empty())
+            for(size_t i = 0; i < held.size(); i++)
+                if(held[i].compare(0, key.size(), key) == 0) { held.erase(held.begin() + i); break; }
+        if(!line.empty()) held.push_back(line);
+        if(q == std::string::npos) break;
+        p = q + 1;
+    }
+}
+
+static const size_t ACK_WINDOW = 2;
+
+static void sendMessage(WSClient& c, const std::string& body) {
+    std::string msg = timestampLine(c) + body;
+    c.inflight.push_back(c.lastT);
+    if(!c.acks && c.inflight.size() > 8) c.inflight.pop_front(); // not (yet) confirming: only the newest matter
+    wsSendFrame(c, 1, msg);
+}
+
+static void sendHeld(WSClient& c) {
+    std::string body;
+    for(size_t i = 0; i < c.held.size(); i++) body += (i ? "\n" : "") + c.held[i];
+    c.held.clear();
+    sendMessage(c, body);
+}
+
+static void wsFlush() {
+    if(pending.empty() || millis() - pendingSinceMs < BATCH_MS) return;
+    for(auto& c: clients) {
+        if(!c.open || c.fd < 0) continue;
+        if(!c.acks) sendMessage(c, pending);
+        else { holdLines(c.held, pending); if(c.inflight.size() < ACK_WINDOW) sendHeld(c); }
+    }
+    pending.clear();
+}
+
+// How long ACKs take (message sent -> its ACK back), reported every 5 s while a client confirms
+static std::vector<long long> ackTimes;
+static unsigned long ackReportMs = 0;
+static void reportAcks() {
+    if(millis() - ackReportMs < 5000) return;
+    ackReportMs = millis();
+    if(ackTimes.empty()) return;
+    std::sort(ackTimes.begin(), ackTimes.end());
+    char line[160];
+    snprintf(line, sizeof(line), "DIAG simbridge acks=%d round trip median=%lldms 90%%=%lldms max=%lldms",
+             (int)ackTimes.size(), ackTimes[ackTimes.size() / 2], ackTimes[ackTimes.size() * 9 / 10], ackTimes.back());
+    Serial.printf("%s\n", line);
+    wsBroadcast(line);
+    ackTimes.clear();
+}
+
+static void handleLine(WSClient& c, const std::string& line); // TEL and ACK lines from clients
 
 // Parses as many complete frames as are buffered. Returns false if the client should be dropped.
 static bool wsParse(WSClient& c) {
@@ -171,7 +270,7 @@ static bool wsParse(WSClient& c) {
             while(p < payload.size()) {
                 size_t q = payload.find('\n', p);
                 std::string line = payload.substr(p, q == std::string::npos ? std::string::npos : q - p);
-                if(!line.empty()) handleLine(&line[0]);
+                if(!line.empty()) handleLine(c, line);
                 if(q == std::string::npos) break;
                 p = q + 1;
             }
@@ -212,9 +311,26 @@ static void wsStep() {
 
 static MProtocol* protocol = nullptr;
 
-static void handleLine(char* line) {
+static void handleLine(WSClient& c, const std::string& line) {
+    if(line == "ACK" || line.compare(0, 4, "ACK ") == 0) {
+        c.acks = true;
+        if(line.size() > 4) {
+            long long t = atoll(line.c_str() + 4);
+            using namespace std::chrono;
+            ackTimes.push_back(duration_cast<milliseconds>(system_clock::now().time_since_epoch()).count() - t);
+            while(!c.inflight.empty() && c.inflight.front() <= t) c.inflight.pop_front();
+        } else c.inflight.clear();
+        if(!c.held.empty() && c.inflight.size() < ACK_WINDOW) sendHeld(c);
+        return;
+    }
+    if(line.compare(0, 5, "DIAG ") == 0) { // diagnostics from a page: to the console and to all clients
+        Serial.printf("%s\n", line.c_str());
+        wsBroadcast(line);
+        return;
+    }
     Telemetry t;
-    if(simbridge::parseTelemetry(line, t)) protocol->sendTelemetry(t);
+    std::string copy = line; // parseTelemetry() splits the line in place
+    if(simbridge::parseTelemetry(&copy[0], t)) protocol->sendTelemetry(t);
 }
 
 int main(int argc, char** argv) {
@@ -280,7 +396,9 @@ int main(int argc, char** argv) {
                   transportDescription(transport, protocol).c_str(), name, wsPort);
     while(true) {
         protocol->step();
+        wsFlush();
         wsStep();
+        reportAcks();
         delay(2);
     }
 }
