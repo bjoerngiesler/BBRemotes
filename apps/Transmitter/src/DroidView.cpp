@@ -133,6 +133,95 @@ bool DroidView::loadDO() {
 #endif
 }
 
+void DroidView::loadSimpleDO() {
+    parts_.clear();
+    parts_.reserve(32);   // part() hands out references: no reallocation while building
+    const float PI = 3.14159265f;
+    auto part = [&](const char* name, float r, float g, float b) -> Part& {
+        parts_.push_back(Part());
+        Part& p = parts_.back();
+        p.name = name; p.r = r; p.g = g; p.b = b;
+        return p;
+    };
+    auto vtx = [](Part& p, float x, float y, float z) { p.v.insert(p.v.end(), {x, y, z}); return (uint32_t)(p.v.size() / 3 - 1); };
+    auto box = [&](Part& p, float x0, float x1, float y0, float y1, float z0, float z1) {
+        uint32_t b = (uint32_t)(p.v.size() / 3);
+        for(int i = 0; i < 8; i++) vtx(p, i & 1 ? x1 : x0, i & 2 ? y1 : y0, i & 4 ? z1 : z0);
+        static const uint32_t f[] = {0,1,3, 0,3,2, 4,6,7, 4,7,5, 0,4,5, 0,5,1, 2,3,7, 2,7,6, 0,2,6, 0,6,4, 1,5,7, 1,7,3};
+        for(uint32_t i: f) p.idx.push_back(b + i);
+    };
+    // cylinder about the z axis (wheel axis) from z0 to z1, with end discs; `from`/`to`: angle range of the side
+    // discs only (for coloured segments that show the rotation)
+    auto cylinder = [&](Part& p, float r, float z0, float z1, int n, bool rim, float from = 0, float to = 2 * 3.14159265f) {
+        uint32_t c0 = vtx(p, 0, 0, z0), c1 = vtx(p, 0, 0, z1);
+        for(int i = 0; i < n; i++) {
+            float a = from + (to - from) * i / n, b = from + (to - from) * (i + 1) / n;
+            uint32_t a0 = vtx(p, r * cosf(a), r * sinf(a), z0), a1 = vtx(p, r * cosf(a), r * sinf(a), z1);
+            uint32_t b0 = vtx(p, r * cosf(b), r * sinf(b), z0), b1 = vtx(p, r * cosf(b), r * sinf(b), z1);
+            p.idx.insert(p.idx.end(), {c0, b0, a0, c1, a1, b1});
+            if(rim) p.idx.insert(p.idx.end(), {a0, b0, a1, a1, b0, b1});
+        }
+    };
+    // wheel halves (the sphere-like main wheel, simplified), each with two orange segments on the outside
+    for(float side: {-1.0f, 1.0f}) {
+        const char* name = side < 0 ? "wheelL" : "wheelR";
+        float zi = side * 0.004f, zo = side * 0.050f;
+        cylinder(part(name, 0.90f, 0.88f, 0.83f), 0.118f, std::min(zi, zo), std::max(zi, zo), 40, true);
+        for(float a: {0.0f, PI}) {   // a thin disc segment just outside the wheel's outer face
+            Part& seg = part(name, 0.93f, 0.50f, 0.18f);
+            float zs = zo + side * 0.0015f;
+            uint32_t c = vtx(seg, 0, 0, zs);
+            for(int i = 0; i < 8; i++) {
+                float a0 = a + 0.9f * i / 8, a1 = a + 0.9f * (i + 1) / 8;
+                seg.idx.insert(seg.idx.end(), {c, vtx(seg, 0.105f * cosf(a0), 0.105f * sinf(a0), zs), vtx(seg, 0.105f * cosf(a1), 0.105f * sinf(a1), zs)});
+            }
+        }
+    }
+    // tyres, as with the CAD model
+    for(float zc: {-0.05f, 0.05f}) {
+        Part& t = part(zc < 0 ? "tyreL" : "tyreR", 0.19f, 0.21f, 0.23f);
+        const int N = 48;
+        const float R = 0.126f, hw = 0.017f;
+        for(int i = 0; i < N; i++) {
+            float a = i * 2 * PI / N;
+            for(float dz: {-hw, hw}) vtx(t, R * cosf(a), R * sinf(a), zc + dz);
+        }
+        for(int i = 0; i < N; i++) {
+            uint32_t a0 = 2 * i, a1 = 2 * i + 1, b0 = 2 * ((i + 1) % N), b1 = b0 + 1;
+            t.idx.insert(t.idx.end(), {a0, b0, a1, a1, b0, b1});
+        }
+    }
+    // chassis pendulum (hangs below the axle, between the wheel halves) and the neck
+    box(part("chassis", 0.30f, 0.32f, 0.36f), -0.035f, 0.035f, -0.095f, 0.01f, -0.03f, 0.03f);
+    box(part("neck", 0.55f, 0.57f, 0.60f), -0.012f, 0.012f, 0.03f, 0.205f, -0.012f, 0.012f);
+    // head: dome (vertices relative to the head pivot), black eye at the front (+x), orange band, antenna
+    const float RX = 0.085f, RY = 0.075f;
+    Part& dome = part("head", 0.92f, 0.90f, 0.86f);
+    const int NA = 32, NB = 8;
+    uint32_t base = vtx(dome, 0, 0, 0);
+    for(int j = 0; j <= NB; j++) {
+        float e = (PI / 2) * j / NB;
+        for(int i = 0; i < NA; i++) { float a = 2 * PI * i / NA; vtx(dome, RX * cosf(e) * cosf(a), RY * sinf(e), RX * cosf(e) * sinf(a)); }
+    }
+    auto at = [&](int j, int i) { return base + 1 + (uint32_t)(j * NA + (i % NA)); };
+    for(int i = 0; i < NA; i++) dome.idx.insert(dome.idx.end(), {base, at(0, i + 1), at(0, i)});
+    for(int j = 0; j < NB; j++)
+        for(int i = 0; i < NA; i++) dome.idx.insert(dome.idx.end(), {at(j, i), at(j, i + 1), at(j + 1, i), at(j + 1, i), at(j, i + 1), at(j + 1, i + 1)});
+    {   // orange band around the base of the dome
+        Part& band = part("head", 0.93f, 0.50f, 0.18f);
+        for(int i = 0; i < NA; i++) {
+            float a = 2 * PI * i / NA, b = 2 * PI * (i + 1) / NA, R = RX * 1.005f;
+            uint32_t a0 = vtx(band, R * cosf(a), 0.004f, R * sinf(a)), a1 = vtx(band, R * cosf(a), 0.018f, R * sinf(a));
+            uint32_t b0 = vtx(band, R * cosf(b), 0.004f, R * sinf(b)), b1 = vtx(band, R * cosf(b), 0.018f, R * sinf(b));
+            band.idx.insert(band.idx.end(), {a0, b0, a1, a1, b0, b1});
+        }
+    }
+    box(part("head", 0.06f, 0.06f, 0.07f), RX * 0.70f, RX * 0.98f, 0.022f, 0.050f, -0.016f, 0.016f);
+    box(part("head", 0.55f, 0.57f, 0.60f), -0.03f, -0.026f, RY * 0.9f, RY + 0.06f, -0.002f, 0.002f);
+    headPivot_[0] = 0; headPivot_[1] = 0.215f; headPivot_[2] = 0;
+    articulated_ = true;
+}
+
 // ---- model files ----
 
 namespace {
@@ -299,17 +388,64 @@ bool DroidView::loadFile(const std::string& path, bool zUp, int quarterTurns, st
     return true;
 }
 
+// Model frame (as in the simulation): x forward, y up, z to the droid's right, meters, origin at the axle.
+// Camera orbits the target on a sphere, looking at it.
+struct ViewBasis { V3 eye, fwd, right, up; };
+static ViewBasis viewBasis(const DroidView::Camera& cam) {
+    const V3 target = {0, 0.11f, 0};
+    float az = cam.azimuth * D2R, el = cam.elevation * D2R;
+    ViewBasis v;
+    v.eye = target + V3{cosf(el) * sinf(az), sinf(el), cosf(el) * cosf(az)} * cam.distance;
+    v.fwd = normalize(target - v.eye);
+    v.right = normalize(cross(v.fwd, V3{0, 1, 0}));
+    v.up = cross(v.right, v.fwd);
+    return v;
+}
+
+void DroidView::drawGround(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, float groundY,
+                           float worldX, float worldZ, const std::vector<std::pair<float, float>>* trail) {
+    ViewBasis vb = viewBasis(cam);
+    const float NEAR = 0.05f;
+    // a line from a to b (model frame), clipped at the near plane
+    auto line = [&](V3 a, V3 b, ImU32 col, float thick) {
+        V3 ra = a - vb.eye, rb = b - vb.eye;
+        float za = dot(ra, vb.fwd), zb = dot(rb, vb.fwd);
+        if(za < NEAR && zb < NEAR) return;
+        if(za < NEAR) { float f = (NEAR - za) / (zb - za); ra = ra + (rb - ra) * f; za = NEAR; }
+        else if(zb < NEAR) { float f = (NEAR - zb) / (za - zb); rb = rb + (ra - rb) * f; zb = NEAR; }
+        auto proj = [&](V3 r, float z) { return ImVec2(center.x + dot(r, vb.right) / z * focal, center.y - dot(r, vb.up) / z * focal); };
+        dl->AddLine(proj(ra, za), proj(rb, zb), col, thick);
+    };
+    // grid lines every 0.5 m within 8 m of the droid; whole meters a little brighter
+    const float STEP = 0.5f, RANGE = 8.0f;
+    float x0 = floorf((worldX - RANGE) / STEP) * STEP, z0 = floorf((worldZ - RANGE) / STEP) * STEP;
+    for(int axis = 0; axis < 2; axis++) {
+        float from = axis == 0 ? x0 : z0, to = (axis == 0 ? worldX : worldZ) + RANGE;
+        for(int k = 0; from + k * STEP <= to; k++) {
+            float w = from + k * STEP;
+            bool major = fabsf(w - roundf(w)) < 0.01f;
+            ImU32 col = major ? IM_COL32(120, 132, 150, 110) : IM_COL32(110, 120, 135, 55);
+            V3 a, b;
+            if(axis == 0) { a = {w - worldX, groundY, -RANGE}; b = {w - worldX, groundY, RANGE}; }
+            else          { a = {-RANGE, groundY, w - worldZ}; b = {RANGE, groundY, w - worldZ}; }
+            // split long lines, so near-plane clipping and perspective stay accurate
+            for(int s = 0; s < 8; s++) line(a + (b - a) * (s / 8.0f), a + (b - a) * ((s + 1) / 8.0f), col, major ? 1.5f : 1.0f);
+        }
+    }
+    if(trail != nullptr && trail->size() > 1) {
+        for(size_t i = 1; i < trail->size(); i++) {
+            auto& p = (*trail)[i - 1]; auto& q = (*trail)[i];
+            line(V3{p.first - worldX, groundY + 0.002f, p.second - worldZ}, V3{q.first - worldX, groundY + 0.002f, q.second - worldZ},
+                 IM_COL32(255, 140, 60, 160), 2.0f);
+        }
+    }
+}
+
 void DroidView::draw(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const Pose& pose) {
     if(parts_.empty()) return;
 
-    // Model frame (as in the simulation): x forward, y up, z to the droid's right, meters, origin at the axle.
-    // Camera orbits the target on a sphere, looking at it.
-    const V3 target = {0, 0.11f, 0};
-    float az = cam.azimuth * D2R, el = cam.elevation * D2R;
-    V3 eye = target + V3{cosf(el) * sinf(az), sinf(el), cosf(el) * cosf(az)} * cam.distance;
-    V3 fwd = normalize(target - eye);
-    V3 right = normalize(cross(fwd, V3{0, 1, 0}));
-    V3 up = cross(right, fwd);
+    ViewBasis vb = viewBasis(cam);
+    V3 eye = vb.eye, fwd = vb.fwd, right = vb.right, up = vb.up;
     V3 light = normalize(right * -0.4f + up * 0.8f - fwd * 0.5f); // from the upper left, behind the camera
 
     M3 yaw = rotY(-pose.yaw * D2R);
@@ -318,12 +454,16 @@ void DroidView::draw(ImDrawList* dl, ImVec2 center, float focal, const Camera& c
         M3 rot = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         V3 offset = {0, 0, 0};
         if(!articulated_) {}
-        else if(p.name == "wheelL" || p.name == "wheelR" || p.name == "tyreL" || p.name == "tyreR") rot = rotZ(-pose.wheelAngle);
+        else if(p.name == "wheelL" || p.name == "tyreL") rot = rotZ(-pose.wheelAngle);
+        else if(p.name == "wheelR" || p.name == "tyreR") rot = rotZ(-(std::isnan(pose.wheelAngleR) ? pose.wheelAngle : pose.wheelAngleR));
         else if(p.name == "chassis") rot = rotZ(pose.bodyTilt * D2R); // + swings the chassis forward, as in the simulation
+        else if(p.name == "neck") rot = rotZ(-pose.neckTilt * D2R);     // + = forward (simulation: neck group rotation -phi)
         else if(p.name == "head") {
-            // three.js 'YXZ' Euler as in the simulation: heading about y, then roll about x, then pitch about z
-            rot = rotY(-pose.headHeading * D2R) * rotX(-pose.headRoll * D2R) * rotZ(pose.headPitch * D2R);
-            offset = {headPivot_[0], headPivot_[1], headPivot_[2]};
+            // three.js 'YXZ' Euler as in the simulation: heading about y, then roll about x, then pitch about z; the
+            // head sits on the neck, which turns about the axle
+            M3 neck = rotZ(-pose.neckTilt * D2R);
+            rot = neck * rotY(-pose.headHeading * D2R) * rotX(-pose.headRoll * D2R) * rotZ(pose.headPitch * D2R);
+            offset = neck * V3{headPivot_[0], headPivot_[1], headPivot_[2]};
         }
         M3 full = yaw * rot;
         V3 off = yaw * offset;

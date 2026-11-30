@@ -7,6 +7,7 @@
 #pragma once
 
 #include "imgui.h"
+#include <cmath>
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -24,8 +25,10 @@ public:
         float headPitch = 0;    // + = up
         float headHeading = 0;  // + = to the droid's right
         float headRoll = 0;     // + = top to the droid's left
-        float wheelAngle = 0;   // radians, + = rolling forward
+        float wheelAngle = 0;   // radians, + = rolling forward (both wheels, or the left one if wheelAngleR is set)
+        float wheelAngleR = NAN;// radians: the right wheel separately (NAN: as wheelAngle)
         float bodyTilt = 0;     // chassis about the axle, + = forward
+        float neckTilt = 0;     // neck (and head) about the axle, + = forward
         float yaw = 0;          // whole droid about the vertical, + = to the right
     };
     struct Camera {
@@ -38,6 +41,9 @@ public:
     static bool haveBuiltinDO();
     //! Decodes the compiled-in D-O model. Returns false (and draws nothing) if it is missing or broken.
     bool loadDO();
+    //! A simple D-O made of primitives (wheel halves, chassis, neck, dome head), articulated like the CAD model:
+    //! for builds without src/models/DOModel.inc. Always succeeds.
+    void loadSimpleDO();
     //! Loads an OBJ (with .mtl colours, if present) or STL (binary or text) file. The model is scaled to droid size
     //! and centred; `zUp` for models whose up axis is z, `quarterTurns` turns it about the vertical in 90 degree
     //! steps (the front should face +x). Returns false with a message in `error`; the previous model stays.
@@ -48,6 +54,11 @@ public:
 
     //! Draws the droid centred on `center`, `pixelsPerUnit` = screen pixels per unit of focal length.
     void draw(ImDrawList* dl, ImVec2 center, float focalPixels, const Camera& cam, const Pose& pose);
+    //! Draws the ground under the droid (call before draw()), as seen from `cam`: a grid with lines every 0.5 m at
+    //! height `groundY` in the model frame (minus the wheel radius). The droid stands at (worldX, worldZ) on the
+    //! ground (x forward at the start, z to the right, meters). `trail`: points (x, z) it passed, drawn as a line.
+    static void drawGround(ImDrawList* dl, ImVec2 center, float focalPixels, const Camera& cam, float groundY,
+                           float worldX, float worldZ, const std::vector<std::pair<float, float>>* trail = nullptr);
 
 private:
     struct Part {
