@@ -110,6 +110,8 @@ public:
 
 protected:
     bool isPairedAsConfigurator(const NodeAddr& addr);
+    //! How long pairWith() waits for the pairing reply, in seconds.
+    virtual float pairingReplyTimeout() { return 0.5f; }
 
     // Channels
     uint8_t storedChannel_ = 0; // 0 = transport default

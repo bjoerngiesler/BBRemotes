@@ -1012,7 +1012,7 @@ bool MProtocol::pairWithOnCurrentChannel(const NodeDescription& descr) {
 					p.payload.pairing.type == MPairingPacket::PAIRING_REPLY &&
 					a == addr; 
 	};
-	if(waitForPacket(fn, pairingReplyAddr, pairingReplyPacket, true, 0.5) == false) {
+	if(waitForPacket(fn, pairingReplyAddr, pairingReplyPacket, true, pairingReplyTimeout()) == false) {
 		printf("Timed out waiting for pairing reply.\n");
 		return false;
 	}

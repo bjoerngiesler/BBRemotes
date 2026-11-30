@@ -43,6 +43,8 @@ public:
     void setOtherTextCallback(std::function<void(char)> cb) { otherTextCB_ = cb; }
 
 protected:
+    //! Through a bridge on BLE, the bridge first has to find and connect to the node.
+    virtual float pairingReplyTimeout() override { return 6.0f; }
     //! Reads one packet from the serial line if a complete line is available.
     bool receiveOne(NodeAddr& addr, MPacket& packet);
     SatLineReader reader_;

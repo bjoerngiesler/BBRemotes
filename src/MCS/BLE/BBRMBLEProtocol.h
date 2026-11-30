@@ -122,6 +122,8 @@ protected:
     NodeAddr nodeId_ = {};
     std::string advertisedUUID_, advertisedName_;
     bool discovering_ = false;
+    static const unsigned long FORWARD_DISCOVERY_MS = 3000;
+    unsigned long forwardDiscoveryUntilMS_ = 0;   // a bridge: scanning for a forwarded search until then
     int scanState_ = 0;                 // 0 off, 1 light, 2 aggressive
     unsigned long scanStartedMS_ = 0;
 };

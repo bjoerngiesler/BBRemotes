@@ -230,6 +230,8 @@ void MBLEProtocol::updateScanning() {
             auto s = seen_.find(n.addr);
             if(s == seen_.end() || millis() - s->second.ms > SIGHTING_FRESH_MS) missing = true;
         }
+        // A bridge: scan while a node it forwards to has no link (control packets connect when it's been seen)
+        if(isForwarding()) for(auto& l: links_) if(l.conn < 0) missing = true;
         if(missing && !connecting) want = 1;
     }
     bool restart = want == 1 && scanState_ == 1 && millis() - scanStartedMS_ > SCAN_RESTART_MS;
@@ -290,6 +292,12 @@ bool MBLEProtocol::transmitRaw(const NodeAddr& addr, const MPacket& packet) {
     // Paired nodes are reconnected in the background by maintainLinks().
     if((isDiscovered(addr) && !isPaired(addr)) || isForwarding()) {
         Link& nl = link(addr);
+        // A bridge forwards control packets 25 times a second: don't block on those, connect in the background and
+        // drop them until the link is up. Pairing and configuration packets wait for the connection.
+        if(isForwarding() && packet.type == MPacket::PACKET_TYPE_CONTROL) {
+            if(!nl.connecting && millis() - nl.lastAttemptMS > RECONNECT_INTERVAL_MS) startConnect(nl);
+            return false;
+        }
         if(!nl.connecting) {
             printf("Connecting to %s...\n", addr.toString().c_str());
             if(!startConnect(nl)) {
@@ -310,6 +318,14 @@ bool MBLEProtocol::transmitRaw(const NodeAddr& addr, const MPacket& packet) {
 }
 
 bool MBLEProtocol::transmitRawBroadcast(const MPacket& packet) {
+    // A bridge forwarding a search: over BLE, searching is scanning (the advertisements carry the discovery replies,
+    // which then get forwarded). The searcher repeats its broadcast every second, which keeps the scan going.
+    if(isForwarding() && packet.type == MPacket::PACKET_TYPE_PAIRING &&
+       packet.payload.pairing.type == MPairingPacket::PAIRING_DISCOVERY_BROADCAST) {
+        discovering_ = true;
+        forwardDiscoveryUntilMS_ = millis() + FORWARD_DISCOVERY_MS;
+        updateScanning();
+    }
     for(auto& c: conns_) backend_->send(c.first, &packet, sizeof(packet));
     return true; // nobody linked is not an error; COMEALIVE reaches nodes when their link comes up (linkUp())
 }
@@ -426,6 +442,10 @@ bool MBLEProtocol::step() {
     for(auto& e: events) {
         NodeAddr addr; MPacket packet;
         if(handleEvent(e, addr, packet)) incomingPacket(addr, packet);
+    }
+    if(forwardDiscoveryUntilMS_ != 0 && millis() > forwardDiscoveryUntilMS_) { // a forwarded search is over
+        forwardDiscoveryUntilMS_ = 0;
+        discovering_ = false;
     }
     if(initialized_) {
         maintainLinks();
