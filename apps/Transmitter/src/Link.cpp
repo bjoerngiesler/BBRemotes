@@ -283,7 +283,8 @@ void Link::run() {
                 std::vector<DiscoveredNode> found;
                 for(unsigned i = 0; i < protocol_->numDiscoveredNodes(); i++) {
                     const NodeDescription& d = protocol_->discoveredNode(i);
-                    if(d.isReceiver) found.push_back({std::string(d.name), d});
+                    // Droids receive and don't transmit; a left remote, say, also receives (its right remote's packets)
+                    if(d.isReceiver && !d.isTransmitter) found.push_back({std::string(d.name), d});
                 }
                 std::lock_guard<std::mutex> l(mutex_);
                 status_.busy = false;

@@ -274,7 +274,8 @@ private:
     std::string advUUID_, advName_;
     std::vector<uint8_t> txValue_;
     bool notifying_ = false;
-    struct Device { std::string name; std::vector<std::string> uuids; };
+    struct Device { std::string name; std::vector<std::string> uuids; bool fetched = false; };
+    struct PathCookie { BlueZBackend* self; std::string path; };
     std::map<std::string, Device> devices_;
     std::map<std::string, unsigned long> lastSeen_;
 
@@ -406,6 +407,20 @@ private:
             return false;
         });
         if(advChanged) reportDevice(path);
+        // A device BlueZ already knew (e.g. from an earlier run) only reports changes, like its signal strength,
+        // not its advertised service UUIDs again: ask for all its properties once.
+        if(!d.fetched && d.uuids.empty()) {
+            d.fetched = true;
+            sd_bus_call_method_async(bus_, nullptr, BLUEZ, path.c_str(), PROPS_IF, "GetAll", onDeviceGetAll,
+                                     new PathCookie{this, path}, "s", "org.bluez.Device1");
+        }
+    }
+
+    static int onDeviceGetAll(sd_bus_message* m, void* userdata, sd_bus_error*) {
+        PathCookie* ck = (PathCookie*)userdata;
+        if(!sd_bus_message_is_method_error(m, nullptr)) ck->self->deviceProperties(ck->path, m, nullptr, nullptr, nullptr, nullptr);
+        delete ck;
+        return 0;
     }
 
     void reportDevice(const std::string& path) {
