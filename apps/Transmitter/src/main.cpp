@@ -5,7 +5,7 @@
   (Link) that sends at 25 Hz. Transports: UDP (droid or SimBridge on Wi-Fi) or a SatBridge on a serial port
   (ESP-NOW droids).
 
-    bbr_transmitter [--sat <serial device> | --ble] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
+    bbr_transmitter [--sat <serial device> [--sat-bridge <radio> [--sat-channel <n>]] | --ble] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
     bbr_transmitter --headless [--pair <droid name>] [--seconds <n>] [transport options]   (tests, no window)
     Window mode also takes --pair <droid> (pair at start), --demo (test signal instead of the gamepad),
     --screenshot <file.bmp> (save the window after --screenshot-after seconds, default 5), --seconds <n> and
@@ -41,6 +41,8 @@ struct AppOptions {
     LinkOptions link;
     int fullscreen = -1;      // -1: as saved (default: full screen, except on macOS)
     bool headless = false;
+    std::string satRadio;     // --sat-bridge: the bridge is a Monaco remote, switched into bridge mode with this radio
+    int satChannel = 0;
     std::string pairWith;
     float seconds = 0;
     bool demo = false;
@@ -59,6 +61,8 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         auto next = [&](std::string& v) { if(i + 1 >= argc) return false; v = argv[++i]; return true; };
         std::string v;
         if(a == "--sat" && next(v)) o.link.satDevice = v;
+        else if(a == "--sat-bridge" && next(v)) o.satRadio = v;
+        else if(a == "--sat-channel" && next(v)) o.satChannel = atoi(v.c_str());
         else if(a == "--ble") o.link.ble = true;
         else if(a == "--if" && next(v)) o.link.udpInterface = v;
         else if(a == "--loopback") o.link.udpInterface = "127.0.0.1";
@@ -200,7 +204,9 @@ static int runHeadless(const AppOptions& o) {
     Link link;
     link.start(o.link);
     unsigned long start = millis();
-    while(!link.status().ready && link.status().error.empty() && millis() - start < 3000) delay(10);
+    // A Monaco remote as the bridge first has to set up its radio (an XBee takes several seconds)
+    unsigned long wait = o.link.satCommand.empty() ? 3000 : 20000;
+    while(!link.status().ready && link.status().error.empty() && millis() - start < wait) delay(10);
     if(!link.status().ready) { fprintf(stderr, "Link failed: %s\n", link.status().error.c_str()); link.stop(); return 1; }
     printf("Transmitter ready on %s\n", link.status().transport.c_str());
 
@@ -483,6 +489,8 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0); // line by line, also into a file: logs survive a crash
     AppOptions opt;
     if(!parseArgs(argc, argv, opt)) return 1;
+    if(!opt.satRadio.empty())   // headless uses it directly; the window applies it to the settings below
+        opt.link.satCommand = "rss satbridge " + opt.satRadio + (opt.satChannel > 0 ? " " + std::to_string(opt.satChannel) : "");
     if(opt.headless) return runHeadless(opt);
 
     if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
@@ -555,6 +563,7 @@ int main(int argc, char** argv) {
     // Transport: as saved in the settings, unless --sat was given. Each transport keeps its own pairing file
     // (through a SatBridge, droids see the bridge's radio address, not ours).
     if(!opt.link.satDevice.empty()) { prefs.transport = AppPrefs::SATBRIDGE; prefs.satDevice = opt.link.satDevice; }
+    if(!opt.satRadio.empty()) { prefs.satRadio = opt.satRadio; prefs.satChannel = opt.satChannel; }
     if(opt.link.ble) prefs.transport = AppPrefs::BLUETOOTH;
     auto linkOptions = [&opt, &prefs, &prefDir]() {
         LinkOptions lo = opt.link;

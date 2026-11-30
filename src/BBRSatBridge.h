@@ -48,6 +48,14 @@ public:
      */
     void setTextLineCallback(std::function<void(const std::string&)> cb) { textLineCB_ = cb; }
 
+    /**
+     * Timing report: every `intervalMs` the bridge writes a text line to the serial side (outside [...] lines,
+     * so MSatProtocol only logs it) with the longest times of the interval, in ms: a whole step(), the radio
+     * part (receiving and forwarding), one write to the serial side, one send to the radio, and the time between
+     * two step() calls (the caller's loop). For finding what holds up the packets. 0 switches it off.
+     */
+    void setTimingReport(unsigned long intervalMs) { reportMs_ = intervalMs; }
+
 protected:
     MProtocol* radio_;
     Stream* serial_;
@@ -56,6 +64,10 @@ protected:
     std::string text_;
     std::function<void(const std::string&)> textLineCB_;
     unsigned long toSerial_ = 0, toRadio_ = 0, invalid_ = 0, sendFailures_ = 0;
+    // timing report (microseconds, maxima since the last report)
+    unsigned long reportMs_ = 5000, lastReport_ = 0, lastStepEnd_ = 0;
+    unsigned long maxStep_ = 0, maxRadio_ = 0, maxWrite_ = 0, maxSend_ = 0, maxGap_ = 0;
+    void timingReport();
 };
 
 }; // rmt

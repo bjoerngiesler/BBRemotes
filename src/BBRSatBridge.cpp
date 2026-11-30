@@ -1,4 +1,6 @@
 #include "BBRSatBridge.h"
+#include <cstdio>
+#include <cstring>
 
 using namespace bb;
 using namespace bb::rmt;
@@ -7,9 +9,14 @@ bool SatBridge::begin() {
     if(radio_ == nullptr || serial_ == nullptr) return false;
     radio_->setForwardMode([this](const NodeAddr& addr, const MPacket& packet) {
         std::string line = serializeSatLine(addr, packet);
+        unsigned long t = micros();
         serial_->write((const uint8_t*)line.data(), line.size());
+        t = micros() - t;
+        if(t > maxWrite_) maxWrite_ = t;
         toSerial_++;
     });
+    lastReport_ = millis();
+    lastStepEnd_ = 0;
     running_ = true;
     return true;
 }
@@ -22,7 +29,11 @@ void SatBridge::end() {
 
 void SatBridge::step() {
     if(!running_) return;
+    unsigned long start = micros();
+    if(lastStepEnd_ != 0 && start - lastStepEnd_ > maxGap_) maxGap_ = start - lastStepEnd_;
     radio_->step(); // receives, and forwards everything through the callback set in begin()
+    unsigned long t = micros() - start;
+    if(t > maxRadio_) maxRadio_ = t;
 
     // Bounded, so a flood on the serial line can't starve the radio.
     for(int n=0; n<512 && serial_->available(); n++) {
@@ -44,7 +55,23 @@ void SatBridge::step() {
         NodeAddr addr;
         MPacket packet;
         if(!deserializeSatLine(reader_.line(), addr, packet)) { invalid_++; continue; }
+        unsigned long ts = micros();
         bool ok = (addr == SAT_BROADCAST_ADDR) ? radio_->transmitRawBroadcast(packet) : radio_->transmitRaw(addr, packet);
+        ts = micros() - ts;
+        if(ts > maxSend_) maxSend_ = ts;
         if(ok) toRadio_++; else sendFailures_++;
     }
+    lastStepEnd_ = micros();
+    if(lastStepEnd_ - start > maxStep_) maxStep_ = lastStepEnd_ - start;
+    if(reportMs_ != 0 && millis() - lastReport_ >= reportMs_) timingReport();
+}
+
+void SatBridge::timingReport() {
+    char line[160];
+    snprintf(line, sizeof(line), "SatBridge timing, max ms in %lus: step %.1f, radio %.1f, serial write %.1f, radio send %.1f, between steps %.1f\n",
+             reportMs_ / 1000, maxStep_ / 1000.0, maxRadio_ / 1000.0, maxWrite_ / 1000.0, maxSend_ / 1000.0, maxGap_ / 1000.0);
+    serial_->write((const uint8_t*)line, strlen(line));
+    lastReport_ = millis();
+    maxStep_ = maxRadio_ = maxWrite_ = maxSend_ = maxGap_ = 0;
+    lastStepEnd_ = micros();   // the report's own write doesn't count as a gap
 }
