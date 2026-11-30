@@ -1,5 +1,5 @@
 /*
-  udp_rx -- a Monaco receiver over UDP that runs on a PC (see README.md)
+  monaco_rx -- a Monaco receiver on a PC, over UDP, a SatBridge, or Bluetooth LE (see README.md)
 
   Behaves like a small droid: inputs "turn" and "vel" with default mixes from axes 0 and 1, accepts
   pairing requests, prints the inputs, and sends telemetry back to the paired transmitter.
@@ -8,12 +8,15 @@
   remote) can read, set and save it. The groups "drive", "lights", "wifi" and "status" hold example
   parameters of every type (float, bool, int, string, secret string, read-only) that only get printed when
   changed -- test material for configurators like the Transmitter app. So are the inputs "headPitch" and
-  "sound" (default mixes from axes 2 and 11). Saved parameters go to the files udp_rx_<name>_<group>.par next to the
-  program's working directory and are loaded at start.
+  "sound" (default mixes from axes 2 and 11). Saved parameters go to the files monaco_rx_<name>_<group>.par in
+  the working directory and are loaded at start; pairing and mixes to monaco_rx_<name>_<transport>_state.bin.
 
-    ./udp_rx [name] [seconds]     defaults: "HostRx", run forever
+    ./monaco_rx [transport options] [name] [seconds]     defaults: UDP on this computer, "HostRx", run forever
+
+  Transport options: see Transport.h (--udp, --lan, --if <ip>, --port <n>, --sat <device>, --ble).
 */
 #include <LibBBRemotes.h>
+#include "Transport.h"
 #include <cstdio>
 
 using namespace bb::rmt;
@@ -48,18 +51,18 @@ static int readParams(const std::string& key, void* data, size_t maxSize) {
 }
 
 int main(int argc, char** argv) {
-    const char* name = argc > 1 ? argv[1] : "HostRx";
-    float seconds = argc > 2 ? atof(argv[2]) : 0;
+    TransportOptions transport;
+    std::vector<std::string> args;
+    if(!parseTransportOptions(argc, argv, transport, args)) return 1;
+    std::string nameStr = args.size() > 0 ? args[0] : "HostRx";
+    const char* name = nameStr.c_str();
+    float seconds = args.size() > 1 ? atof(args[1].c_str()) : 0;
 
-    MUDPProtocol protocol;
-    // Loopback by default: works on one computer without network or macOS "Local Network" permission.
-    // BBR_UDP_LAN=1 uses the LAN instead (e.g. to talk to an ESP32); BBR_UDP_IF=<ip> picks the interface.
-    if(getenv("BBR_UDP_IF") != nullptr) protocol.setInterface(getenv("BBR_UDP_IF"));
-    else if(getenv("BBR_UDP_LAN") == nullptr) protocol.setInterface("127.0.0.1");
-    if(getenv("BBR_UDP_PORT") != nullptr) protocol.setLocalPort(atoi(getenv("BBR_UDP_PORT"))); // e.g. fixed ports in tests
-    if(!protocol.init(name)) return 1;
+    MProtocol* proto = createTransport(transport, name, true);
+    if(proto == nullptr) return 1;
+    MProtocol& protocol = *proto;
 
-    storagePrefix = std::string("udp_rx_") + name + "_";
+    storagePrefix = std::string("monaco_rx_") + name + "_";
     ParameterRegistry& reg = ParameterRegistry::global();
     reg.group("telemetry").add("rateHz", telemetryRateHz).range(1, 50).help("Telemetry rate in Hz")
         .onChange([](Parameter& p, Parameter::Source s) {
@@ -89,7 +92,7 @@ int main(int argc, char** argv) {
     rx->setMix(rx->addInput("headPitch", headPitch), AxisMix(2, INTERP_LIN_CENTERED));
     rx->setMix(rx->addInput("sound", sound), AxisMix(11, INTERP_LIN_POSITIVE));
     // Pairing and mixes (also those a remote sets) survive a restart; the protocol saves them when they change.
-    useFileStorage(protocol, std::string("udp_rx_") + name + "_state.bin");
+    useFileStorage(protocol, std::string("monaco_rx_") + name + "_" + transportKey(transport) + "_state.bin");
     if(protocol.restore()) {
         for(auto& n: protocol.pairedNodes())
             Serial.printf("Still paired with \"%s\" at %s\n", std::string(n.name).c_str(), n.addr.toString().c_str());
@@ -110,7 +113,7 @@ int main(int argc, char** argv) {
         Serial.printf("RX paired with \"%s\" at %s\n", std::string(n.name).c_str(), n.addr.toString().c_str());
     });
 
-    Serial.printf("Receiver \"%s\" ready.\n", name);
+    Serial.printf("Receiver \"%s\" ready (%s).\n", name, transportDescription(transport, proto).c_str());
     unsigned long start = millis(), lastTelemetry = 0;
     while(seconds <= 0 || millis() - start < seconds * 1000) {
         protocol.step();

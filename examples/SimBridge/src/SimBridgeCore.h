@@ -1,5 +1,5 @@
 /*
-  SimBridgeCore.h -- shared by SimBridge (ESP-NOW, USB serial) and udp_simbridge (UDP, WebSocket)
+  SimBridgeCore.h -- shared by SimBridge (ESP-NOW, USB serial) and monaco_simbridge (UDP / SatBridge / BLE, WebSocket)
 
   Defines the bridge's inputs and default mixes (those of the D-O firmware, NewDODroid) and the text
   lines both bridges send to the PC:

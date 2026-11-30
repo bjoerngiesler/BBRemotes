@@ -18,7 +18,7 @@
   speed in m/s, angles in degrees, mode as Telemetry::DriveMode (0 off, 1 vel, 2 autopos, 3 pos),
   batt in volts (battery status is "not available" if omitted).
   A browser page can read this with the Web Serial API (Chrome / Edge), see e.g. the D-O simulation.
-  examples/HostUDP/udp_simbridge does the same over Monaco/UDP and a WebSocket, without this board.
+  examples/MonacoHostTools/monaco_simbridge does the same over UDP, a SatBridge or BLE and a WebSocket, without this board.
 
   The inputs and default mixes are those of the D-O firmware (NewDODroid), so a remote set up for D-O
   works unchanged, and mixes can be inspected and changed from the remote like on the real droid.
