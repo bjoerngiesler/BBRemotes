@@ -3,20 +3,29 @@
   "version": "0.0.1",
   "keywords": "BB8, droid, utility",
   "description": "Bavarian R2 Builders Remote Code",
-  "repository":
-  {
+  "repository": {
     "type": "git",
     "url": "https://github.com/bjoerngiesler/Droids"
   },
   "frameworks": "arduino",
-  "export":
-  {
-    "exclude": ["test"]
+  "export": {
+    "exclude": [
+      "test"
+    ]
   },
-  "platforms":
-  [
+  "platforms": [
     "mbed_nano",
     "atmelsam",
     "esp32"
+  ],
+  "dependencies": [
+    {
+      "owner": "h2zero",
+      "name": "NimBLE-Arduino",
+      "version": "^2.3.0",
+      "platforms": [
+        "espressif32"
+      ]
+    }
   ]
 }

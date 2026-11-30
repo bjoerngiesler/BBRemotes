@@ -9,9 +9,9 @@
 using namespace bb;
 using namespace bb::rmt;
 
-static BLEUUID SERVICE_UUID("09b600A0-3e42-41fc-b474-e9c0c8f0c801");
-static BLEUUID NOTIFICATION_UUID("09b600b0-3e42-41fc-b474-e9c0c8f0c801");
-static BLEUUID WRITE_UUID("09b600b1-3e42-41fc-b474-e9c0c8f0c801");
+static NimBLEUUID SERVICE_UUID("09b600A0-3e42-41fc-b474-e9c0c8f0c801");
+static NimBLEUUID NOTIFICATION_UUID("09b600b0-3e42-41fc-b474-e9c0c8f0c801");
+static NimBLEUUID WRITE_UUID("09b600b1-3e42-41fc-b474-e9c0c8f0c801");
 
 const std::vector<std::string> DroidDepotProtocol::inputNames = {
     INPUT_NAME_SPEED, 
@@ -27,7 +27,6 @@ static const std::string EMPTY("");
 
 DroidDepotProtocol::DroidDepotProtocol() {
     pBLEScan_ = nullptr;
-    myDevice_ = nullptr;
     pCharacteristic_ = nullptr;
 }
 
@@ -40,9 +39,9 @@ Transmitter* DroidDepotProtocol::createTransmitter(uint8_t transmitterType) {
     return transmitter_;
 }
 
-bool DroidDepotProtocol::isAcceptableForDiscovery(BLEAdvertisedDevice advertisedDevice) {
-    if(advertisedDevice.getName() == "DROID") {
-        printf("Found device with name \"%s\"\n", advertisedDevice.getName().c_str());
+bool DroidDepotProtocol::isAcceptableForDiscovery(const NimBLEAdvertisedDevice* advertisedDevice) {
+    if(advertisedDevice->getName() == "DROID") {
+        printf("Found device with name \"%s\"\n", advertisedDevice->getName().c_str());
         return true;
     }
     return false;
@@ -52,25 +51,19 @@ bool DroidDepotProtocol::connect(const NodeAddr& addr) {
     //bb::rmt::printf("FIXME not connecting for now - just for test\n");
     //return false;
 
-    if(pClient_ == nullptr) {
-        pClient_ = BLEDevice::createClient();
-        Serial.printf(" - Created client\n");
+    if(client() == nullptr) return false;
 
-        pClient_->setClientCallbacks(this);
-    }
-
-    // Connect to the remote BLE Server.
+    // Connect to the remote BLE Server (NimBLE negotiates the MTU by itself).
     Serial.printf("Connecting to %s\n", addr.toString().c_str());
-    if(pClient_->connect(BLEAddress(addr.toString().c_str()), 1) == false) {
+    if(pClient_->connect(bleAddress(addr)) == false) {
         Serial.printf("Connecting failed\n");
         return false; // keep pClient_ for the next attempt -- setting it to nullptr leaked it
     }
 
     Serial.printf(" - Connected to server\n");
-    pClient_->setMTU(46); //set client to request maximum MTU from server (default is 23 otherwise)
   
     // Obtain a reference to the service we are after in the remote BLE server.
-    BLERemoteService* pRemoteService = pClient_->getService(SERVICE_UUID);
+    NimBLERemoteService* pRemoteService = pClient_->getService(SERVICE_UUID);
     if (pRemoteService == nullptr) {
       Serial.printf("Failed to find our service UUID: %s\n", SERVICE_UUID.toString().c_str());
       pClient_->disconnect();
@@ -99,14 +92,17 @@ bool DroidDepotProtocol::initialWrites() {
     }
 
     Serial.printf("Doing initial writes\n");
+    static const uint8_t init1[] = {0x22, 0x20, 0x01};
+    static const uint8_t init2[] = {0x27, 0x42, 0x0f, 0x44, 0x44, 0x00, 0x1f, 0x00};
+    static const uint8_t init3[] = {0x27, 0x42, 0x0f, 0x44, 0x44, 0x00, 0x18, 0x02};
     for(int i=0; i<4; i++) {
-        pCharacteristic_->writeValue({0x22, 0x20, 0x01}, 3);
+        pCharacteristic_->writeValue(init1, sizeof(init1));
         delay(500);
     }
     for(int i=0; i<2; i++) {
-        pCharacteristic_->writeValue({0x27, 0x42, 0x0f, 0x44, 0x44, 0x00, 0x1f, 0x00}, 8);
+        pCharacteristic_->writeValue(init2, sizeof(init2));
         delay(500);
-        pCharacteristic_->writeValue({0x27, 0x42, 0x0f, 0x44, 0x44, 0x00, 0x18, 0x02}, 8);
+        pCharacteristic_->writeValue(init3, sizeof(init3));
         delay(500);
     }
     Serial.printf("Initial writes done\n");
@@ -119,13 +115,6 @@ bool DroidDepotProtocol::pairWith(const NodeDescription& node) {
     if(isPaired(node.addr)) {
         Serial.printf("Already paired with %s\n", node.addr.toString().c_str());
         return false;
-    }
-
-    if(pClient_ == nullptr) {
-        pClient_ = BLEDevice::createClient();
-        Serial.printf(" - Created client\n");
-
-        pClient_->setClientCallbacks(this);
     }
 
     if(connect(node.addr) == false) {

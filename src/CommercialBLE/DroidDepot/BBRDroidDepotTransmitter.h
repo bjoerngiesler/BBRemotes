@@ -6,10 +6,7 @@
 #include "BBRConfig.h"
 #if BBR_HAS_BLE
 
-#include <BLEDevice.h>
-#include <BLEUtils.h>
-#include <BLEScan.h>
-#include <BLEAdvertisedDevice.h>
+#include <NimBLEDevice.h>
 
 #include "BBRTransmitter.h"
 #include "BBRDroidDepotProtocol.h"
