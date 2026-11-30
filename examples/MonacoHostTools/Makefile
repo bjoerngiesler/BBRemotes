@@ -46,13 +46,13 @@ $(BUILD)/examples/%.o: %.cpp
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 monaco_rx: $(BUILD)/examples/monaco_rx.o $(LIBOBJ)
-	$(CXX) $(LDFLAGS) $^ -o $@
+	$(CXX) $^ $(LDFLAGS) -o $@
 
 monaco_tx: $(BUILD)/examples/monaco_tx.o $(LIBOBJ)
-	$(CXX) $(LDFLAGS) $^ -o $@
+	$(CXX) $^ $(LDFLAGS) -o $@
 
 monaco_simbridge: $(BUILD)/examples/monaco_simbridge.o $(LIBOBJ)
-	$(CXX) $(LDFLAGS) $^ -o $@
+	$(CXX) $^ $(LDFLAGS) -o $@
 
 check: monaco_rx monaco_tx
 	@rm -f monaco_rx_CheckRx_udp_state.bin; BBR_UDP_PORT=7731 ./monaco_rx CheckRx 4 > $(BUILD)/rx0.log 2>&1 & rxpid=$$!; \
