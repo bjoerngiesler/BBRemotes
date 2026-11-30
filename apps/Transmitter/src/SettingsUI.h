@@ -7,9 +7,10 @@
 #include "imgui.h"
 #include <string>
 
-//! Which 3D model the stage shows. The settings window edits it and sets `changed` (main then loads the model and
-//! saves the choice) or `openDialog` (main shows the file dialog).
-struct ModelChoice {
+//! Settings saved between runs: display mode and which 3D model the stage shows. The settings window edits them
+//! and sets `changed` (main then applies and saves them) or `openDialog` (main shows the file dialog).
+struct AppPrefs {
+    bool fullscreen = true;    // borderless full screen; F11 / Alt+Enter toggle
     std::string path;          // model file; empty = the built-in D-O, if compiled in
     bool zUp = false;          // the file's up axis is z (common for STL)
     int turns = 0;             // quarter turns about the vertical
@@ -23,5 +24,5 @@ namespace SettingsUI {
     //! Selects a tab ("connection", "mappings", "parameters") the next time the window is drawn.
     void selectTab(const std::string& name);
     void draw(bool* open, Link& link, const LinkStatus& st, const ControlInput& live, ImFont* font, float scale,
-              ModelChoice& model);
+              AppPrefs& prefs);
 }

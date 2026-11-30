@@ -4,7 +4,7 @@ Drive Monaco droids from a PC or a handheld (ROG Ally, Steam Deck) with a gamepa
 
 **Status:** first version. Sticks and buttons, settings for connection, mappings and parameters; the IMU comes later.
 
-**Droid view:** the center shows a 3D model of the droid, loaded from an OBJ (with its .mtl colours) or STL file. Pick it in the settings, tab "Droid model": from the models folder (listed there, gamepad-friendly) or with "Choose a file...". The choice is saved. Models are scaled to droid size and centred; "Z up" and "Turn 90 degrees" fix the orientation (the front should face the viewer's right at the start). Models from files are unarticulated for now -- they turn as a whole with the steering. Articulated models need the simulation's joint data (head pivot etc.), which will come with the simulation engine. Drag to orbit the camera, double-click to reset. A small software renderer (`src/DroidView.cpp`) draws it through ImGui -- no extra GPU API; up to 400,000 triangles.
+**Droid view:** the center shows a 3D model of the droid, loaded from an OBJ (with its .mtl colours) or STL file. Pick it in the settings, tab "Display": from the models folder (listed there, gamepad-friendly) or with "Choose a file...". The choice is saved. Models are scaled to droid size and centred; "Z up" and "Turn 90 degrees" fix the orientation (the front should face the viewer's right at the start). Models from files are unarticulated for now -- they turn as a whole with the steering. Articulated models need the simulation's joint data (head pivot etc.), which will come with the simulation engine. Drag to orbit the camera, double-click to reset. A small software renderer (`src/DroidView.cpp`) draws it through ImGui -- no extra GPU API; up to 400,000 triangles.
 
 The models folder is `~/Library/Application Support/Bavarian Builders/BBRTransmitter/models` on macOS and `~/.local/share/Bavarian Builders/BBRTransmitter/models` on Linux.
 
@@ -24,10 +24,10 @@ The models folder is `~/Library/Application Support/Bavarian Builders/BBRTransmi
 ./bbr_transmitter                       # UDP on the LAN (droids, udp_simbridge on Wi-Fi)
 ./bbr_transmitter --loopback            # UDP on this computer only, e.g. with udp_rx for testing
 ./bbr_transmitter --sat /dev/cu.usbmodem2101   # ESP-NOW droids through a SatBridge (examples/SatBridge)
-./bbr_transmitter --fullscreen          # e.g. on a handheld, started as a non-Steam game
+./bbr_transmitter --windowed            # in a window (default: full screen, except on macOS)
 ```
 
-Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5); `--model <file>` shows that model (without saving the choice), `--settings connection|mappings|parameters|model` opens the settings window on that tab. `--config-test` (headless, with `--pair`) changes a mapping and some parameters on the droid, checks the read-back and restores them -- `make check` runs it against `udp_rx`, whose example parameters cover every type.
+Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5); `--model <file>` shows that model (without saving the choice), `--settings connection|mappings|parameters|display` opens the settings window on that tab. `--config-test` (headless, with `--pair`) changes a mapping and some parameters on the droid, checks the read-back and restores them -- `make check` runs it against `udp_rx`, whose example parameters cover every type.
 
 ## On a handheld with Bazzite
 
@@ -49,7 +49,7 @@ For Game Mode, make a start script, e.g. `~/bbr-transmitter.sh`, and make it exe
 
 ```
 #!/bin/sh
-exec distrobox enter bbr -- "$HOME/BBRemotes/apps/Transmitter/bbr_transmitter" --fullscreen
+exec distrobox enter bbr -- "$HOME/BBRemotes/apps/Transmitter/bbr_transmitter"
 ```
 
 Then in Steam (Desktop Mode): Games > Add a Non-Steam Game > Browse > the script. In Game Mode, set its controller layout to plain "Gamepad" so Steam Input doesn't turn a stick into a mouse. If "Search for droids" finds nothing on the LAN, check the firewall (`sudo firewall-cmd --list-all`): the transmitter uses UDP port 7701 (multicast group 239.255.66.82) and ports from 7711 up.
@@ -68,7 +68,7 @@ Then in Steam (Desktop Mode): Games > Add a Non-Steam Game > Browse > the script
 
 - **Connection:** search for droids, pair, unpair.
 - **Mappings:** the droid's inputs and the receiver-side mix that feeds each one -- axis, 5-point curve (presets or per point), optional second axis added or multiplied. The plot shows where the controls are right now, computed exactly as when sending. "Apply to droid" sends the mix and reads it back to confirm.
-- **Droid model:** which 3D model the stage shows (see above).
+- **Display:** full screen on/off (also F11 or Alt+Enter; saved), and which 3D model the stage shows (see above).
 - **Parameters:** the droid's parameter groups, with a widget per type (slider for bounded numbers, checkbox, text, hidden text for secrets; read-only ones greyed out). A value goes to the droid when you finish editing it; "Save on droid" makes the changes permanent.
 
 While it is open, the gamepad steers the menu and the droid gets neutral values. Without a gamepad: WASD = left stick, arrow keys = right stick, 1-4 = A/B/X/Y.

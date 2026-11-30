@@ -5,7 +5,7 @@
   (Link) that sends at 25 Hz. Transports: UDP (droid or SimBridge on Wi-Fi) or a SatBridge on a serial port
   (ESP-NOW droids).
 
-    bbr_transmitter [--sat <serial device>] [--if <ip> | --loopback] [--name <node name>] [--fullscreen]
+    bbr_transmitter [--sat <serial device>] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
     bbr_transmitter --headless [--pair <droid name>] [--seconds <n>] [transport options]   (tests, no window)
     Window mode also takes --pair <droid> (pair at start), --demo (test signal instead of the gamepad),
     --screenshot <file.bmp> (save the window after --screenshot-after seconds, default 5), --seconds <n> and
@@ -39,7 +39,7 @@
 
 struct AppOptions {
     LinkOptions link;
-    bool fullscreen = false;
+    int fullscreen = -1;      // -1: as saved (default: full screen, except on macOS)
     bool headless = false;
     std::string pairWith;
     float seconds = 0;
@@ -62,7 +62,8 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--if" && next(v)) o.link.udpInterface = v;
         else if(a == "--loopback") o.link.udpInterface = "127.0.0.1";
         else if(a == "--name" && next(v)) o.link.name = v;
-        else if(a == "--fullscreen") o.fullscreen = true;
+        else if(a == "--fullscreen") o.fullscreen = 1;
+        else if(a == "--windowed") o.fullscreen = 0;
         else if(a == "--headless") o.headless = true;
         else if(a == "--pair" && next(v)) o.pairWith = v;
         else if(a == "--seconds" && next(v)) o.seconds = atof(v.c_str());
@@ -143,7 +144,7 @@ static int runConfigTest(Link& link) {
 static std::mutex dialogMutex;      // the file dialog's callback may come from another thread
 static std::string dialogResult;
 
-static void loadPrefs(const std::string& file, ModelChoice& m) {
+static void loadPrefs(const std::string& file, AppPrefs& m) {
     std::ifstream f(file);
     std::string line;
     while(std::getline(f, line)) {
@@ -153,15 +154,16 @@ static void loadPrefs(const std::string& file, ModelChoice& m) {
         if(k == "model") m.path = v;
         else if(k == "modelZUp") m.zUp = v == "1";
         else if(k == "modelTurns") m.turns = atoi(v.c_str()) & 3;
+        else if(k == "fullscreen") m.fullscreen = v == "1";
     }
 }
 
-static void savePrefs(const std::string& file, const ModelChoice& m) {
+static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
-    f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\n";
+    f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0) << "\n";
 }
 
-static void applyModel(DroidView& droid, ModelChoice& m) {
+static void applyModel(DroidView& droid, AppPrefs& m) {
     std::string error;
     if(m.path.empty()) {
         m.status = droid.loadDO() ? "D-O (built in)" : "none";
@@ -396,9 +398,26 @@ int main(int argc, char** argv) {
     }
     float scale = SDL_GetDisplayContentScale(SDL_GetPrimaryDisplay());
     if(scale <= 0) scale = 1;
-    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (opt.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
+    // Saved settings: display mode and droid model (--fullscreen/--windowed and --model override them)
+    std::string prefDir;
+    if(char* pp = SDL_GetPrefPath("Bavarian Builders", "BBRTransmitter")) { prefDir = pp; SDL_free(pp); }
+    AppPrefs prefs;
+    prefs.modelsDir = prefDir + "models";
+    std::error_code ec;
+    std::filesystem::create_directories(prefs.modelsDir, ec);
+#ifdef __APPLE__
+    prefs.fullscreen = false;  // the default; a saved choice overrides it
+#endif
+    loadPrefs(prefDir + "settings.txt", prefs);
+    if(!opt.model.empty()) prefs.path = opt.model;
+    if(opt.fullscreen >= 0) prefs.fullscreen = opt.fullscreen == 1;
+    // Borderless full screen at the desktop resolution: covers panels, docks and the title bar
+    SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (prefs.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
     SDL_Window* window = SDL_CreateWindow("BBRemotes Transmitter", 1280, 720, flags);
     if(window == nullptr) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+    SDL_SetWindowFullscreenMode(window, nullptr);   // nullptr = desktop mode, no video mode switch
+    SDL_SetWindowFullscreen(window, prefs.fullscreen);
+    bool windowFullscreen = prefs.fullscreen;
     SDL_Renderer* renderer = SDL_CreateRenderer(window, nullptr);
     if(renderer == nullptr) { fprintf(stderr, "SDL_CreateRenderer: %s\n", SDL_GetError()); return 1; }
     SDL_SetRenderVSync(renderer, 1);
@@ -443,17 +462,8 @@ int main(int argc, char** argv) {
     Link link;
     link.start(opt.link);
 
-    // The droid model: the saved choice (or --model), else the built-in D-O if compiled in
-    std::string prefDir;
-    if(char* pp = SDL_GetPrefPath("Bavarian Builders", "BBRTransmitter")) { prefDir = pp; SDL_free(pp); }
-    ModelChoice model;
-    model.modelsDir = prefDir + "models";
-    std::error_code ec;
-    std::filesystem::create_directories(model.modelsDir, ec);
-    loadPrefs(prefDir + "settings.txt", model);
-    if(!opt.model.empty()) model.path = opt.model;
     DroidView droid;
-    applyModel(droid, model);
+    applyModel(droid, prefs);
     DroidView::Camera cam, camDefault;
     DroidView::Pose pose;
     unsigned long lastFrameMs = millis();
@@ -484,6 +494,12 @@ int main(int argc, char** argv) {
             if(e.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN && e.gbutton.button == SDL_GAMEPAD_BUTTON_BACK) panelOpen = !panelOpen;
             if(e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_C && !io.WantTextInput) panelOpen = !panelOpen;
             if(e.type == SDL_EVENT_KEY_DOWN && e.key.scancode == SDL_SCANCODE_ESCAPE && panelOpen) panelOpen = false;
+            // the window manager may change it too (e.g. its own full screen shortcut)
+            if(e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN || e.type == SDL_EVENT_WINDOW_LEAVE_FULLSCREEN) {
+                windowFullscreen = prefs.fullscreen = e.type == SDL_EVENT_WINDOW_ENTER_FULLSCREEN;
+            }
+            if(e.type == SDL_EVENT_KEY_DOWN && !e.key.repeat && (e.key.scancode == SDL_SCANCODE_F11 ||
+               (e.key.scancode == SDL_SCANCODE_RETURN && (e.key.mod & SDL_KMOD_ALT)))) { prefs.fullscreen = !prefs.fullscreen; prefs.changed = true; }
         }
 
         // While the connect panel is open, the gamepad navigates the menu and the droid gets neutral values.
@@ -600,22 +616,23 @@ int main(int argc, char** argv) {
         if(st.inputStale || panelOpen) c.text(724, 648, 14, ui::WARN, panelOpen ? "Menu open: sending neutral values" : "No input: sending neutral values");
 
         // Settings window (connection, mappings, parameters)
-        if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s, model);
-        if(model.openDialog) {
-            model.openDialog = false;
+        if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s, prefs);
+        if(prefs.openDialog) {
+            prefs.openDialog = false;
             static const SDL_DialogFileFilter filters[] = {{"3D models", "obj;stl;OBJ;STL"}};
             SDL_ShowOpenFileDialog([](void*, const char* const* files, int) {
                 if(files != nullptr && files[0] != nullptr) { std::lock_guard<std::mutex> l(dialogMutex); dialogResult = files[0]; }
-            }, nullptr, window, filters, 1, model.modelsDir.c_str(), false);
+            }, nullptr, window, filters, 1, prefs.modelsDir.c_str(), false);
         }
         {
             std::lock_guard<std::mutex> l(dialogMutex);
-            if(!dialogResult.empty()) { model.path = dialogResult; dialogResult.clear(); model.changed = true; }
+            if(!dialogResult.empty()) { prefs.path = dialogResult; dialogResult.clear(); prefs.changed = true; }
         }
-        if(model.changed) {
-            model.changed = false;
-            applyModel(droid, model);
-            savePrefs(prefDir + "settings.txt", model);
+        if(prefs.changed) {
+            prefs.changed = false;
+            if(prefs.fullscreen != windowFullscreen) { SDL_SetWindowFullscreen(window, prefs.fullscreen); windowFullscreen = prefs.fullscreen; }
+            else applyModel(droid, prefs);
+            savePrefs(prefDir + "settings.txt", prefs);
         }
 
         ImGui::Render();

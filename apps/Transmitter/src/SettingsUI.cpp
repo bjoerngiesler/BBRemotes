@@ -300,7 +300,11 @@ void parametersTab(Link& link, const LinkStatus& st, float scale) {
     ImGui::EndDisabled();
 }
 
-void modelTab(ModelChoice& model, float scale) {
+void displayTab(AppPrefs& prefs, float scale) {
+    if(ImGui::Checkbox("Full screen", &prefs.fullscreen)) prefs.changed = true;
+    ImGui::SameLine();
+    ImGui::TextColored(MUTED, "(also F11 or Alt+Enter)");
+    ImGui::SeparatorText("Droid model");
     // The models folder, rescanned every few seconds (files may be copied in while the app runs)
     static std::vector<std::string> files;
     static unsigned long lastScan = 0;
@@ -308,7 +312,7 @@ void modelTab(ModelChoice& model, float scale) {
         lastScan = millis();
         files.clear();
         std::error_code ec;
-        for(auto& e: std::filesystem::directory_iterator(model.modelsDir, ec)) {
+        for(auto& e: std::filesystem::directory_iterator(prefs.modelsDir, ec)) {
             std::string ext = e.path().extension().string();
             std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
             if(ext == ".obj" || ext == ".stl") files.push_back(e.path().string());
@@ -317,37 +321,37 @@ void modelTab(ModelChoice& model, float scale) {
     }
     ImGui::TextColored(MUTED, "Shown now:");
     ImGui::SameLine();
-    ImGui::Text("%s", model.status.c_str());
+    ImGui::Text("%s", prefs.status.c_str());
     ImGui::Spacing();
 
     ImGui::BeginChild("models", ImVec2(560 * scale, 0), ImGuiChildFlags_Borders);
-    if(DroidView::haveBuiltinDO() && ImGui::Selectable("D-O (built in, moving head and wheels)", model.path.empty())) {
-        model.path.clear(); model.changed = true;
+    if(DroidView::haveBuiltinDO() && ImGui::Selectable("D-O (built in, moving head and wheels)", prefs.path.empty())) {
+        prefs.path.clear(); prefs.changed = true;
     }
     for(const std::string& f: files) {
         std::string name = std::filesystem::path(f).filename().string();
-        if(ImGui::Selectable(name.c_str(), model.path == f)) { model.path = f; model.changed = true; }
+        if(ImGui::Selectable(name.c_str(), prefs.path == f)) { prefs.path = f; prefs.changed = true; }
     }
-    bool listed = model.path.empty() || std::find(files.begin(), files.end(), model.path) != files.end();
-    if(!listed) ImGui::Selectable((std::filesystem::path(model.path).filename().string() + " (elsewhere)").c_str(), true);
+    bool listed = prefs.path.empty() || std::find(files.begin(), files.end(), prefs.path) != files.end();
+    if(!listed) ImGui::Selectable((std::filesystem::path(prefs.path).filename().string() + " (elsewhere)").c_str(), true);
     if(files.empty()) ImGui::TextColored(MUTED, "No OBJ or STL files in the models folder yet.");
     ImGui::EndChild();
     ImGui::SameLine();
 
     ImGui::BeginGroup();
-    if(ImGui::Button("Choose a file...")) model.openDialog = true;
-    if(ImGui::Button("Open the models folder")) SDL_OpenURL(("file://" + model.modelsDir).c_str());
+    if(ImGui::Button("Choose a file...")) prefs.openDialog = true;
+    if(ImGui::Button("Open the models folder")) SDL_OpenURL(("file://" + prefs.modelsDir).c_str());
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380 * scale);
-    ImGui::TextColored(MUTED, "%s", model.modelsDir.c_str());
+    ImGui::TextColored(MUTED, "%s", prefs.modelsDir.c_str());
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
-    ImGui::BeginDisabled(model.path.empty());
+    ImGui::BeginDisabled(prefs.path.empty());
     ImGui::Text("Orientation");
-    int up = model.zUp ? 1 : 0;
-    if(ImGui::RadioButton("Y up", &up, 0)) { model.zUp = false; model.changed = true; }
+    int up = prefs.zUp ? 1 : 0;
+    if(ImGui::RadioButton("Y up", &up, 0)) { prefs.zUp = false; prefs.changed = true; }
     ImGui::SameLine();
-    if(ImGui::RadioButton("Z up", &up, 1)) { model.zUp = true; model.changed = true; }
-    if(ImGui::Button("Turn 90 degrees")) { model.turns = (model.turns + 1) % 4; model.changed = true; }
+    if(ImGui::RadioButton("Z up", &up, 1)) { prefs.zUp = true; prefs.changed = true; }
+    if(ImGui::Button("Turn 90 degrees")) { prefs.turns = (prefs.turns + 1) % 4; prefs.changed = true; }
     ImGui::EndDisabled();
     ImGui::Spacing();
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 380 * scale);
@@ -359,10 +363,10 @@ void modelTab(ModelChoice& model, float scale) {
 
 } // namespace
 
-void SettingsUI::selectTab(const std::string& name) { pendingTab = name; }
+void SettingsUI::selectTab(const std::string& name) { pendingTab = name == "model" ? "display" : name; }
 
 void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const ControlInput& live, ImFont* font, float scale,
-                      ModelChoice& model) {
+                      AppPrefs& prefs) {
     // A different droid (or none): forget what we loaded for the previous one.
     if(st.pairedName != S.seenPaired) {
         S = State();
@@ -379,7 +383,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
         if(ImGui::BeginTabItem("Connection", nullptr, tabFlags("connection"))) { connectionTab(link, st, scale); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale); ImGui::EndTabItem(); }
-        if(ImGui::BeginTabItem("Droid model", nullptr, tabFlags("model"))) { modelTab(model, scale); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Display", nullptr, tabFlags("display"))) { displayTab(prefs, scale); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
     ImGui::End();
