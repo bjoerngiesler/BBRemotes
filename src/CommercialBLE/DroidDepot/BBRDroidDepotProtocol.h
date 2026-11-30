@@ -4,7 +4,7 @@
 #include "BBRConfig.h"
 #if BBR_HAS_BLE
 
-#include <BLEAdvertisedDevice.h>
+#include <NimBLEDevice.h>
 
 #include "../BBRBLEProtocol.h"
 
@@ -24,7 +24,7 @@ public:
     virtual Receiver* createReceiver() override { return nullptr; }
     virtual Configurator* createConfigurator() { return nullptr; }
 
-    virtual bool isAcceptableForDiscovery(BLEAdvertisedDevice advertisedDevice) override;
+    virtual bool isAcceptableForDiscovery(const NimBLEAdvertisedDevice* advertisedDevice) override;
     virtual bool acceptsPairingRequests() override { return false; }
 
     virtual bool pairWith(const NodeDescription& node) override;
@@ -52,7 +52,7 @@ protected:
 
     static const std::vector<std::string> inputNames;
 
-    BLERemoteCharacteristic *pCharacteristic_;
+    NimBLERemoteCharacteristic *pCharacteristic_;
 }; // class DroidDepotProtocol
 }; // namespace rmt
 }; // namespace bb

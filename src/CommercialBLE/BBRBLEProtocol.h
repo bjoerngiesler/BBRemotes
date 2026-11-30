@@ -6,18 +6,17 @@
 #include "BBRConfig.h"
 #if BBR_HAS_BLE
 
-#include <BLEDevice.h>
-#include <BLEUtils.h>
-#include <BLEScan.h>
-#include <BLEAdvertisedDevice.h>
+#include <NimBLEDevice.h>
 
 #include "BBRProtocol.h"
 
 namespace bb {
 namespace rmt {
 
-//! Bluetooth Low Energy Protocol superclass for commercial BLE receivers
-class BLEProtocol: public Protocol, public BLEAdvertisedDeviceCallbacks, public BLEClientCallbacks {
+//! Bluetooth Low Energy Protocol superclass for commercial BLE receivers. Uses NimBLE-Arduino (less flash and RAM
+//! than the Bluedroid-based ESP32 BLE library, more simultaneous connections). Only one BLE stack can run at a
+//! time, so everything in BBRemotes that uses BLE goes through NimBLE.
+class BLEProtocol: public Protocol, public NimBLEScanCallbacks, public NimBLEClientCallbacks {
 public:
     BLEProtocol();
 
@@ -28,11 +27,11 @@ public:
 
     // BLE callbacks
     virtual bool discoverNodes(float timeout = 5) override;
-    virtual void onResult(BLEAdvertisedDevice advertisedDevice) override;
+    virtual void onResult(const NimBLEAdvertisedDevice* advertisedDevice) override;
 
-    virtual bool isAcceptableForDiscovery(BLEAdvertisedDevice advertisedDevice) = 0;
+    virtual bool isAcceptableForDiscovery(const NimBLEAdvertisedDevice* advertisedDevice) = 0;
 
-    BLEClient* getClient() { return pClient_; }
+    NimBLEClient* getClient() { return pClient_; }
 
     virtual bool requiresConnection() override { return true; }
     virtual bool isConnected() override { return connected_; }
@@ -40,17 +39,20 @@ public:
     virtual bool connect() override;
 
     // BLEClientCallbacks methods
-    void onConnect(BLEClient *pClient) override;
-    void onDisconnect(BLEClient *pClient) override;
+    void onConnect(NimBLEClient *pClient) override;
+    void onDisconnect(NimBLEClient *pClient, int reason) override;
 
 protected:
     virtual bool connect(const NodeAddr& addr) override = 0;
+    //! The node's BLE address, with the address type (public / random) remembered from discovery.
+    NimBLEAddress bleAddress(const NodeAddr& addr);
+    //! Creates the client on first use.
+    NimBLEClient* client();
 
-    BLEScan* pBLEScan_;
-    BLEAdvertisedDevice* myDevice_;
-    BLERemoteCharacteristic* pRemoteCharacteristic_;
+    NimBLEScan* pBLEScan_;
+    NimBLERemoteCharacteristic* pRemoteCharacteristic_;
 
-    BLEClient* pClient_;
+    NimBLEClient* pClient_;
 
     bool connected_;
     bool initialized_;

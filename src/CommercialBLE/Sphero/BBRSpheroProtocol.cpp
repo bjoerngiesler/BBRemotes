@@ -9,10 +9,10 @@
 using namespace bb;
 using namespace bb::rmt;
 
-static BLEUUID INITIAL_SVC_UUID("00020001-574f-4f20-5370-6865726f2121");
-static BLEUUID INITIAL_CHR_UUID("00020005-574f-4f20-5370-6865726f2121");
-static BLEUUID CONTROL_SVC_UUID("00010001-574f-4f20-5370-6865726f2121");
-static BLEUUID CONTROL_CHR_UUID("00010002-574f-4f20-5370-6865726f2121");
+static NimBLEUUID INITIAL_SVC_UUID("00020001-574f-4f20-5370-6865726f2121");
+static NimBLEUUID INITIAL_CHR_UUID("00020005-574f-4f20-5370-6865726f2121");
+static NimBLEUUID CONTROL_SVC_UUID("00010001-574f-4f20-5370-6865726f2121");
+static NimBLEUUID CONTROL_CHR_UUID("00010002-574f-4f20-5370-6865726f2121");
 
 static const uint8_t ESC = 0xAB;
 static const uint8_t SOP = 0x8D;
@@ -37,11 +37,11 @@ Transmitter* SpheroProtocol::createTransmitter(uint8_t transmitterType) {
     return transmitter_;
 }
 
-bool SpheroProtocol::isAcceptableForDiscovery(BLEAdvertisedDevice advertisedDevice) {
-    std::string str(advertisedDevice.getName().c_str());
+bool SpheroProtocol::isAcceptableForDiscovery(const NimBLEAdvertisedDevice* advertisedDevice) {
+    std::string str = advertisedDevice->getName();
 
     if(str.rfind("D2-", 0) == 0) {
-        Serial.printf("Found device with name \"%s\"\n", advertisedDevice.getName().c_str());
+        Serial.printf("Found device with name \"%s\"\n", str.c_str());
         return true;
     }
     return false;
@@ -82,12 +82,6 @@ bool SpheroProtocol::pairWith(const NodeDescription& descr) {
         return false;
     }
 
-    if(pClient_ == nullptr) {
-        pClient_ = BLEDevice::createClient();
-        Serial.printf(" - Created client\n");
-        pClient_->setClientCallbacks(this);
-    }
-
     if(connect(descr.addr) == false) {
         Serial.printf("Could not connect\n");
         return false;
@@ -100,23 +94,18 @@ bool SpheroProtocol::pairWith(const NodeDescription& descr) {
 
 
 bool SpheroProtocol::connect(const NodeAddr& addr) {
-    if(pClient_ == nullptr) {
-        pClient_ = BLEDevice::createClient();
-        Serial.printf(" - Created client\n");
-        pClient_->setClientCallbacks(this);
-    }
-    
-    // Connect to the remove BLE Server.
+    if(client() == nullptr) return false;
+
+    // Connect to the remote BLE Server (NimBLE negotiates the MTU by itself).
     Serial.printf("Connecting to %s\n", addr.toString().c_str());
-    if(pClient_->connect(BLEAddress(addr.toString().c_str()), 1) == false) {
+    if(pClient_->connect(bleAddress(addr)) == false) {
         Serial.printf("Connecting failed\n");
         return false;
     }
     Serial.printf(" - Connected to server\n");
-    pClient_->setMTU(46); //set client to request maximum MTU from server (default is 23 otherwise)
   
     // Obtain a reference to the service we are after in the remote BLE server.
-    BLERemoteService* pRemoteService = pClient_->getService(INITIAL_SVC_UUID);
+    NimBLERemoteService* pRemoteService = pClient_->getService(INITIAL_SVC_UUID);
     if (pRemoteService == nullptr) {
       Serial.printf("Failed to find initial service UUID: %s\n", INITIAL_SVC_UUID.toString().c_str());
       pClient_->disconnect();

@@ -6,7 +6,7 @@
 #include "BBRConfig.h"
 #if BBR_HAS_BLE
 
-#include <BLEAdvertisedDevice.h>
+#include <NimBLEDevice.h>
 #include "../BBRBLEProtocol.h"
 
 namespace bb {
@@ -25,7 +25,7 @@ public:
 
     virtual bool pairWith(const NodeDescription& descr) override;
 
-    virtual bool isAcceptableForDiscovery(BLEAdvertisedDevice advertisedDevice) override;
+    virtual bool isAcceptableForDiscovery(const NimBLEAdvertisedDevice* advertisedDevice) override;
     virtual bool acceptsPairingRequests() override { return false; }
 
     virtual bool syncInputs(const NodeDescription& descr);
@@ -46,7 +46,7 @@ protected:
     virtual bool connect(const NodeAddr& addr) override;
     bool initialWrites();
 
-    BLERemoteCharacteristic *pInitialChar_, *pControlChar_;
+    NimBLERemoteCharacteristic *pInitialChar_, *pControlChar_;
 };
 };
 };
