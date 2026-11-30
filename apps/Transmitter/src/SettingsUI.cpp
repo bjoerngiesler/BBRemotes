@@ -130,21 +130,22 @@ ImGuiTabItemFlags tabFlags(const char* name) {
     return ImGuiTabItemFlags_SetSelected;
 }
 
-// How to reach droids: over the network (UDP), or through a SatBridge -- a small ESP32 board on USB that brings
-// ESP-NOW (or XBee) to the handheld, with the range of the Monaco remotes.
+// How to reach droids: over the network (UDP), through a SatBridge -- a small ESP32 board on USB that brings
+// ESP-NOW (or XBee) to the handheld, with the range of the Monaco remotes -- or over Bluetooth LE.
 void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
     static std::vector<std::string> ports;
     static bool scanned = false;
     if(!scanned) { ports = Link::serialPorts(); scanned = true; }
 
-    static int uiSat = -1;           // what the radio buttons show; applied once a device is known
-    if(uiSat < 0) uiSat = prefs.useSat ? 1 : 0;
-    bool useSat = uiSat == 1;
+    static int uiTransport = -1;     // what the radio buttons show; a SatBridge is applied once a device is known
+    if(uiTransport < 0) uiTransport = prefs.transport;
     std::string device = prefs.satDevice;
-    if(ImGui::RadioButton("Network (Wi-Fi)", !useSat)) useSat = false;
+    if(ImGui::RadioButton("Network (Wi-Fi)", uiTransport == AppPrefs::NETWORK)) uiTransport = AppPrefs::NETWORK;
     ImGui::SameLine();
-    if(ImGui::RadioButton("SatBridge (USB radio)", useSat)) { useSat = true; ports = Link::serialPorts(); }
-    uiSat = useSat ? 1 : 0;
+    if(ImGui::RadioButton("Bluetooth", uiTransport == AppPrefs::BLUETOOTH)) uiTransport = AppPrefs::BLUETOOTH;
+    ImGui::SameLine();
+    if(ImGui::RadioButton("SatBridge (USB radio)", uiTransport == AppPrefs::SATBRIDGE)) { uiTransport = AppPrefs::SATBRIDGE; ports = Link::serialPorts(); }
+    bool useSat = uiTransport == AppPrefs::SATBRIDGE;
     if(useSat) {
         if(device.empty() && !ports.empty()) device = ports[0];
         auto label = [](const std::string& p) { size_t s = p.rfind('/'); return s == std::string::npos ? p : p.substr(s + 1); };
@@ -156,8 +157,8 @@ void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
         ImGui::SameLine();
         if(ImGui::Button("Refresh")) ports = Link::serialPorts();
     }
-    if((useSat != prefs.useSat || device != prefs.satDevice) && (!useSat || !device.empty())) {
-        prefs.useSat = useSat;
+    if((uiTransport != prefs.transport || (useSat && device != prefs.satDevice)) && (!useSat || !device.empty())) {
+        prefs.transport = uiTransport;
         prefs.satDevice = device;
         prefs.linkChanged = prefs.changed = true;
     }

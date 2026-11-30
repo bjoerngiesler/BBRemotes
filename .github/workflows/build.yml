@@ -1,0 +1,91 @@
+# Builds the Transmitter app and the Monaco host tools for Linux (x86_64: Steam Deck, ROG Ally with Bazzite, desktop
+# Linux), runs their tests, and packs everything into bbremotes-linux-x86_64.tar.gz:
+#  - on every push and pull request: downloadable from the run's page (Actions -> the run -> Artifacts),
+#  - for a version tag (v0.1, v1.0.2, ...): also attached to a GitHub Release.
+#
+# Built on Ubuntu 22.04 (glibc 2.35), with SDL3 and the C++ runtime linked in, so the binaries run on any newer
+# distribution; at run time they only need glibc, libsystemd (Bluetooth LE through BlueZ) and the desktop's own
+# graphics, sound and input libraries, which SDL loads when it starts.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # to attach files to a release
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    env:
+      SDL_BRANCH: release-3.2.x
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build pkg-config libsystemd-dev \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxi-dev libxfixes-dev libxss-dev libxtst-dev \
+            libxkbcommon-dev libwayland-dev libegl1-mesa-dev libgl1-mesa-dev libgles2-mesa-dev libdrm-dev libgbm-dev \
+            libpulse-dev libpipewire-0.3-dev libasound2-dev libudev-dev libdbus-1-dev
+
+      - name: SDL3 version
+        id: sdl
+        run: echo "sha=$(git ls-remote https://github.com/libsdl-org/SDL.git refs/heads/$SDL_BRANCH | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: SDL3 from the cache
+        id: sdlcache
+        uses: actions/cache@v4
+        with:
+          path: ~/sdl3
+          key: sdl3-static-ubuntu22-${{ steps.sdl.outputs.sha }}
+
+      - name: SDL3 (static library)
+        if: steps.sdlcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SDL_BRANCH" https://github.com/libsdl-org/SDL.git sdl
+          cmake -S sdl -B sdl/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$HOME/sdl3" \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+          cmake --build sdl/build
+          cmake --install sdl/build
+
+      - name: Transmitter
+        run: PKG_CONFIG_PATH="$HOME/sdl3/lib/pkgconfig" make -C apps/Transmitter STATIC=1 -j4
+
+      - name: Host tools
+        run: make -C examples/MonacoHostTools STATIC=1 -j4
+
+      - name: Tests
+        run: |
+          make -C examples/MonacoHostTools check
+          PKG_CONFIG_PATH="$HOME/sdl3/lib/pkgconfig" make -C apps/Transmitter check STATIC=1
+
+      - name: Package
+        run: |
+          d=bbremotes-linux-x86_64
+          mkdir -p $d
+          cp apps/Transmitter/bbr_transmitter examples/MonacoHostTools/monaco_simbridge examples/MonacoHostTools/monaco_rx \
+             examples/MonacoHostTools/monaco_tx examples/MonacoHostTools/viewer.html $d/
+          cp "Documentation/Testing the Transmitter.md" $d/HOWTO.md
+          echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
+          echo "--- what the binaries need at run time:"
+          for b in $d/bbr_transmitter $d/monaco_simbridge; do echo "$b:"; ldd $b; done
+          echo "--- newest glibc symbol used:"
+          objdump -T $d/bbr_transmitter | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          tar czf $d.tar.gz $d
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bbremotes-linux-x86_64
+          path: bbremotes-linux-x86_64.tar.gz
+
+      - name: Release (version tags only)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: bbremotes-linux-x86_64.tar.gz

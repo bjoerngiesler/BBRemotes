@@ -1,5 +1,6 @@
 # BBRemotes Transmitter -- builds on macOS and Linux (SDL3 required: brew install sdl3 / dnf install SDL3-devel).
 #   make            build bbr_transmitter
+#   make STATIC=1   release build for Linux: SDL3 and the C++ runtime linked in
 #   make check      headless test: transmitter -> monaco_rx over loopback, including changing a mapping and
 #                   parameters (needs ../../examples/MonacoHostTools)
 #   make clean
@@ -12,6 +13,12 @@ CXX      ?= c++
 
 SDL_CFLAGS := $(shell pkg-config --cflags sdl3 2>/dev/null || (test -d /opt/homebrew/include/SDL3 && echo -I/opt/homebrew/include) || (test -d /usr/local/include/SDL3 && echo -I/usr/local/include))
 SDL_LIBS   := $(shell pkg-config --libs sdl3 2>/dev/null || (test -d /opt/homebrew/lib && echo -L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -lSDL3) || echo -lSDL3)
+# STATIC=1 (release builds, Linux): SDL3 and the C++ runtime linked in -- the binary then only needs glibc (and
+# libsystemd for Bluetooth), so one build runs on Bazzite, SteamOS and other distributions.
+ifeq ($(STATIC),1)
+SDL_LIBS   := $(shell pkg-config --static --libs sdl3)
+LDFLAGS    += -static-libstdc++ -static-libgcc
+endif
 
 # 32-bit draw list indices: the droid model alone has more vertices than 16 bits can address
 CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 '-DImDrawIdx=unsigned int' -I$(HOST)/include -I$(LIB) -I$(IMGUI) -I$(IMGUI)/backends -Isrc $(SDL_CFLAGS)

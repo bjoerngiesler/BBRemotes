@@ -145,6 +145,36 @@ bool Link::setupProtocol() {
         protocol_ = sat;
         std::lock_guard<std::mutex> l(mutex_);
         status_.transport = "SatBridge " + options_.satDevice;
+    } else if(options_.ble) {
+#if BBR_HAS_MONACO_BLE
+        MBLEProtocol* ble = new MBLEProtocol;
+        // Our node ID: created once, kept, so droids recognize us after a restart
+        NodeAddr id = {};
+        if(!options_.bleIdFile.empty()) {
+            if(FILE* f = fopen(options_.bleIdFile.c_str(), "rb")) { if(fread(id.byte, 1, 6, f) != 6) id = NodeAddr(); fclose(f); }
+            if(id.isZero()) {
+                uint8_t b[6];
+                for(auto& x: b) x = uint8_t(rand() >> 8);
+                b[0] = (b[0] & 0xfc) | 0x02; // locally administered: can't clash with a real address
+                id.fromMACAddress(b);
+                if(FILE* f = fopen(options_.bleIdFile.c_str(), "wb")) { fwrite(id.byte, 1, 6, f); fclose(f); }
+            }
+        }
+        ble->setNodeId(id);
+        if(!ble->init(options_.name)) {
+            delete ble;
+            std::lock_guard<std::mutex> l(mutex_);
+            status_.error = "Bluetooth is not available";
+            return false;
+        }
+        protocol_ = ble;
+        std::lock_guard<std::mutex> l(mutex_);
+        status_.transport = "Bluetooth LE " + ble->nodeId().toString();
+#else
+        std::lock_guard<std::mutex> l(mutex_);
+        status_.error = "This build has no Bluetooth LE";
+        return false;
+#endif
     } else {
         MUDPProtocol* udp = new MUDPProtocol;
         if(!options_.udpInterface.empty()) udp->setInterface(options_.udpInterface.c_str());

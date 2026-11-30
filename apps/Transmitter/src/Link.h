@@ -26,6 +26,8 @@ struct LinkOptions {
     std::string name = "Handheld";   // our node name
     std::string satDevice;           // non-empty: Monaco through a SatBridge on this serial port
     std::string udpInterface;        // UDP: interface IP ("127.0.0.1" = this computer only); empty = LAN
+    bool ble = false;                // Monaco over Bluetooth LE (instead of UDP)
+    std::string bleIdFile;           // BLE: our node ID is kept here (droids pair with it); created if missing
     std::string stateFile;           // non-empty: pairing kept in this file, so the droid is still paired after a restart
 };
 

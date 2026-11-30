@@ -5,7 +5,7 @@
   (Link) that sends at 25 Hz. Transports: UDP (droid or SimBridge on Wi-Fi) or a SatBridge on a serial port
   (ESP-NOW droids).
 
-    bbr_transmitter [--sat <serial device>] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
+    bbr_transmitter [--sat <serial device> | --ble] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
     bbr_transmitter --headless [--pair <droid name>] [--seconds <n>] [transport options]   (tests, no window)
     Window mode also takes --pair <droid> (pair at start), --demo (test signal instead of the gamepad),
     --screenshot <file.bmp> (save the window after --screenshot-after seconds, default 5), --seconds <n> and
@@ -59,6 +59,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         auto next = [&](std::string& v) { if(i + 1 >= argc) return false; v = argv[++i]; return true; };
         std::string v;
         if(a == "--sat" && next(v)) o.link.satDevice = v;
+        else if(a == "--ble") o.link.ble = true;
         else if(a == "--if" && next(v)) o.link.udpInterface = v;
         else if(a == "--loopback") o.link.udpInterface = "127.0.0.1";
         else if(a == "--name" && next(v)) o.link.name = v;
@@ -155,7 +156,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
         else if(k == "modelZUp") m.zUp = v == "1";
         else if(k == "modelTurns") m.turns = atoi(v.c_str()) & 3;
         else if(k == "fullscreen") m.fullscreen = v == "1";
-        else if(k == "transport") m.useSat = v == "sat";
+        else if(k == "transport") m.transport = v == "sat" ? AppPrefs::SATBRIDGE : v == "ble" ? AppPrefs::BLUETOOTH : AppPrefs::NETWORK;
         else if(k == "satDevice") m.satDevice = v;
     }
 }
@@ -163,7 +164,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
 static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
     f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
-      << "\ntransport=" << (m.useSat ? "sat" : "udp") << "\nsatDevice=" << m.satDevice << "\n";
+      << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : "udp") << "\nsatDevice=" << m.satDevice << "\n";
 }
 
 static void applyModel(DroidView& droid, AppPrefs& m) {
@@ -464,12 +465,16 @@ int main(int argc, char** argv) {
 
     // Transport: as saved in the settings, unless --sat was given. Each transport keeps its own pairing file
     // (through a SatBridge, droids see the bridge's radio address, not ours).
-    if(!opt.link.satDevice.empty()) { prefs.useSat = true; prefs.satDevice = opt.link.satDevice; }
+    if(!opt.link.satDevice.empty()) { prefs.transport = AppPrefs::SATBRIDGE; prefs.satDevice = opt.link.satDevice; }
+    if(opt.link.ble) prefs.transport = AppPrefs::BLUETOOTH;
     auto linkOptions = [&opt, &prefs, &prefDir]() {
         LinkOptions lo = opt.link;
-        lo.satDevice = prefs.useSat ? prefs.satDevice : "";
-        bool loopback = !prefs.useSat && lo.udpInterface == "127.0.0.1";  // test setups get their own file
-        if(!prefDir.empty()) lo.stateFile = prefDir + (prefs.useSat ? "pairing-sat.bin" : loopback ? "pairing-loopback.bin" : "pairing-udp.bin");
+        bool sat = prefs.transport == AppPrefs::SATBRIDGE, ble = prefs.transport == AppPrefs::BLUETOOTH;
+        lo.satDevice = sat ? prefs.satDevice : "";
+        lo.ble = ble;
+        if(!prefDir.empty()) lo.bleIdFile = prefDir + "ble-id.bin";
+        bool loopback = !sat && !ble && lo.udpInterface == "127.0.0.1";  // test setups get their own file
+        if(!prefDir.empty()) lo.stateFile = prefDir + (sat ? "pairing-sat.bin" : ble ? "pairing-ble.bin" : loopback ? "pairing-loopback.bin" : "pairing-udp.bin");
         return lo;
     };
     Link link;

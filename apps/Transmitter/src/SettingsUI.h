@@ -11,7 +11,8 @@
 //! window edits them and sets `changed` (main then applies and saves them; `linkChanged`: restarts the link with
 //! the new transport) or `openDialog` (main shows the file dialog).
 struct AppPrefs {
-    bool useSat = false;       // false: UDP over the network; true: through a SatBridge on satDevice
+    enum Transport { NETWORK, SATBRIDGE, BLUETOOTH };
+    int transport = NETWORK;   // NETWORK: UDP; SATBRIDGE: through a SatBridge on satDevice; BLUETOOTH: Monaco over BLE
     std::string satDevice;
     bool linkChanged = false;
     bool fullscreen = true;    // borderless full screen; F11 / Alt+Enter toggle
