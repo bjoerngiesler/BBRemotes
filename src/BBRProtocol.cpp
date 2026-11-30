@@ -360,7 +360,7 @@ bool Protocol::step() {
     // cycle became 20.8 Hz). Single gaps now vary by one cycle, the average is exact. After a stall (or at
     // the start, usLastTransmit_ == 0) resync to now instead of sending a burst.
     unsigned long now = micros();
-    if(transmitter_ != nullptr && WRAPPEDDIFF(now, usLastTransmit_, ULONG_MAX) >= transmitUSGap_) {
+    if(transmitter_ != nullptr && transmitsOwnPackets() && WRAPPEDDIFF(now, usLastTransmit_, ULONG_MAX) >= transmitUSGap_) {
         if(transmitter_->transmit() == false) retval = false;
         usLastTransmit_ += transmitUSGap_;
         if(WRAPPEDDIFF(now, usLastTransmit_, ULONG_MAX) > transmitUSGap_) usLastTransmit_ = now;

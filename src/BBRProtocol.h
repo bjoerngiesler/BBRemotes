@@ -320,6 +320,8 @@ public:
 
 protected:
     virtual bool connect(const NodeAddr& addr) { return false; }
+    //! False while the node only relays others' packets (e.g. a SatBridge): step() then doesn't run its transmitter.
+    virtual bool transmitsOwnPackets() { return true; }
     virtual void commHappened();
 
     std::vector<NodeDescription> discoveredNodes_;

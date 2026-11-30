@@ -57,6 +57,8 @@ public:
      */
     void setForwardMode(std::function<void(const NodeAddr&, const MPacket&)> cb) { forwardCB_ = cb; }
     bool isForwarding() const { return forwardCB_ != nullptr; }
+    //! A bridge relays others' control packets; it must not send its own (they'd come from the same address).
+    virtual bool transmitsOwnPackets() override { return !isForwarding(); }
     virtual void bumpSeqnum();
     virtual uint8_t seqnum() override { return seqnum_; }
 
