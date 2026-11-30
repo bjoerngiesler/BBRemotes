@@ -22,6 +22,13 @@ IMGUISRC := $(IMGUI)/imgui.cpp $(IMGUI)/imgui_draw.cpp $(IMGUI)/imgui_tables.cpp
             $(IMGUI)/backends/imgui_impl_sdl3.cpp $(IMGUI)/backends/imgui_impl_sdlrenderer3.cpp
 APPSRC   := src/main.cpp src/Link.cpp src/DroidView.cpp src/SettingsUI.cpp
 OBJ      := $(patsubst ../../%.cpp,$(BUILD)/bbr/%.o,$(LIBSRC)) $(patsubst %.cpp,$(BUILD)/%.o,$(IMGUISRC) $(APPSRC))
+# Bluetooth LE backend: CoreBluetooth on macOS (with the Info.plist it needs), none (yet) elsewhere
+ifeq ($(shell uname),Darwin)
+OBJ      += $(BUILD)/bbr/host/ble_macos.o
+LDFLAGS  += -framework CoreBluetooth -framework Foundation -Wl,-sectcreate,__TEXT,__info_plist,$(HOST)/Info.plist
+else
+OBJ      += $(BUILD)/bbr/host/ble_none.o
+endif
 
 all: $(APP)
 
@@ -29,6 +36,10 @@ all: $(APP)
 $(BUILD)/bbr/%.o: ../../%.cpp Makefile
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -w -c $< -o $@
+
+$(BUILD)/bbr/%.o: ../../%.mm Makefile
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fobjc-arc -w -c $< -o $@
 
 $(BUILD)/third_party/%.o: third_party/%.cpp Makefile
 	@mkdir -p $(dir $@)

@@ -6,3 +6,4 @@ monaco_simbridge
 *_state.bin.tmp
 *_pairing.bin
 *.par
+ble_id_*.bin

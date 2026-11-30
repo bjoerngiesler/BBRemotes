@@ -15,12 +15,23 @@ endif
 
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 LIBOBJ   := $(patsubst ../../%.cpp,$(BUILD)/%.o,$(LIBSRC))
+# Bluetooth LE backend: CoreBluetooth on macOS (with the Info.plist it needs), none (yet) elsewhere
+ifeq ($(shell uname),Darwin)
+LIBOBJ   += $(BUILD)/host/ble_macos.o
+LDFLAGS  += -framework CoreBluetooth -framework Foundation -Wl,-sectcreate,__TEXT,__info_plist,$(HOST)/Info.plist
+else
+LIBOBJ   += $(BUILD)/host/ble_none.o
+endif
 
 all: monaco_rx monaco_tx monaco_simbridge
 
 $(BUILD)/%.o: ../../%.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
+
+$(BUILD)/%.o: ../../%.mm
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) -fobjc-arc -c $< -o $@
 
 $(BUILD)/examples/%.o: %.cpp
 	@mkdir -p $(dir $@)

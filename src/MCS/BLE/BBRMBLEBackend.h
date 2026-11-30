@@ -67,13 +67,11 @@ public:
     virtual bool advertise(const std::string& uuid, const std::string& name) = 0;
     //! Scan for advertisements (SCAN_RESULT). `aggressive`: full duty cycle (discovery), else a light one.
     virtual bool scan(bool on, bool aggressive) = 0;
-    //! Connect to a device from a SCAN_RESULT (or refForId()). Later LINK_READY or CONNECT_FAILED.
+    //! Connect to a device from a SCAN_RESULT. Later LINK_READY or CONNECT_FAILED.
     virtual bool connect(const std::string& ref) = 0;
     virtual void disconnect(int conn) = 0;
     virtual bool send(int conn, const void* data, size_t len) = 0;
     virtual bool setTxPower(int dbm) { return false; }
-    //! A ref to try for a node whose advertisement we haven't seen (ESP32: its ID is its public address).
-    virtual std::string refForId(const NodeAddr& id) { return ""; }
 };
 
 //! The backend of this platform, or nullptr if it has none.

@@ -26,8 +26,9 @@ namespace rmt {
  * - Every node advertises one service UUID with its ID, its roles, whether it accepts pairing requests,
  *   and its builder ID (idUUID()), plus its name. discoverNodes() is a scan.
  * - One connection carries both directions, whichever side opened it. The node that started a pairing
- *   connects; after a restart or a lost link it reconnects by itself (RECONNECT_INTERVAL_MS), scanning
- *   for the other's current address if needed. (Stored in the paired node's protoSpecific bit 0.)
+ *   connects; after a restart or a lost link it reconnects by itself: it scans (lightly) until the other
+ *   node advertises, then connects to where it saw it (computers change their BLE address). (Stored in the
+ *   paired node's protoSpecific bit 0.)
  * - Broadcasts go to every linked node. COMEALIVE, which other transports broadcast at boot, goes to each
  *   paired node once its link is up for the first time after boot.
  * - No channels (BLE hops by itself), no BLE security: Monaco pairs by itself.

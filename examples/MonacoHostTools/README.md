@@ -15,7 +15,7 @@ All three programs take the same options (`Transport.h`):
 |---|---|
 | `--udp` (default) | Monaco over UDP. `--loopback` (this computer only), `--lan` (the LAN interface), `--if <ip>` (that interface), `--port <n>` (local port; default 7710 or the next free one) |
 | `--sat <device>` | Through a SatBridge (`../SatBridge`, e.g. a XIAO on USB) on that serial port: reaches ESP-NOW remotes and droids. Peers see the bridge's address. The bridge's log lines show up as `[bridge] ...` |
-| `--ble` | Monaco over Bluetooth LE (not available on the PC yet) |
+| `--ble` | Monaco over Bluetooth LE: macOS now (CoreBluetooth), Linux (BlueZ) to come. The program keeps its node ID -- the address remotes pair with -- in `ble_id_<name>.bin` |
 
 `monaco_rx` and `monaco_tx` use the loopback interface by default (no network, no macOS permission needed); `monaco_simbridge` uses the LAN, because the remote is a real device. Pairing and mixes are kept per transport in `<program>_<name>_<transport>_state.bin`, so a receiver restarted with the same transport still knows its transmitters.
 
@@ -24,6 +24,8 @@ All three programs take the same options (`Transport.h`):
 ./monaco_simbridge --sat /dev/cu.usbmodem2101   # remotes on ESP-NOW, through a SatBridge
 ./monaco_simbridge --ble                        # remotes on Bluetooth LE
 ```
+
+**Bluetooth LE on macOS:** the first run asks for the Bluetooth permission for the terminal app (System Settings → Privacy & Security → Bluetooth). Remotes see at most 8 characters of the name ("SimBridge" shows up as "SimBridg"): a longer name doesn't fit into the advertisement next to the node ID, and macOS would then hide the ID where only Apple devices can read it. A remote paired with a tool reconnects by itself when the tool starts again.
 
 ## Build and run
 

@@ -11,6 +11,7 @@ using namespace bb;
 using namespace bb::rmt;
 
 static const unsigned long SIGHTING_VALID_MS = 30000;    // a seen address is tried for this long
+static const unsigned long SIGHTING_FRESH_MS = 10000;    // younger: no need to scan for the node
 static const unsigned long CONNECT_GIVE_UP_MS = 8000;    // if the backend never reports back
 static const unsigned long SCAN_RESTART_MS = 10000;      // light scans restart, so changed adverts are seen again
 
@@ -121,12 +122,10 @@ bool MBLEProtocol::isLinked(const NodeAddr& id) {
 
 bool MBLEProtocol::startConnect(Link& l) {
     l.lastAttemptMS = millis();
-    std::string ref;
     auto s = seen_.find(l.id);
-    if(s != seen_.end() && millis() - s->second.ms < SIGHTING_VALID_MS) ref = s->second.ref;
-    else ref = backend_->refForId(l.id);
-    if(ref.empty()) return false; // not seen yet: updateScanning() keeps looking
-    l.connecting = backend_->connect(ref);
+    if(s == seen_.end() || millis() - s->second.ms > SIGHTING_VALID_MS) return false; // updateScanning() looks
+    if(scanState_ != 0) { backend_->scan(false, false); scanState_ = 0; } // stacks can't scan while connecting
+    l.connecting = backend_->connect(s->second.ref);
     return l.connecting;
 }
 
@@ -172,7 +171,7 @@ void MBLEProtocol::maintainLinks() {
         if(!(pairedNodes_[i].protoSpecific & FLAG_WE_CONNECT)) continue;
         Link& l = link(id);
         if(l.connecting && now - l.lastAttemptMS > CONNECT_GIVE_UP_MS) l.connecting = false;
-        if(l.conn < 0 && !l.connecting && now - l.lastAttemptMS > RECONNECT_INTERVAL_MS) startConnect(l);
+        if(l.conn < 0 && !l.connecting && !discovering_ && now - l.lastAttemptMS > RECONNECT_INTERVAL_MS) startConnect(l);
     }
     // Close links nobody needs (unpaired, or strangers), and forget empty ones
     for(auto it = links_.begin(); it != links_.end(); ) {
@@ -188,16 +187,19 @@ void MBLEProtocol::maintainLinks() {
 }
 
 void MBLEProtocol::updateScanning() {
-    // Aggressive while discovering; lightly while a node we reconnect to has no known address (computers
-    // change their BLE address); else off.
+    // Aggressive while discovering; lightly while a node we reconnect to hasn't been seen recently (we connect
+    // to where it advertises: computers change their BLE address); off while connecting (BLE stacks can't do
+    // both) and otherwise.
     int want = discovering_ ? 2 : 0;
     if(want == 0) {
+        bool connecting = false, missing = false;
+        for(auto& l: links_) if(l.connecting) connecting = true;
         for(auto& n: pairedNodes_) {
             if(!(n.protoSpecific & FLAG_WE_CONNECT) || isLinked(n.addr)) continue;
             auto s = seen_.find(n.addr);
-            bool fresh = s != seen_.end() && millis() - s->second.ms < SIGHTING_VALID_MS / 2;
-            if(!fresh) { want = 1; break; }
+            if(s == seen_.end() || millis() - s->second.ms > SIGHTING_FRESH_MS) missing = true;
         }
+        if(missing && !connecting) want = 1;
     }
     bool restart = want == 1 && scanState_ == 1 && millis() - scanStartedMS_ > SCAN_RESTART_MS;
     if(want == scanState_ && !restart) return;
@@ -366,8 +368,7 @@ bool MBLEProtocol::handleEvent(const MBLEEvent& e, NodeAddr& addr, MPacket& pack
     case MBLEEvent::CONNECT_FAILED: {
         for(auto& l: links_) {
             auto s = seen_.find(l.id);
-            bool match = (s != seen_.end() && s->second.ref == e.ref) || backend_->refForId(l.id) == e.ref;
-            if(match && l.conn < 0) l.connecting = false;
+            if(s != seen_.end() && s->second.ref == e.ref && l.conn < 0) l.connecting = false;
         }
         return false;
     }

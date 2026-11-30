@@ -6,8 +6,8 @@
 #include "MCS/UDP/BBRMUDPProtocol.h"
 #if BBR_HAS_ESPNOW
 #include "MCS/ESP/BBRMESPProtocol.h"
-#include "MCS/BLE/BBRMBLEProtocol.h"
 #endif
+#include "MCS/BLE/BBRMBLEProtocol.h"
 #if BBR_HAS_BLE
 #include "CommercialBLE/DroidDepot/BBRDroidDepotProtocol.h"
 #include "CommercialBLE/Sphero/BBRSpheroProtocol.h"

@@ -10,6 +10,9 @@
 #include <LibBBRemotes.h>
 #include <cstdlib>
 #include <functional>
+#include <cstdio>
+#include <ctime>
+#include <unistd.h>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -56,6 +59,8 @@ inline const char* transportKey(const TransportOptions& o) {
 //! Creates and initializes the protocol. `udpLoopbackDefault`: without --lan / --if, UDP stays on this computer
 //! (no network or macOS "Local Network" permission needed). Returns nullptr (after printing why) on failure.
 //! A SatBridge's own log lines go to `bridgeText` line by line, if given.
+static unsigned int seedForId = (unsigned int)time(nullptr) ^ (unsigned int)getpid();
+
 inline bb::rmt::MProtocol* createTransport(const TransportOptions& o, const std::string& name, bool udpLoopbackDefault,
                                            std::function<void(const std::string&)> bridgeText = nullptr) {
     using namespace bb::rmt;
@@ -76,6 +81,18 @@ inline bb::rmt::MProtocol* createTransport(const TransportOptions& o, const std:
     if(o.type == TransportOptions::BLE) {
 #if BBR_HAS_MONACO_BLE
         MBLEProtocol* ble = new MBLEProtocol;
+        // The node ID peers pair with: created once per name, kept in ble_id_<name>.bin
+        std::string idFile = "ble_id_" + name + ".bin";
+        NodeAddr id = {};
+        if(FILE* f = fopen(idFile.c_str(), "rb")) { if(fread(id.byte, 1, 6, f) != 6) id = NodeAddr(); fclose(f); }
+        if(id.isZero()) {
+            uint8_t b[6];
+            for(auto& x: b) x = uint8_t(rand_r(&seedForId) >> 8);
+            b[0] = (b[0] & 0xfc) | 0x02;   // locally administered, unicast: can't clash with a real address
+            id.fromMACAddress(b);
+            if(FILE* f = fopen(idFile.c_str(), "wb")) { fwrite(id.byte, 1, 6, f); fclose(f); }
+        }
+        ble->setNodeId(id);
         if(!ble->init(name)) { delete ble; return nullptr; }
         return ble;
 #else

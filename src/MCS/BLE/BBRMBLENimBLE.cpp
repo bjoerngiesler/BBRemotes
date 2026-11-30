@@ -118,13 +118,16 @@ public:
 
     bool scan(bool on, bool aggressive) override {
         NimBLEScan* s = NimBLEDevice::getScan();
-        if(!on) return s->stop();
+        if(s->isScanning()) s->stop();   // parameters only change with a fresh start
+        if(!on) return true;
         s->setScanCallbacks(this, false);
         s->setActiveScan(true);               // the name is in the scan response
         s->setMaxResults(0);                  // results go to onResult() only, nothing is kept
         if(aggressive) { s->setInterval(100); s->setWindow(100); }
         else           { s->setInterval(200); s->setWindow(40); }
-        return s->start(0, false, true);
+        bool ok = s->start(0, false, true);
+        if(!ok) bb::rmt::printf("BLE scan did not start\n");
+        return ok;
     }
 
     bool connect(const std::string& ref) override {
@@ -182,10 +185,6 @@ public:
     }
 
     bool setTxPower(int dbm) override { return NimBLEDevice::setPower(int8_t(dbm)); }
-
-    std::string refForId(const NodeAddr& id) override {
-        return id.toString() + "/" + std::to_string(BLE_ADDR_PUBLIC); // an ESP32's ID is its public address
-    }
 
     // ---- NimBLE callbacks (NimBLE's task) ----
 
