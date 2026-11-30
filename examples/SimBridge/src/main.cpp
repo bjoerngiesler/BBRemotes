@@ -2,7 +2,8 @@
   SimBridge -- a BBRemotes receiver for PC-side programs
   2026 by the Bavarian Builders
 
-  Runs a Monaco receiver over ESP-NOW, exactly like a droid would: remotes discover it as "SimBridge",
+  Runs a Monaco receiver over ESP-NOW (or Bluetooth LE: build environment xiao_esp32s3_ble, SIMBRIDGE_BLE=1),
+  exactly like a droid would: remotes and transmitters discover it as "SimBridge",
   pair with it, and send control packets. The receiver computes the droid's inputs with the usual
   receiver-side mixes and prints them over USB serial. The lines are described in SimBridgeCore.h:
 
@@ -29,7 +30,11 @@
 
 using namespace bb::rmt;
 
+#if SIMBRIDGE_BLE
+MBLEProtocol protocol;   // Monaco over Bluetooth LE, e.g. for the Transmitter app on a handheld
+#else
 MESPProtocol protocol;
+#endif
 Receiver *rx = nullptr;
 
 void readSerialCommands() {
