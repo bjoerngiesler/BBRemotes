@@ -9,6 +9,7 @@
     ./sat_rx <serial device> [name]     e.g. ./sat_rx /dev/cu.usbmodem2101 SatRx
 */
 #include <LibBBRemotes.h>
+#include "PairingFile.h"
 
 using namespace bb::rmt;
 
@@ -38,6 +39,8 @@ int main(int argc, char** argv) {
         else if(c != '\r') bridgeText += c;
     });
     Receiver* rx = protocol.createReceiver();
+    const std::string pairingFile = std::string("sat_rx_") + name + "_pairing.bin";
+    loadPairing(protocol, pairingFile);
     rx->setMix(rx->addInput("turn", turn), AxisMix(0, INTERP_LIN_CENTERED));
     rx->setMix(rx->addInput("vel", vel), AxisMix(1, INTERP_LIN_CENTERED));
 
@@ -45,7 +48,12 @@ int main(int argc, char** argv) {
         if(packets++ % 25 == 0) Serial.printf("RX from %s: vel=%.3f turn=%.3f (%lu packets)\n", addr.toString().c_str(), vel, turn, packets);
     });
     protocol.setCommTimeoutWatchdog(0.5, [](Protocol*, float s) { Serial.printf("RX timeout (%.1f s without data)\n", s); });
-    protocol.setPairingCallback([](Protocol*, const NodeDescription& n) {
+    protocol.setUnpairingCallback([pairingFile](Protocol* p, const NodeDescription& n) {
+        savePairing(*p, pairingFile);
+        Serial.printf("Unpaired from \"%s\"\n", std::string(n.name).c_str());
+    });
+    protocol.setPairingCallback([pairingFile](Protocol* p, const NodeDescription& n) {
+        savePairing(*p, pairingFile);
         Serial.printf("Paired with \"%s\" at %s\n", std::string(n.name).c_str(), n.addr.toString().c_str());
     });
 
