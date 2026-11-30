@@ -211,6 +211,11 @@ public:
         run([this, ref] {
             for(auto& c: conns_) if(c.second.central && c.second.devPath == ref) return; // already on it
             ::printf("BLE: connecting to %s\n", ref.c_str());
+            // A dual-mode device that BlueZ knows from Bluetooth Classic (e.g. a computer the handheld was paired with)
+            // would be connected over Classic, where it may not offer our service. Ask for LE where BlueZ allows it.
+            sd_bus_error perr = SD_BUS_ERROR_NULL;
+            sd_bus_set_property(bus_, BLUEZ, ref.c_str(), "org.bluez.Device1", "PreferredBearer", &perr, "s", "le");
+            sd_bus_error_free(&perr);
             int id = nextConn_++;
             Conn& c = conns_[id];
             c.central = true;
@@ -546,6 +551,7 @@ private:
         if(sd_bus_message_is_method_error(m, nullptr)) { self->fail(id, "GetManagedObjects", m); return 0; }
         // a{oa{sa{sv}}}: find the Monaco characteristics below the device
         std::string prefix = c.devPath + "/";
+        std::vector<std::string> services;   // for the message if ours isn't there
         sd_bus_message_enter_container(m, 'a', "{oa{sa{sv}}}");
         while(sd_bus_message_enter_container(m, 'e', "oa{sa{sv}}") > 0) {
             const char* opath;
@@ -555,7 +561,13 @@ private:
             while(sd_bus_message_enter_container(m, 'e', "sa{sv}") > 0) {
                 const char* iface;
                 sd_bus_message_read(m, "s", &iface);
-                if(below && !strcmp(iface, GATT_CHR_IF)) {
+                if(below && !strcmp(iface, GATT_SVC_IF)) {
+                    readDict(m, [&services](const std::string& key, const std::string& type, sd_bus_message* mm) {
+                        if(key != "UUID" || type != "s") return false;
+                        const char* s; sd_bus_message_read(mm, "s", &s); services.push_back(lower(s));
+                        return true;
+                    });
+                } else if(below && !strcmp(iface, GATT_CHR_IF)) {
                     std::string uuid;
                     readDict(m, [&uuid](const std::string& key, const std::string& type, sd_bus_message* mm) {
                         if(key != "UUID" || type != "s") return false;
@@ -574,7 +586,14 @@ private:
             sd_bus_message_exit_container(m);
         }
         sd_bus_message_exit_container(m);
-        if(c.rxPath.empty() || c.txPath.empty() || c.idPath.empty()) { self->fail(id, "finding the Monaco service (not a Monaco node?)"); return 0; }
+        if(c.rxPath.empty() || c.txPath.empty() || c.idPath.empty()) {
+            ::printf("BLE: %s offers %u service(s), not the Monaco one:\n", c.devPath.c_str(), (unsigned)services.size());
+            for(auto& u: services) ::printf("BLE:   %s\n", u.c_str());
+            ::printf("BLE: If that's a computer the handheld is paired with, BlueZ may have connected over Bluetooth "
+                     "Classic: remove the pairing on both (bluetoothctl remove <address>)\n");
+            self->fail(id, "finding the Monaco service");
+            return 0;
+        }
         ::printf("BLE: %s has the Monaco service, reading its ID\n", c.devPath.c_str());
         // 1. read the peer's ID
         sd_bus_call_method_async(self->bus_, nullptr, BLUEZ, c.idPath.c_str(), GATT_CHR_IF, "ReadValue", onIdRead,
