@@ -64,6 +64,9 @@ void setup() {
     while(true) delay(1000);
   }
   simbridge::setupInputs(rx);
+  // Pairing and mixes (also those a remote sets) survive a restart; the protocol saves them when they change.
+  useNVSStorage(protocol);
+  protocol.restore();
 
   rx->setDataReceivedCallback([](const NodeAddr&, uint8_t, const void* data, uint8_t len) {
     if(len != sizeof(MControlPacket)) return;

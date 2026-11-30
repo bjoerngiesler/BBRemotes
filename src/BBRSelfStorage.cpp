@@ -1,0 +1,53 @@
+#include "BBRSelfStorage.h"
+
+#if defined(ESP32)
+#include <Preferences.h>
+#endif
+#if defined(BBR_HOST)
+#include <cstdio>
+#endif
+
+using namespace bb;
+using namespace bb::rmt;
+
+#if defined(ESP32)
+void bb::rmt::useNVSStorage(Protocol& protocol, const char* key) {
+    std::string k = key;
+    protocol.setStorageFunctions(
+        [k](void* data, size_t size) {
+            Preferences prefs;
+            if(!prefs.begin("bbremotes", true)) return false; // fails if the namespace doesn't exist yet
+            bool ok = prefs.getBytesLength(k.c_str()) == size && prefs.getBytes(k.c_str(), data, size) == size;
+            prefs.end();
+            return ok;
+        },
+        [k](const void* data, size_t size) {
+            Preferences prefs;
+            if(!prefs.begin("bbremotes", false)) return false;
+            bool ok = prefs.putBytes(k.c_str(), data, size) == size;
+            prefs.end();
+            return ok;
+        });
+}
+#endif
+
+#if defined(BBR_HOST)
+void bb::rmt::useFileStorage(Protocol& protocol, const std::string& path) {
+    protocol.setStorageFunctions(
+        [path](void* data, size_t size) {
+            FILE* f = fopen(path.c_str(), "rb");
+            if(f == nullptr) return false;
+            bool ok = fread(data, size, 1, f) == 1 && fgetc(f) == EOF; // exactly `size` bytes
+            fclose(f);
+            return ok;
+        },
+        [path](const void* data, size_t size) {
+            std::string tmp = path + ".tmp"; // write and rename: a crash never leaves half a file
+            FILE* f = fopen(tmp.c_str(), "wb");
+            if(f == nullptr) return false;
+            bool ok = fwrite(data, size, 1, f) == 1;
+            ok = (fclose(f) == 0) && ok;
+            return ok && rename(tmp.c_str(), path.c_str()) == 0;
+        });
+}
+#endif

@@ -14,7 +14,6 @@
     ./udp_rx [name] [seconds]     defaults: "HostRx", run forever
 */
 #include <LibBBRemotes.h>
-#include "PairingFile.h"
 #include <cstdio>
 
 using namespace bb::rmt;
@@ -57,6 +56,7 @@ int main(int argc, char** argv) {
     // BBR_UDP_LAN=1 uses the LAN instead (e.g. to talk to an ESP32); BBR_UDP_IF=<ip> picks the interface.
     if(getenv("BBR_UDP_IF") != nullptr) protocol.setInterface(getenv("BBR_UDP_IF"));
     else if(getenv("BBR_UDP_LAN") == nullptr) protocol.setInterface("127.0.0.1");
+    if(getenv("BBR_UDP_PORT") != nullptr) protocol.setLocalPort(atoi(getenv("BBR_UDP_PORT"))); // e.g. fixed ports in tests
     if(!protocol.init(name)) return 1;
 
     storagePrefix = std::string("udp_rx_") + name + "_";
@@ -82,14 +82,20 @@ int main(int argc, char** argv) {
         if(reg.load()) Serial.printf("Loaded saved parameters: telemetry rate %d Hz\n", telemetryRateHz);
     }
     Receiver* rx = protocol.createReceiver();
-    const std::string pairingFile = std::string("udp_rx_") + name + "_pairing.bin";
-    loadPairing(protocol, pairingFile);
     InputID turnI = rx->addInput("turn", turn);
     InputID velI = rx->addInput("vel", vel);
     rx->setMix(turnI, AxisMix(0, INTERP_LIN_CENTERED));
     rx->setMix(velI, AxisMix(1, INTERP_LIN_CENTERED));
     rx->setMix(rx->addInput("headPitch", headPitch), AxisMix(2, INTERP_LIN_CENTERED));
     rx->setMix(rx->addInput("sound", sound), AxisMix(11, INTERP_LIN_POSITIVE));
+    // Pairing and mixes (also those a remote sets) survive a restart; the protocol saves them when they change.
+    useFileStorage(protocol, std::string("udp_rx_") + name + "_state.bin");
+    if(protocol.restore()) {
+        for(auto& n: protocol.pairedNodes())
+            Serial.printf("Still paired with \"%s\" at %s\n", std::string(n.name).c_str(), n.addr.toString().c_str());
+        Serial.printf("vel mix: axis %d%s\n", rx->mixForInput(velI).axis1,
+                      rx->mixForInput(velI).interp1.i0 > 0 ? ", inverted" : "");
+    }
 
     rx->setDataFinishedCallback([](const NodeAddr& addr, uint8_t seqnum) {
         if(fabsf(turn) > maxTurn) maxTurn = fabsf(turn);
@@ -97,12 +103,10 @@ int main(int argc, char** argv) {
         if(packets++ % 25 == 0) Serial.printf("RX from %s: vel=%.3f turn=%.3f (%lu packets)\n", addr.toString().c_str(), vel, turn, packets);
     });
     protocol.setCommTimeoutWatchdog(0.5, [](Protocol*, float s) { Serial.printf("RX timeout (%.1f s without data)\n", s); });
-    protocol.setUnpairingCallback([pairingFile](Protocol* p, const NodeDescription& n) {
-        savePairing(*p, pairingFile);
+    protocol.setUnpairingCallback([](Protocol* p, const NodeDescription& n) {
         Serial.printf("Unpaired from \"%s\"\n", std::string(n.name).c_str());
     });
-    protocol.setPairingCallback([pairingFile](Protocol* p, const NodeDescription& n) {
-        savePairing(*p, pairingFile);
+    protocol.setPairingCallback([](Protocol* p, const NodeDescription& n) {
         Serial.printf("RX paired with \"%s\" at %s\n", std::string(n.name).c_str(), n.addr.toString().c_str());
     });
 

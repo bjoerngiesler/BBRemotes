@@ -39,20 +39,23 @@ sat_rx: $(BUILD)/examples/sat_rx.o $(LIBOBJ)
 	$(CXX) $(LDFLAGS) $^ -o $@
 
 check: udp_rx udp_tx
-	@rm -f udp_rx_CheckRx_pairing.bin; ./udp_rx CheckRx 4 > $(BUILD)/rx0.log 2>&1 & rxpid=$$!; \
-	BBR_UNPAIRED=1 ./udp_tx CheckRx 3 > $(BUILD)/tx0.log 2>&1; wait $$rxpid; rx=$$?; \
+	@rm -f udp_rx_CheckRx_state.bin; BBR_UDP_PORT=7731 ./udp_rx CheckRx 4 > $(BUILD)/rx0.log 2>&1 & rxpid=$$!; \
+	BBR_UDP_PORT=7732 BBR_UNPAIRED=1 ./udp_tx CheckRx 3 > $(BUILD)/tx0.log 2>&1; wait $$rxpid; rx=$$?; \
 	grep -hE "unpaired|Ignoring|Rejecting|RX done" $(BUILD)/tx0.log $(BUILD)/rx0.log; \
 	if [ $$rx -ne 2 ] || grep -q "RX from" $(BUILD)/rx0.log; then echo "check FAILED: the receiver accepted an unpaired sender"; exit 1; fi
-	@rm -f udp_rx_CheckRx_pairing.bin; ./udp_rx CheckRx 6 > $(BUILD)/rx.log 2>&1 & rxpid=$$!; \
-	./udp_tx CheckRx 4 > $(BUILD)/tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \
+	@rm -f udp_rx_CheckRx_state.bin; BBR_UDP_PORT=7731 ./udp_rx CheckRx 6 > $(BUILD)/rx.log 2>&1 & rxpid=$$!; \
+	BBR_UDP_PORT=7732 BBR_INVERT_VEL=1 ./udp_tx CheckRx 4 > $(BUILD)/tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \
 	grep -hE "paired|RX from|telemetry|done" $(BUILD)/rx.log $(BUILD)/tx.log; \
 	if [ $$tx -eq 0 ] && [ $$rx -eq 0 ]; then echo "check PASSED"; else echo "check FAILED (tx $$tx, rx $$rx)"; exit 1; fi
-	@# The pairing survives a restart: a receiver started again accepts the same transmitter without pairing
-	@./udp_rx CheckRx 4 > $(BUILD)/rx2.log 2>&1 & rxpid=$$!; \
-	BBR_UNPAIRED=1 ./udp_tx CheckRx 3 > $(BUILD)/tx2.log 2>&1; wait $$rxpid; \
-	grep -hE "Still paired|RX done" $(BUILD)/rx2.log; \
-	if grep -q "RX from" $(BUILD)/rx2.log; then echo "check PASSED"; else echo "check FAILED: pairing not kept across a restart"; exit 1; fi
-	@rm -f udp_rx_CheckRx_pairing.bin
+	@# Pairing and the changed mix survive a restart: a receiver started again accepts the same transmitter
+	@# without pairing, with vel still inverted
+	@BBR_UDP_PORT=7731 ./udp_rx CheckRx 4 > $(BUILD)/rx2.log 2>&1 & rxpid=$$!; \
+	BBR_UDP_PORT=7732 BBR_UNPAIRED=1 ./udp_tx CheckRx 3 > $(BUILD)/tx2.log 2>&1; wait $$rxpid; \
+	grep -hE "Still paired|vel mix|RX done" $(BUILD)/rx2.log; \
+	if ! grep -q "RX from" $(BUILD)/rx2.log; then echo "check FAILED: pairing not kept across a restart"; exit 1; fi; \
+	if ! grep -q "vel mix: axis 1, inverted" $(BUILD)/rx2.log; then echo "check FAILED: mix not kept across a restart"; exit 1; fi; \
+	echo "check PASSED"
+	@rm -f udp_rx_CheckRx_state.bin
 
 clean:
 	rm -rf $(BUILD) udp_rx udp_tx udp_simbridge sat_rx

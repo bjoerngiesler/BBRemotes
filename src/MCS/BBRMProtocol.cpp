@@ -225,6 +225,7 @@ bool MProtocol::incomingConfigPacket(const NodeAddr& addr, MPacket::PacketSource
 		InputID input;
 		mixPacketToAxisMix(packet.cfgPayload.mix, input, mix);
 		receiver_->setMix(input, mix);
+		storedStateChanged();
 		printf("Got request to set mix for #%d", input);
 		return true;
 	}
@@ -292,6 +293,7 @@ void MProtocol::commitChannel(uint8_t ch) {
 	channelState_ = CHANNEL_IDLE;
 	for(auto& n: pairedNodes_) n.protoSpecific = ch;
 	printf("Channel %d committed\n", ch);
+	storedStateChanged();
 	if(channelChangedCB_ != nullptr) channelChangedCB_(this, ch);
 }
 
