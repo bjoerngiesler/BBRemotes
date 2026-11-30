@@ -60,6 +60,11 @@ void setup() {
   rx->setMix(speedInput, AxisMix(0, INTERP_LIN_CENTERED));
   rx->setMix(turnInput, AxisMix(1, INTERP_LIN_CENTERED));
 
+  // Keep pairing and mixes (also those a remote changes) across restarts, in the ESP32's NVS. The protocol
+  // saves them by itself whenever they change. Restore after adding the inputs and setting the default mixes.
+  useNVSStorage(protocol);
+  protocol.restore();
+
   // Tell the receiver to call dataFinishedCB() whenever a packet was handled
   rx->setDataFinishedCallback(dataFinishedCB);
 

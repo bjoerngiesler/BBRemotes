@@ -15,6 +15,7 @@
 #include "BBRTransmitter.h"
 #include "BBRProtocol.h"
 #include "BBRProtocolFactory.h"
+#include "BBRSelfStorage.h"
 
 /**
  * @mainpage

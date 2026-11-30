@@ -25,6 +25,7 @@ int main(int argc, char** argv) {
     // BBR_UDP_LAN=1 uses the LAN instead (e.g. to talk to an ESP32); BBR_UDP_IF=<ip> picks the interface.
     if(getenv("BBR_UDP_IF") != nullptr) protocol.setInterface(getenv("BBR_UDP_IF"));
     else if(getenv("BBR_UDP_LAN") == nullptr) protocol.setInterface("127.0.0.1");
+    if(getenv("BBR_UDP_PORT") != nullptr) protocol.setLocalPort(atoi(getenv("BBR_UDP_PORT"))); // e.g. fixed ports in tests
     if(!protocol.init("HostTx")) return 1;
     Transmitter* tx = protocol.createTransmitter();
     // Monaco transmitters have fixed axes 0..18 (addAxis() would append after them); name the first two.
@@ -77,6 +78,11 @@ int main(int argc, char** argv) {
         if(found == nullptr) { Serial.printf("No matching receiver yet, retrying...\n"); continue; }
         NodeDescription d = *found;
         if(protocol.pairWith(d)) Serial.printf("TX paired with \"%s\"\n", std::string(d.name).c_str());
+    }
+    if(getenv("BBR_INVERT_VEL") != nullptr) { // test: change a mix on the receiver (input 1 = "vel" on udp_rx)
+        const NodeDescription& d = protocol.pairedNodes()[0];
+        protocol.mixManager(d.addr).setMix(1, AxisMix(1, INTERP_LIN_CENTERED_INV));
+        Serial.printf("TX inverting vel on \"%s\": %s\n", std::string(d.name).c_str(), protocol.sendMixes(d) ? "ok" : "failed");
     }
 
     unsigned long sendStart = millis();

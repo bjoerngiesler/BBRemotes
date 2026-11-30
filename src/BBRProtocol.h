@@ -64,6 +64,30 @@ public:
     const std::string& storageName() const { return storageName_; } 
     //! Set the protocol's storage name.
     void setStorageName(const std::string& name) { storageName_ = name; }
+
+    /**
+     * Keeping a node's own state across restarts. A node -- typically a droid's receiver -- gives the protocol
+     * two functions that read and write one `StorageBlock` (`size` is always `sizeof(StorageBlock)`; the read
+     * function returns false if nothing of that size is stored), and calls `restore()` once, after creating
+     * its receiver, adding its inputs and setting its default mixes. From then on the protocol saves itself
+     * whenever its stored state changes: a node pairs or unpairs, a configurator sets a mix, the channel
+     * changes. It saves SAVE_DELAY_MS after the last change, from `step()`, so a burst of changes (e.g. a
+     * remote sending all mixes) is written once.
+     *
+     * The block holds the paired nodes, the receiver's mixes (restored only onto the same input names, see
+     * Receiver::inputsHash()) and the protocol's settings (Monaco: channel, packet source). Ready-made
+     * functions: BBRSelfStorage.h (ESP32 NVS, files on a host).
+     */
+    typedef std::function<bool(void* data, size_t size)> BlockReadFunction;
+    typedef std::function<bool(const void* data, size_t size)> BlockWriteFunction;
+    static const unsigned long SAVE_DELAY_MS = 1000;
+    void setStorageFunctions(BlockReadFunction readFn, BlockWriteFunction writeFn);
+    //! Load the stored state. Returns false if there is none, or it is invalid or of another protocol type.
+    bool restore();
+    //! Save the state right away (also clears a pending delayed save). Returns false if it could not be written.
+    bool saveNow();
+    //! Mark the stored state as changed, e.g. after changing mixes from the node's own UI. Saved after SAVE_DELAY_MS.
+    void storedStateChanged();
     /**
      * @}
      */
@@ -329,6 +353,11 @@ protected:
     uint8_t builderId_ = 0, stationId_ = 0, stationDetail_ = 0;
 
     uint8_t seqnum_ = 0;
+
+    BlockReadFunction storageReadFn_;
+    BlockWriteFunction storageWriteFn_;
+    bool storageDirty_ = false;
+    unsigned long storageDirtyMS_ = 0;
 };
 
 };

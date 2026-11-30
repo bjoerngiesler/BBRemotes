@@ -202,12 +202,14 @@ uint32_t StorageBlock::computeCRC() const {
 }
 
 void StorageBlock::seal() {
+    version = StorageDirectory::STORAGE_VERSION;
     crc = computeCRC();
 }
 
 bool StorageBlock::isValid(const char** reason) const {
     const char* r = nullptr;
     if(crc != computeCRC()) r = "CRC mismatch (corrupted data)";
+    else if(version != StorageDirectory::STORAGE_VERSION) r = "storage format version mismatch";
     else if(numPairedNodes > MAX_NUM_NODES) r = "paired node count out of range";
     else if(numMappings > MAX_NUM_MAPPINGS) r = "mapping count out of range";
 

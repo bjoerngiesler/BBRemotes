@@ -40,3 +40,9 @@ InputID Receiver::inputWithName(const std::string& name) {
     }
     return INPUT_INVALID;
 }
+
+uint32_t Receiver::inputsHash() {
+    std::string all;
+    for(auto& in: inputs_) { all += in.name; all += '\n'; }
+    return crc32((const uint8_t*)all.data(), all.size());
+}

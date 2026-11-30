@@ -346,6 +346,8 @@ struct __attribute__ ((packed)) StorageBlock {
     uint8_t numMappings;
     NodeInputMixMapping mapping[MAX_NUM_MAPPINGS];  // 21 bytes each = 5334 bytes
     uint8_t protocolSpecific[100];              // 100 bytes
+    uint32_t inputsHash;                        // receivers: CRC32 of the input names, see Receiver::inputsHash()
+    uint16_t version;                           // StorageDirectory::STORAGE_VERSION, set by seal()
     uint32_t crc;                               // CRC32 over everything before this field
 
     //! Compute and store the CRC. Call before writing to NVM.
@@ -370,7 +372,7 @@ struct __attribute__ ((packed)) StorageBlock {
  */
 struct __attribute__ ((packed)) StorageDirectory {
     static const uint32_t STORAGE_MAGIC = 0x53524242;   // "BBRS" in memory (little endian)
-    static const uint16_t STORAGE_VERSION = 2;          // 2: per-block storage
+    static const uint16_t STORAGE_VERSION = 3;          // 2: per-block storage, 3: receiver mixes + version in blocks
     static const uint8_t MAX_NUM_PROTOCOLS = BBR_MAX_NUM_PROTOCOLS;
 
     uint32_t magic;

@@ -1,5 +1,7 @@
 #include "BBRProtocol.h"
 #include <limits.h> // for ULONG_MAX
+#include <new>
+#include <string.h>
 #include <stdarg.h>
 
 using namespace bb;
@@ -63,20 +65,28 @@ bool Protocol::serialize(StorageBlock& block) {
         block.pairedNodes[i] = pairedNodes_[i];
     }
     
-    int mixmapping = 0;
-    for(auto pair1: mixManagers_) {
-        for(auto pair2: pair1.second.mixes()) {
-            block.mapping[mixmapping].addr = pair1.first;
-            block.mapping[mixmapping].input = pair2.first;
-            block.mapping[mixmapping].mix = pair2.second;
-            mixmapping++;
-            if(mixmapping >= StorageBlock::MAX_NUM_MAPPINGS) {
-                printf("Warning: Can only store %d mix mappings due to memory limitation\n", 
-                       StorageBlock::MAX_NUM_MAPPINGS);
-                break;
-            }
-        }
+    // Mixes per paired node (a transmitter's copies of its receivers' mixes), then the receiver's own mixes
+    // under the zero address. Stops at the storage limit instead of writing past it.
+    unsigned int mixmapping = 0;
+    bool full = false;
+    auto add = [&](const NodeAddr& addr, InputID input, const AxisMix& mix) {
+        if(mixmapping >= StorageBlock::MAX_NUM_MAPPINGS) { full = true; return; }
+        block.mapping[mixmapping].addr = addr;
+        block.mapping[mixmapping].input = input;
+        block.mapping[mixmapping].mix = mix;
+        mixmapping++;
+    };
+    for(auto& pair1: mixManagers_) {
+        if(pair1.first.isZero()) continue; // no node lives there; the zero address marks our own mixes
+        for(auto& pair2: pair1.second.mixes()) add(pair1.first, pair2.first, pair2.second);
     }
+    block.inputsHash = 0;
+    if(receiver_ != nullptr) {
+        NodeAddr own = {};
+        for(auto& m: receiver_->mixes()) add(own, m.first, m.second);
+        block.inputsHash = receiver_->inputsHash();
+    }
+    if(full) printf("Warning: Can only store %d mix mappings due to memory limitation\n", StorageBlock::MAX_NUM_MAPPINGS);
     block.numMappings = mixmapping;
 
     return true;
@@ -99,11 +109,86 @@ bool Protocol::deserialize(StorageBlock& block) {
     // them (std::map elements keep their address), e.g. a UI editing mixes.
     for(auto& m: mixManagers_) m.second.clearMixes();
     unsigned int numMappings = block.numMappings < StorageBlock::MAX_NUM_MAPPINGS ? block.numMappings : StorageBlock::MAX_NUM_MAPPINGS;
+    // Our own receiver's mixes replace its current (default) ones -- but only if the inputs are still the ones
+    // the mixes were made for: a firmware with other inputs keeps its defaults.
+    unsigned int ownMixes = 0;
+    for(unsigned int i=0; i<numMappings; i++) if(block.mapping[i].addr.isZero()) ownMixes++;
+    bool restoreOwn = receiver_ != nullptr && ownMixes > 0 && block.inputsHash == receiver_->inputsHash();
+    if(receiver_ != nullptr && ownMixes > 0 && !restoreOwn) {
+        printf("Inputs changed since the mixes were stored -- keeping the default mixes\n");
+    }
+    if(restoreOwn) receiver_->clearMixes();
     for(unsigned int i=0; i<numMappings; i++) {
-        mixManager(block.mapping[i].addr).setMix(block.mapping[i].input, block.mapping[i].mix);
+        const NodeInputMixMapping& m = block.mapping[i];
+        if(m.addr.isZero()) {
+            if(restoreOwn) receiver_->setMix(m.input, m.mix);
+        } else {
+            mixManager(m.addr).setMix(m.input, m.mix);
+        }
     }
 
     return true;
+}
+
+void Protocol::setStorageFunctions(BlockReadFunction readFn, BlockWriteFunction writeFn) {
+    storageReadFn_ = readFn;
+    storageWriteFn_ = writeFn;
+}
+
+bool Protocol::restore() {
+    if(storageReadFn_ == nullptr) return false;
+    StorageBlock* block = new (std::nothrow) StorageBlock();
+    if(block == nullptr) {
+        printf("Out of memory allocating a %u byte storage block\n", (unsigned int)sizeof(StorageBlock));
+        return false;
+    }
+    bool ok = false;
+    const char* reason = nullptr;
+    if(storageReadFn_(block, sizeof(StorageBlock)) == false) {
+        printf("No stored state\n");
+    } else if(block->isValid(&reason) == false) {
+        printf("Stored state ignored: %s\n", reason);
+    } else if(block->type != protocolType()) {
+        printf("Stored state ignored: it is from another protocol type\n");
+    } else {
+        ok = deserialize(*block);
+        if(ok) {
+            unsigned int own = 0;
+            for(unsigned int i=0; i<block->numMappings && i<StorageBlock::MAX_NUM_MAPPINGS; i++)
+                if(block->mapping[i].addr.isZero()) own++;
+            printf("Restored stored state: %d paired node(s), %d mix(es)\n", (int)pairedNodes_.size(), own);
+        }
+    }
+    delete block;
+    storageDirty_ = false; // restoring (e.g. switching to the stored channel) is no change to save
+    return ok;
+}
+
+bool Protocol::saveNow() {
+    storageDirty_ = false;
+    if(storageWriteFn_ == nullptr) return false;
+    StorageBlock* block = new (std::nothrow) StorageBlock();
+    if(block == nullptr) {
+        printf("Out of memory allocating a %u byte storage block\n", (unsigned int)sizeof(StorageBlock));
+        return false;
+    }
+    memset((void*)block, 0, sizeof(StorageBlock));
+    block->storageName = storageName_;
+    bool ok = serialize(*block);
+    if(ok) {
+        block->seal();
+        ok = storageWriteFn_(block, sizeof(StorageBlock));
+        if(ok) printf("Stored state: %d paired node(s), %d mapping(s)\n", block->numPairedNodes, block->numMappings);
+        else printf("Could not store state\n");
+    }
+    delete block;
+    return ok;
+}
+
+void Protocol::storedStateChanged() {
+    if(storageWriteFn_ == nullptr) return;
+    storageDirty_ = true;
+    storageDirtyMS_ = millis();
 }
 
 Transmitter* Protocol::createTransmitter(uint8_t transmitterType) { 
@@ -179,6 +264,7 @@ bool Protocol::pairWith(const NodeDescription& node) {
             node.isTransmitter ? "yes" : "no");
 
     pairedNodes_.push_back(node);
+    storedStateChanged();
     if(pairingCB_ != nullptr) pairingCB_(this, node);
     return true;
 }
@@ -234,6 +320,7 @@ bool Protocol::removePairedNodeRoles(const NodeAddr& addr, bool clearTransmitter
             printf("Partly unpaired from %s (configurator: %s receiver: %s transmitter: %s)\n", addr.toString().c_str(),
                    it->isConfigurator ? "yes" : "no", it->isReceiver ? "yes" : "no", it->isTransmitter ? "yes" : "no");
         }
+        storedStateChanged();
         if(unpairingCB_ != nullptr) unpairingCB_(this, before);
         return true;
     }
@@ -264,6 +351,8 @@ bool Protocol::step() {
     } else {
         commTimeoutWDCalled_ = false;
     }
+
+    if(storageDirty_ && WRAPPEDDIFF(millis(), storageDirtyMS_, ULONG_MAX) >= SAVE_DELAY_MS) saveNow();
 
     bool retval = true;
     // Fixed period: advance the schedule by one gap instead of restarting it at "now". step() runs once per

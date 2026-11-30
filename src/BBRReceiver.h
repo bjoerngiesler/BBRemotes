@@ -40,6 +40,8 @@ public:
     virtual InputID inputWithName(const std::string& name);
     //! Returns the number of inputs.
     virtual uint8_t numInputs();
+    //! CRC32 of the input names in order. Stored with the mixes: they are only restored onto the same inputs.
+    uint32_t inputsHash();
 
     /**
      * @}
