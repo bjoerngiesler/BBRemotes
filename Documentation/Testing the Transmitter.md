@@ -74,6 +74,33 @@ Now drive:
 
 The viewer or the simulation follows. Next time, both remember each other: start both, and they connect without pairing.
 
+## Optional: SatBridge (ESP-NOW)
+
+A SatBridge is a small ESP32 board on the handheld's USB port that brings ESP-NOW to it, the radio of the Monaco remotes and most droids: longer range than Wi-Fi or Bluetooth, and no network needed.
+
+This only makes sense with something on ESP-NOW at the other end, normally a droid. D-O doesn't work with it yet: it runs on XBee for now. Until then, two bridges can stand in for the droid:
+
+```
+Transmitter --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --sat (Mac) --> viewer.html
+```
+
+**The bridges:**
+- A Seeed XIAO ESP32-S3 or C3 with `examples/SatBridge` from the BBRemotes repository, flashed with PlatformIO: `pio run -t upload` in that folder.
+- A Monaco remote (left or right) as a bridge is planned, but not available yet.
+
+**Serial port permission on the handheld:** the bridge's USB serial port belongs to a group that the user isn't in by default. If the Transmitter says "Could not open ...: Permission denied", fix that once, then log out and in again (on the Steam Deck: restart):
+- Steam Deck (SteamOS), group `uucp`: `sudo usermod -aG uucp deck`. If `sudo` asks for a password nobody has set: set one with `passwd` first.
+- ROG Ally (Bazzite), group `dialout`:
+  ```
+  grep -E '^dialout:' /usr/lib/group | sudo tee -a /etc/group
+  sudo usermod -aG dialout $USER
+  ```
+
+**Steps:**
+1. On the Mac, with bridge 2 plugged in: `./monaco_simbridge --sat /dev/cu.usbmodem...`. `ls /dev/cu.usbmodem*` shows the name.
+2. In the Transmitter: settings, tab Connection, **SatBridge (USB radio)**, pick bridge 1 from the list.
+3. Then **Search for droids**, pair, and drive, as above.
+
 ## If something doesn't work
 
 - **Search finds nothing over Wi-Fi:**
