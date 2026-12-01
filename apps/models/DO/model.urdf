@@ -54,9 +54,9 @@
   </joint>
   <link name="wheel_l">
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="wheel.stl"/></geometry>
-      <material name="cream"><color rgba="0.90 0.88 0.83 1"/></material></visual>
+      <material name="cream"><color rgba="0.95 0.94 0.91 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="wheel_marks.stl"/></geometry>
-      <material name="orange"><color rgba="0.93 0.50 0.18 1"/></material></visual>
+      <material name="orange"><color rgba="1.00 0.45 0.08 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="tyre.stl"/></geometry>
       <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
     <inertial><origin xyz="0 0.03 0"/><mass value="0.225"/><inertia ixx="0.0018" iyy="0.0036" izz="0.0018" ixy="0" ixz="0" iyz="0"/></inertial>
@@ -69,9 +69,9 @@
   </joint>
   <link name="wheel_r">
     <visual><origin xyz="0 0 0" rpy="0 0 3.141593"/><geometry><mesh filename="wheel.stl"/></geometry>
-      <material name="cream"><color rgba="0.90 0.88 0.83 1"/></material></visual>
+      <material name="cream"><color rgba="0.95 0.94 0.91 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 3.141593"/><geometry><mesh filename="wheel_marks.stl"/></geometry>
-      <material name="orange"><color rgba="0.93 0.50 0.18 1"/></material></visual>
+      <material name="orange"><color rgba="1.00 0.45 0.08 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 3.141593"/><geometry><mesh filename="tyre.stl"/></geometry>
       <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
     <inertial><origin xyz="0 -0.03 0"/><mass value="0.225"/><inertia ixx="0.0018" iyy="0.0036" izz="0.0018" ixy="0" ixz="0" iyz="0"/></inertial>
@@ -106,14 +106,16 @@
     <bbr:source telemetry="head.roll"/>
   </joint>
   <link name="head">
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_dome.stl"/></geometry>
-      <material name="cream"><color rgba="0.90 0.88 0.83 1"/></material></visual>
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_band.stl"/></geometry>
-      <material name="orange"><color rgba="0.93 0.50 0.18 1"/></material></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_shell.stl"/></geometry>
+      <material name="cream"><color rgba="0.95 0.94 0.91 1"/></material></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_stripe.stl"/></geometry>
+      <material name="orange"><color rgba="1.00 0.45 0.08 1"/></material></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_ring.stl"/></geometry>
+      <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_eye.stl"/></geometry>
       <material name="black"><color rgba="0.06 0.06 0.07 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_antenna.stl"/></geometry>
-      <material name="grey"><color rgba="0.55 0.57 0.60 1"/></material></visual>
+      <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
     <inertial><origin xyz="0 0 0.03"/><mass value="1.2"/><inertia ixx="0.004" iyy="0.004" izz="0.004" ixy="0" ixz="0" iyz="0"/></inertial>
   </link>
   <joint name="head_pitch" type="revolute">

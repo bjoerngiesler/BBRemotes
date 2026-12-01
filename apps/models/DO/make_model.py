@@ -56,6 +56,20 @@ def cylinder_y(r, y0, y1, n=48, caps=True, a0=0.0, a1=2*math.pi):
             tris += [((0, y0, 0), pt(b, y0), pt(a, y0)), ((0, y1, 0), pt(a, y1), pt(b, y1))]
     return tris
 
+def disc_y(r0, r1, y, a0, a1, n=8, rings=3, facing=1):
+    """A flat ring sector in the plane y (radii r0..r1, angles a0..a1), split into small triangles (the renderer
+    sorts whole triangles by depth: big ones next to other surfaces get drawn in the wrong order).
+    facing: +1 = normal towards +y."""
+    pt = lambda r, a: (r * math.cos(a), y, r * math.sin(a))
+    tris = []
+    for k in range(rings):
+        ra, rb = r0 + (r1 - r0) * k / rings, r0 + (r1 - r0) * (k + 1) / rings
+        for i in range(n):
+            a, b = a0 + (a1 - a0) * i / n, a0 + (a1 - a0) * (i + 1) / n
+            t = [(pt(ra, a), pt(rb, a), pt(rb, b)), (pt(ra, a), pt(rb, b), pt(ra, b))]
+            tris += t if facing < 0 else [(x, z, y_) for x, y_, z in t]
+    return tris
+
 def disc_segment_y(r, y, a0, a1, n=10):
     pt = lambda a: (r * math.cos(a), y, r * math.sin(a))
     return [((0, y, 0), pt(a0 + (a1 - a0) * i / n), pt(a0 + (a1 - a0) * (i + 1) / n)) for i in range(n)]
@@ -74,6 +88,40 @@ def dome(rx, h, na=40, nb=10):
         tris.append(((0, 0, 0), pt(0, a1), pt(0, a0)))
     return tris
 
+def cone_x(r0, r1, x0, x1, zc=0.0, n=40, cap0=True, cap1=True, slices=1):
+    """Truncated cone along x (the droid's forward axis): radius r0 at x0, r1 at x1, axis at height zc; `slices`
+    rings along x keep the triangles small."""
+    pt = lambda x, r, a: (x, r * math.cos(a), zc + r * math.sin(a))
+    tris = []
+    for k in range(slices):
+        xa, xb = x0 + (x1 - x0) * k / slices, x0 + (x1 - x0) * (k + 1) / slices
+        ra, rb = r0 + (r1 - r0) * k / slices, r0 + (r1 - r0) * (k + 1) / slices
+        for i in range(n):
+            a, b = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+            tris += [(pt(xa, ra, a), pt(xb, rb, a), pt(xb, rb, b)), (pt(xa, ra, a), pt(xb, rb, b), pt(xa, ra, b))]
+    for i in range(n):
+        a, b = 2 * math.pi * i / n, 2 * math.pi * (i + 1) / n
+        if cap0: tris.append(((x0, 0, zc), pt(x0, r0, b), pt(x0, r0, a)))
+        if cap1: tris.append(((x1, 0, zc), pt(x1, r1, a), pt(x1, r1, b)))
+    return tris
+
+def rod(p0, p1, w=0.003):
+    """A thin square rod from p0 to p1 (antennas)."""
+    d = [p1[i] - p0[i] for i in range(3)]
+    l = math.sqrt(sum(x * x for x in d)) or 1
+    d = [x / l for x in d]
+    u = [0, 1, 0] if abs(d[1]) < 0.9 else [1, 0, 0]
+    a = [d[1]*u[2] - d[2]*u[1], d[2]*u[0] - d[0]*u[2], d[0]*u[1] - d[1]*u[0]]
+    la = math.sqrt(sum(x * x for x in a)); a = [x / la * w for x in a]
+    b = [d[1]*a[2] - d[2]*a[1], d[2]*a[0] - d[0]*a[2], d[0]*a[1] - d[1]*a[0]]
+    lb = math.sqrt(sum(x * x for x in b)) or 1; b = [x / lb * w for x in b]
+    corner = lambda p, i: tuple(p[k] + (a[k] if i & 1 else -a[k]) + (b[k] if i & 2 else -b[k]) for k in range(3))
+    c0 = [corner(p0, i) for i in range(4)]; c1 = [corner(p1, i) for i in range(4)]
+    tris = []
+    for i, j in ((0, 1), (1, 3), (3, 2), (2, 0)):
+        tris += [(c0[i], c0[j], c1[j]), (c0[i], c1[j], c1[i])]
+    return tris
+
 def ring_z(r, z0, z1, n=40):
     pt = lambda a, z: (r * math.cos(a), r * math.sin(a), z)
     tris = []
@@ -83,18 +131,32 @@ def ring_z(r, z0, z1, n=40):
     return tris
 
 # ---- meshes (left wheel; the right one is the same mesh turned about z by 180 degrees in the URDF)
-write_stl("wheel.stl", cylinder_y(0.118, 0.004, 0.050))
-write_stl("wheel_marks.stl", disc_segment_y(0.105, 0.0515, 0, 0.9) + disc_segment_y(0.105, 0.0515, math.pi, math.pi + 0.9))
+# wheel half: rim and inner face white; the outer face in sectors -- four orange ones (marks) between white ones
+Q = math.pi / 2
+marks = [(a, a + 0.75) for a in (0, Q, 2 * Q, 3 * Q)]
+whites = [(a + 0.75, a + Q) for a in (0, Q, 2 * Q, 3 * Q)]
+write_stl("wheel.stl", cylinder_y(0.118, 0.004, 0.050, caps=False) + disc_y(0.0, 0.118, 0.004, 0, 2 * math.pi, n=48, facing=-1) +
+          sum((disc_y(0.0, 0.118, 0.050, a, b, n=4) for a, b in whites), []) + disc_y(0.110, 0.118, 0.050, 0, 2 * math.pi, n=48, rings=1))
+write_stl("wheel_marks.stl", sum((disc_y(0.0, 0.110, 0.050, a, b, n=6) for a, b in marks), []))
 write_stl("tyre.stl", cylinder_y(R_WHEEL, 0.033, 0.067, caps=False))
 write_stl("chassis.stl", box(-0.035, 0.035, -0.03, 0.03, -0.095, 0.01))
 write_stl("neck.stl", box(-0.012, 0.012, -0.012, 0.012, 0.03, HEAD_PIVOT - 0.01))
-write_stl("head_dome.stl", dome(0.085, 0.075))
-write_stl("head_band.stl", ring_z(0.0855, 0.004, 0.018))
-write_stl("head_eye.stl", box(0.060, 0.084, -0.016, 0.016, 0.022, 0.050))
-write_stl("head_antenna.stl", box(-0.030, -0.026, -0.002, 0.002, 0.065, 0.135))
+# D-O's head: a cone lying forward (wide end at the back, where the neck holds it; the eye in the narrow front end),
+# an orange stripe around it, a dark ring with the black eye at the front, two antennas at the back
+HZ = 0.035                                       # cone axis above the head pivot
+r_at = lambda x: 0.072 + (0.040 - 0.072) * (x + 0.075) / 0.145     # the cone's radius along x
+write_stl("head_shell.stl", cone_x(0.072, r_at(-0.012), -0.075, -0.012, HZ, cap1=False, slices=4) +
+                            cone_x(r_at(0.012), 0.040, 0.012, 0.070, HZ, cap0=False, cap1=False, slices=4))
+write_stl("head_stripe.stl", cone_x(r_at(-0.012), r_at(0.012), -0.012, 0.012, HZ, cap0=False, cap1=False, slices=2))
+write_stl("head_ring.stl", cone_x(0.040, 0.036, 0.070, 0.080, HZ, cap0=False, cap1=False))
+write_stl("head_eye.stl", cone_x(0.036, 0.036, 0.080, 0.0801, HZ, cap0=False))
+write_stl("head_antenna.stl", rod((-0.060, 0.020, HZ + 0.050), (-0.090, 0.030, HZ + 0.140)) +
+                              rod((-0.062, -0.018, HZ + 0.048), (-0.085, -0.026, HZ + 0.115)))
+for old in ("head_dome.stl", "head_band.stl"):
+    if os.path.exists(old): os.remove(old)
 
 # ---- URDF
-CREAM, ORANGE, DARK, GREY, BLACK = "0.90 0.88 0.83 1", "0.93 0.50 0.18 1", "0.19 0.21 0.23 1", "0.55 0.57 0.60 1", "0.06 0.06 0.07 1"
+CREAM, ORANGE, DARK, GREY, BLACK = "0.95 0.94 0.91 1", "1.00 0.45 0.08 1", "0.19 0.21 0.23 1", "0.55 0.57 0.60 1", "0.06 0.06 0.07 1"
 COLOR_NAMES = {CREAM: "cream", ORANGE: "orange", DARK: "tyre", GREY: "grey", BLACK: "black"}
 
 def visual(mesh, color, xyz="0 0 0", rpy="0 0 0"):
@@ -147,7 +209,8 @@ urdf += joint("neck", "revolute", "chassis", "neck", ['telemetry="body.neck_rel"
 urdf += link("head_heading_link") + link("head_roll_link")
 urdf += joint("head_heading", "revolute", "neck", "head_heading_link", ['telemetry="head.heading"'], xyz=f"0 0 {HEAD_PIVOT}", axis="0 0 1", limit=(-3.14, 3.14))
 urdf += joint("head_roll", "revolute", "head_heading_link", "head_roll_link", ['telemetry="head.roll"'], axis="1 0 0", limit=(-0.8, 0.8))
-head = visual("head_dome.stl", CREAM) + visual("head_band.stl", ORANGE) + visual("head_eye.stl", BLACK) + visual("head_antenna.stl", GREY)
+head = (visual("head_shell.stl", CREAM) + visual("head_stripe.stl", ORANGE) + visual("head_ring.stl", DARK) +
+        visual("head_eye.stl", BLACK) + visual("head_antenna.stl", DARK))
 urdf += link("head", head, inertial=(1.2, "0 0 0.03", 0.004, 0.004, 0.004))
 urdf += joint("head_pitch", "revolute", "head_roll_link", "head", ['telemetry="head.pitch"'], axis="0 1 0", limit=(-0.8, 0.8))
 urdf += "</robot>\n"
