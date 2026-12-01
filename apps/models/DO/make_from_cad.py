@@ -123,7 +123,7 @@ def main():
     meshes["tyre_r"] = simplify(to_urdf(tyre, AXLE), 9000)        # the CAD tyre is at -x: the droid's right
     meshes["tyre_l"] = simplify(to_urdf(mirrored, AXLE), 9000)
     meshes["neck"] = simplify(to_urdf(S("neck.stl"), AXLE), 12000)
-    meshes["headbox"] = simplify(to_urdf(S("headbox.stl"), NECK_UPPER), 6000)
+    meshes["headbox"] = simplify(to_urdf(S("headbox.stl"), NECK_UPPER), 45000)
     nose, body = clip(S("head.stl"), 1, NOSE_Y)                    # the nose: forward of the plane y = NOSE_Y
     meshes["head_body"] = simplify(to_urdf(body, HEAD_PIVOT), 26000)
     meshes["head_nose"] = simplify(to_urdf(nose, HEAD_PIVOT), 4000)
