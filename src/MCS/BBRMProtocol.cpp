@@ -1418,7 +1418,7 @@ void MProtocol::stepTelemetryStreams() {
 			t.part = p;
 			t.parts = parts - 1;
 			for(uint8_t v=0; v<6; v++) {
-				TelemetryChannel* c = (p * 6 + v < n) ? reg->channelInStream(p * 6 + v) : nullptr;
+				TelemetryChannel* c = ((uint)(p * 6 + v) < n) ? reg->channelInStream(p * 6 + v) : nullptr;
 				t.values[v] = c ? c->encoded() : 0;
 			}
 			sendPacket(s.addr, packet);

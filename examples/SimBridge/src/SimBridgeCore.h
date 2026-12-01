@@ -38,8 +38,8 @@ static const InputDef INPUTS[] = {
     {"turn",       0,                  INTERP_LIN_CENTERED},
     {"vel",        1,                  INTERP_LIN_CENTERED},
     {"headP",      2,                  INTERP_LIN_CENTERED},
-    {"headR",      3,                  INTERP_LIN_CENTERED_INV}, // inverted: remote roll sign is opposite to head roll
-    {"headH",      4,                  INTERP_LIN_CENTERED_INV}, // inverted: remote heading is clockwise-positive
+    {"headR",      3,                  INTERP_LIN_CENTERED},     // as NewDODroid (was inverted, which turned the
+    {"headH",      4,                  INTERP_LIN_CENTERED},     // simulated head the other way than the droid's)
     {"nod",        1+SECONDARY_ADD,    INTERP_LIN_CENTERED},
     {"vol",        8,                  INTERP_LIN_POSITIVE},
     {"drvVel",     15,                 INTERP_LIN_POSITIVE},

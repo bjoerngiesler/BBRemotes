@@ -557,11 +557,14 @@ bool MXBProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAdd
 		if(handleOthers) incomingPacket(pp.addr, pp.packet);
     }
 
+    // By the clock: counting down only while the UART is idle let a busy link (control packets and telemetry
+    // from other nodes) stretch a 0.5 s wait to several seconds.
+    unsigned long start = millis(), timeoutMs = timeout > 0 ? (unsigned long)(timeout * 1000.0f) : 0;
     while(true) {
+		if(millis() - start > timeoutMs) break;
 		if(!available()) {
-			timeout -= .01;
-	        if(timeout < 0) break;
-    	    delay(10);
+    	    delay(1);
+			continue;
 		}
 
 		uint8_t rssi;

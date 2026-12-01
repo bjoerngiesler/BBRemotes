@@ -6,7 +6,9 @@
   (ESP-NOW droids).
 
     bbr_transmitter [--sat <serial device> [--sat-bridge <radio> [--sat-channel <n>]] | --ble] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
-    bbr_transmitter --headless [--pair <droid name>] [--seconds <n>] [transport options]   (tests, no window)
+    bbr_transmitter --headless [--pair <droid name>] [--seconds <n>] [--script <file>] [transport options]   (tests, no window)
+    --script (also in window mode, instead of the gamepad, from pairing on): instead of the demo signal, timed inputs from a file (for tests on real droids: everything neutral
+    unless the script sets it), and a log of base telemetry and all channels; see runScript().
     Window mode also takes --pair <droid> (pair at start), --demo (test signal instead of the gamepad),
     --screenshot <file.bmp> (save the window after --screenshot-after seconds, default 5), --seconds <n> and
     --model <file.obj|file.stl> and --settings connection|mappings|parameters|model (open the settings window on that tab).
@@ -29,10 +31,13 @@
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <map>
+#include <sstream>
 #include <mutex>
 #include <cstring>
 #include <string>
@@ -50,6 +55,7 @@ struct AppOptions {
     std::string pairWith;
     float seconds = 0;
     bool demo = false;
+    std::string script;       // headless: timed inputs from this file instead of the demo signal
     bool configTest = false;  // headless: change a mapping and parameters on the paired droid, check, restore
     std::string screenshot;
     float screenshotAfter = 5;
@@ -81,6 +87,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--screenshot-after" && next(v)) o.screenshotAfter = atof(v.c_str());
         else if(a == "--model" && next(v)) o.model = v;
         else if(a == "--config-test") o.configTest = true;
+        else if(a == "--script" && next(v)) o.script = v;
         else if(a == "--settings" && next(v)) o.settingsTab = v;
         else { fprintf(stderr, "Unknown option %s\n", a.c_str()); return false; }
     }
@@ -206,6 +213,155 @@ static void applyModel(DroidView& droid, AppPrefs& m) {
     }
 }
 
+// --script <file>: timed inputs for tests on a real droid. Every line "<seconds> key=value ...": from that time
+// on, the keys hold these values (they stay until changed); "#" starts a comment. Everything starts neutral
+// (sticks centered, buttons released, pots 0, no IMU), so the droid only gets what the script sets. Keys:
+// lx ly rx ry (-1..1), tl tr (0..1), roll pitch heading (degrees; setting one turns the IMU axes on), pot_l1
+// pot_l2 pot_r1 pot_r2 (0..1), buttons a b x y l1 r1 start lstick rstick up down left right (0/1), and
+// "end" (stop). "over=<s>" on a line ramps its values there linearly in that time instead of jumping (buttons
+// still switch at once). Logs every 100 ms: base telemetry and the values of all extended telemetry channels.
+class InputScript {
+public:
+    bool load(const std::string& file) {
+        std::ifstream in(file);
+        if(!in) { fprintf(stderr, "Cannot read %s\n", file.c_str()); return false; }
+        std::string line;
+        while(std::getline(in, line)) {
+            line = line.substr(0, line.find('#'));
+            std::istringstream ls(line);
+            Step st;
+            if(!(ls >> st.t)) continue;
+            std::string kv;
+            while(ls >> kv) {
+                if(kv == "end") { st.end = true; continue; }
+                size_t eq = kv.find('=');
+                if(eq == std::string::npos) { fprintf(stderr, "Bad entry %s\n", kv.c_str()); return false; }
+                std::string k = kv.substr(0, eq);
+                if(k == "over") { st.over = (float)atof(kv.c_str() + eq + 1); continue; }
+                if(!value(k) && !buttons().count(k)) { fprintf(stderr, "Unknown key %s\n", k.c_str()); return false; }
+                st.set.push_back({k, (float)atof(kv.c_str() + eq + 1)});
+            }
+            steps_.push_back(st);
+        }
+        return true;
+    }
+    //! Applies the steps due at time t (s); false once "end" was reached (input then neutral)
+    bool advance(float t) {
+        while(!ended_ && next_ < steps_.size() && steps_[next_].t <= t) {
+            const Step& st = steps_[next_++];
+            std::string desc;
+            for(auto& kv: st.set) {
+                if(float* v = value(kv.first)) {
+                    ramps_.erase(std::remove_if(ramps_.begin(), ramps_.end(), [v](const Ramp& r) { return r.v == v; }), ramps_.end());
+                    if(st.over > 0) ramps_.push_back({v, *v, kv.second, st.t, st.over});
+                    else *v = kv.second;
+                    if(kv.first == "roll" || kv.first == "pitch" || kv.first == "heading") ci_.haveIMU = true;
+                } else ci_.buttons[buttons().at(kv.first)] = kv.second > 0.5f;
+                char b[64]; snprintf(b, sizeof(b), " %s=%g", kv.first.c_str(), kv.second); desc += b;
+            }
+            if(st.over > 0) { char b[32]; snprintf(b, sizeof(b), " over %gs", st.over); desc += b; }
+            printf("%7.2f SET%s%s\n", t, desc.c_str(), st.end ? " end" : "");
+            if(st.end) { ended_ = true; ci_ = ControlInput(); ramps_.clear(); }
+        }
+        // ramps: linear from the value at the step's time to the target
+        for(size_t i = 0; i < ramps_.size(); i++) {
+            Ramp& r = ramps_[i];
+            float f = std::min(1.0f, std::max(0.0f, (t - r.t0) / r.dur));
+            *r.v = r.from + (r.to - r.from) * f;
+            if(f >= 1) { ramps_.erase(ramps_.begin() + i); i--; }
+        }
+        return !ended_;
+    }
+    const ControlInput& input() const { return ci_; }
+    std::string lastSet() const { return next_ ? describe(steps_[next_ - 1]) : ""; }
+
+private:
+    struct Step { float t; std::vector<std::pair<std::string, float>> set; bool end = false; float over = 0; };
+    struct Ramp { float* v; float from, to, t0, dur; };
+    std::vector<Ramp> ramps_;
+    static const std::map<std::string, int>& buttons() {
+        static const std::map<std::string, int> b = {
+            {"a", ControlInput::A}, {"b", ControlInput::B}, {"x", ControlInput::X}, {"y", ControlInput::Y},
+            {"l1", ControlInput::L1}, {"r1", ControlInput::R1}, {"start", ControlInput::START},
+            {"lstick", ControlInput::LEFT_STICK}, {"rstick", ControlInput::RIGHT_STICK}, {"up", ControlInput::DPAD_UP},
+            {"down", ControlInput::DPAD_DOWN}, {"left", ControlInput::DPAD_LEFT}, {"right", ControlInput::DPAD_RIGHT}};
+        return b;
+    }
+    float* value(const std::string& k) {
+        if(k == "lx") return &ci_.leftX;
+        if(k == "ly") return &ci_.leftY;
+        if(k == "rx") return &ci_.rightX;
+        if(k == "ry") return &ci_.rightY;
+        if(k == "tl") return &ci_.triggerL;
+        if(k == "tr") return &ci_.triggerR;
+        if(k == "roll") return &ci_.roll;
+        if(k == "pitch") return &ci_.pitch;
+        if(k == "heading") return &ci_.heading;
+        if(k == "pot_l1") return &ci_.pots[0][0];
+        if(k == "pot_l2") return &ci_.pots[0][1];
+        if(k == "pot_r1") return &ci_.pots[1][0];
+        if(k == "pot_r2") return &ci_.pots[1][1];
+        return nullptr;
+    }
+    static std::string describe(const Step& st) {
+        std::string d;
+        char b[64];
+        snprintf(b, sizeof(b), "t=%g", st.t); d = b;
+        for(auto& kv: st.set) { snprintf(b, sizeof(b), " %s=%g", kv.first.c_str(), kv.second); d += b; }
+        if(st.over > 0) { snprintf(b, sizeof(b), " over %gs", st.over); d += b; }
+        return d + (st.end ? " end" : "");
+    }
+    std::vector<Step> steps_;
+    size_t next_ = 0;
+    bool ended_ = false;
+    ControlInput ci_;
+};
+
+// One log line of a scripted run: base telemetry and all channel values (the header once channels are known)
+static void logTelemetry(const LinkStatus& s, float t, bool& headerDone) {
+    if(!headerDone && s.channelsLoaded) {
+        std::string h = "      t  pitch   roll heading |";
+        for(auto& c: s.channels) h += " " + c.group + "." + c.name;
+        printf("%s\n", h.c_str());
+        headerDone = true;
+    }
+    char b[64];
+    snprintf(b, sizeof(b), "%7.2f %6.1f %6.1f %7.1f |", t, s.telemetry.imuPitch, s.telemetry.imuRoll, s.telemetry.imuHeading);
+    std::string row = b;
+    if(s.frameAgeMs > 0 && s.frameAgeMs < 1000)
+        for(float v: s.channelValues) { snprintf(b, sizeof(b), " %.3f", v); row += b; }
+    printf("%s%s\n", row.c_str(), s.haveTelemetry ? "" : " (no telemetry)");
+}
+
+static void printMixes(Link& link) {
+    link.requestInputs();
+    for(int i = 0; i < 1500 && !link.status().inputsLoaded; i++) delay(20);
+    if(!link.status().inputsLoaded) printf("mixes not loaded: %s\n", link.status().message.c_str());
+    for(auto& di: link.status().inputs)
+        if(di.hasMix) {
+            auto c = [](const bb::rmt::Interpolator& p) { char b[40]; snprintf(b, sizeof(b), "%d/%d/%d/%d/%d", p.i0, p.i25, p.i50, p.i75, p.i100); return std::string(b); };
+            ::printf("mix %-10s axis1 %d curve %s  axis2 %d curve %s  type %d\n", di.name.c_str(), int(di.mix.axis1), c(di.mix.interp1).c_str(),
+                     int(di.mix.axis2), c(di.mix.interp2).c_str(), int(di.mix.mixType));
+        }
+}
+
+static int runScript(Link& link, const std::string& file) {
+    InputScript script;
+    if(!script.load(file)) return 1;
+    printMixes(link);   // so the log can be read against them
+    unsigned long start = millis(), lastLog = 0;
+    bool headerDone = false;
+    while(script.advance((millis() - start) / 1000.0f)) {
+        link.setInput(script.input());
+        if(millis() - lastLog >= 100) { lastLog = millis(); logTelemetry(link.status(), (millis() - start) / 1000.0f, headerDone); }
+        delay(10);
+    }
+    // neutral for a moment before the link goes away
+    link.setInput(ControlInput());
+    delay(300);
+    return 0;
+}
+
 static int runHeadless(const AppOptions& o) {
     Link link;
     link.start(o.link);
@@ -240,6 +396,13 @@ static int runHeadless(const AppOptions& o) {
         int failures = runConfigTest(link);
         printf("config test %s\n", failures ? "FAILED" : "PASSED");
         if(failures) { link.stop(); return 3; }
+    }
+
+    if(!o.script.empty()) {
+        link.setTelemetryRate(10);
+        int r = runScript(link, o.script);
+        link.stop();
+        return r;
     }
 
     unsigned long sendStart = millis(), lastPrint = 0;
@@ -618,6 +781,12 @@ int main(int argc, char** argv) {
     bool panelOpen = !opt.settingsTab.empty(), done = false;
     if(panelOpen) SettingsUI::selectTab(opt.settingsTab);
     unsigned long appStart = millis();
+    // --script: scripted input instead of the gamepad, started once paired (the gamepad is ignored meanwhile)
+    InputScript script;
+    bool scripted = !opt.script.empty(), scriptRunning = false, scriptHeader = false;
+    unsigned long scriptStart = 0, scriptLastLog = 0;
+    if(scripted && !script.load(opt.script)) return 1;
+    if(scripted && prefs.telemetryRate == 0) link.setTelemetryRate(10);
     bool autoPairDiscovering = false, autoPairSawBusy = false, autoPairDone = opt.pairWith.empty(), screenshotDone = opt.screenshot.empty();
     while(!done) {
         if(opt.seconds > 0 && millis() - appStart > opt.seconds * 1000) done = true;
@@ -661,6 +830,13 @@ int main(int argc, char** argv) {
         liveInput.pitch = orientation.pitch;
         liveInput.heading = orientation.heading;
         memcpy(liveInput.pots, pots, sizeof(pots));
+        if(scripted) {
+            if(!scriptRunning && link.status().paired) { scriptRunning = true; scriptStart = millis(); printf("Script started\n"); }
+            float t = scriptRunning ? (millis() - scriptStart) / 1000.0f : 0;
+            if(scriptRunning) script.advance(t);
+            liveInput = script.input();   // neutral before the start and after the end
+            if(scriptRunning && millis() - scriptLastLog >= 100) { scriptLastLog = millis(); logTelemetry(link.status(), t, scriptHeader); }
+        }
         ControlInput in = menuNeutral ? ControlInput() : liveInput;
         memcpy(in.pots, pots, sizeof(pots)); // pots keep their values, also while the menu is open
         link.setInput(in);
@@ -702,7 +878,8 @@ int main(int argc, char** argv) {
         float ls = fitSize(c, 22, rightW - 24, linkText.c_str());
         c.circle(1280 - 24 - c.textWidth(ls, linkText.c_str()) - 18, 33, 7, !st.error.empty() ? ui::WARN : live ? ui::OK : ui::MUTED);
         c.text(1280 - 24 - c.textWidth(ls, linkText.c_str()), 22, ls, ui::MUTED, linkText.c_str());
-        const char* inputText = opt.demo ? "Demo signal" : pad ? SDL_GetGamepadName(pad) : "Keyboard (no gamepad)";
+        std::string scriptText = "Script: " + (scriptRunning ? script.lastSet() : std::string("waiting for pairing"));
+        const char* inputText = scripted ? scriptText.c_str() : opt.demo ? "Demo signal" : pad ? SDL_GetGamepadName(pad) : "Keyboard (no gamepad)";
         float is = fitSize(c, 20, rightW, inputText);
         c.text(1280 - 24 - c.textWidth(is, inputText), 54, is, IM_COL32(110, 122, 140, 255), inputText);
 
