@@ -419,6 +419,22 @@ void DroidView::drawGround(ImDrawList* dl, ImVec2 center, float focal, const Cam
         auto proj = [&](V3 r, float z) { return ImVec2(center.x + dot(r, vb.right) / z * focal, center.y - dot(r, vb.up) / z * focal); };
         dl->AddLine(proj(ra, za), proj(rb, zb), col, thick);
     };
+    // the ground: a 40 % grey plane out to 60 m, clipped at the near plane (Sutherland-Hodgman), then projected
+    {
+        const float FILL = 60.0f;
+        std::vector<V3> poly = {{-FILL, groundY, -FILL}, {FILL, groundY, -FILL}, {FILL, groundY, FILL}, {-FILL, groundY, FILL}}, clipped;
+        for(size_t i = 0; i < poly.size(); i++) {
+            V3 a = poly[i] - vb.eye, b = poly[(i + 1) % poly.size()] - vb.eye;
+            float za = dot(a, vb.fwd), zb = dot(b, vb.fwd);
+            if(za >= NEAR) clipped.push_back(a);
+            if((za >= NEAR) != (zb >= NEAR)) clipped.push_back(a + (b - a) * ((NEAR - za) / (zb - za)));
+        }
+        if(clipped.size() >= 3) {
+            std::vector<ImVec2> pts;
+            for(V3 r: clipped) { float z = dot(r, vb.fwd); pts.push_back(ImVec2(center.x + dot(r, vb.right) / z * focal, center.y - dot(r, vb.up) / z * focal)); }
+            dl->AddConvexPolyFilled(pts.data(), int(pts.size()), IM_COL32(102, 102, 102, 255));
+        }
+    }
     // grid lines every 0.5 m within 8 m of the droid; whole meters a little brighter
     const float STEP = 0.5f, RANGE = 8.0f;
     float x0 = floorf((worldX - RANGE) / STEP) * STEP, z0 = floorf((worldZ - RANGE) / STEP) * STEP;
@@ -427,7 +443,7 @@ void DroidView::drawGround(ImDrawList* dl, ImVec2 center, float focal, const Cam
         for(int k = 0; from + k * STEP <= to; k++) {
             float w = from + k * STEP;
             bool major = fabsf(w - roundf(w)) < 0.01f;
-            ImU32 col = major ? IM_COL32(120, 132, 150, 110) : IM_COL32(110, 120, 135, 55);
+            ImU32 col = major ? IM_COL32(150, 150, 150, 255) : IM_COL32(124, 124, 124, 255);
             V3 a, b;
             if(axis == 0) { a = {w - worldX, groundY, -RANGE}; b = {w - worldX, groundY, RANGE}; }
             else          { a = {-RANGE, groundY, w - worldZ}; b = {RANGE, groundY, w - worldZ}; }
