@@ -100,9 +100,9 @@ public:
 	//! Energy detect (ATED) on every channel of the scan mask, in dBm. Takes about 1 s.
 	virtual bool measureSpectrum(SpectrumMeasurement& result) override;
 	virtual bool supportsChannelChange() override { return apiMode_; }
-	//! 250 kbit/s shared with the control packets, and acknowledged traffic in both directions proved fragile:
-	//! base telemetry only.
-	virtual bool supportsExtendedTelemetry() override { return false; }
+	//! 250 kbit/s shared with the control packets: extended telemetry works, but a stream (5 packets per frame
+	//! for 26 channels) competes with them -- expect a low frame rate, and possibly stuttering control.
+	virtual bool supportsExtendedTelemetry() override { return true; }
 	virtual uint8_t currentChannel() override { return chan_; }
 	virtual std::vector<uint8_t> availableChannels() override;
 	virtual bool setChannel(uint8_t channel) override;

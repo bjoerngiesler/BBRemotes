@@ -26,7 +26,7 @@ Both need (a) a description of a droid's kinematics that is data, not code, and 
 
 One optional addition to base telemetry, cheap enough for XBee: echo something that identifies the last control packet received, in some of the 37 unused bits. The Transmitter could then show the real round-trip latency of every link, and recordings could align inputs and responses exactly. Open: the control packets' own sequence number has only 3 bits, too coarse; this needs its own counter or a time reference (see open questions).
 
-**Decided:** base telemetry stays as it is (attitude, speed over ground, battery, status). On XBee a droid refuses stream requests (`Protocol::supportsExtendedTelemetry()`), also behind a SatBridge, since the droid decides.
+**Decided:** base telemetry stays as it is (attitude, speed over ground, battery, status). Extended telemetry isn't blocked on XBee: a stream there competes with the control packets for 250 kbit/s (low frame rate, possibly stuttering control), and the Transmitter warns, but it's the user's call. (`Protocol::supportsExtendedTelemetry()` lets a transport refuse streams; all Monaco transports accept them.)
 
 ## Droid model: a URDF subset with bindings
 
@@ -153,4 +153,4 @@ drive.add("wheelL_ang", TELEM_UNIT_RAD, 0.001f, [] { return wrapPi(encoderL.angl
      .add("wheelR_ang", TELEM_UNIT_RAD, 0.001f, [] { return wrapPi(encoderR.angleRad()); });
 ```
 
-The names must match the model's bindings (`apps/models/DO/model.urdf`); channels a model doesn't bind are still shown in the Transmitter's Telemetry tab. The protocol does the rest (queries, stream, leases) in `step()`. Over XBee only base telemetry flows; the stream needs ESP-NOW, UDP or a serial link.
+The names must match the model's bindings (`apps/models/DO/model.urdf`); channels a model doesn't bind are still shown in the Transmitter's Telemetry tab. The protocol does the rest (queries, stream, leases) in `step()`. Over XBee a stream works but competes with the control packets; ESP-NOW, UDP or a serial link are the better choice.

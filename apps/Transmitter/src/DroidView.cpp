@@ -419,10 +419,14 @@ void DroidView::drawGround(ImDrawList* dl, ImVec2 center, float focal, const Cam
         auto proj = [&](V3 r, float z) { return ImVec2(center.x + dot(r, vb.right) / z * focal, center.y - dot(r, vb.up) / z * focal); };
         dl->AddLine(proj(ra, za), proj(rb, zb), col, thick);
     };
-    // the ground: a 40 % grey plane out to 60 m, clipped at the near plane (Sutherland-Hodgman), then projected
+    // grid lines every 0.5 m within 8 m of the droid (whole metres a little brighter), on a 40 % grey plane of the
+    // same extent -- clipped at the near plane (Sutherland-Hodgman), then projected
+    const float STEP = 0.5f, RANGE = 8.0f;
+    float x0 = floorf((worldX - RANGE) / STEP) * STEP, z0 = floorf((worldZ - RANGE) / STEP) * STEP;
+    float x1 = floorf((worldX + RANGE) / STEP) * STEP, z1 = floorf((worldZ + RANGE) / STEP) * STEP;
+    float ax = x0 - worldX, bx = x1 - worldX, az = z0 - worldZ, bz = z1 - worldZ;   // relative to the droid
     {
-        const float FILL = 60.0f;
-        std::vector<V3> poly = {{-FILL, groundY, -FILL}, {FILL, groundY, -FILL}, {FILL, groundY, FILL}, {-FILL, groundY, FILL}}, clipped;
+        std::vector<V3> poly = {{ax, groundY, az}, {bx, groundY, az}, {bx, groundY, bz}, {ax, groundY, bz}}, clipped;
         for(size_t i = 0; i < poly.size(); i++) {
             V3 a = poly[i] - vb.eye, b = poly[(i + 1) % poly.size()] - vb.eye;
             float za = dot(a, vb.fwd), zb = dot(b, vb.fwd);
@@ -435,18 +439,15 @@ void DroidView::drawGround(ImDrawList* dl, ImVec2 center, float focal, const Cam
             dl->AddConvexPolyFilled(pts.data(), int(pts.size()), IM_COL32(102, 102, 102, 255));
         }
     }
-    // grid lines every 0.5 m within 8 m of the droid; whole meters a little brighter
-    const float STEP = 0.5f, RANGE = 8.0f;
-    float x0 = floorf((worldX - RANGE) / STEP) * STEP, z0 = floorf((worldZ - RANGE) / STEP) * STEP;
     for(int axis = 0; axis < 2; axis++) {
-        float from = axis == 0 ? x0 : z0, to = (axis == 0 ? worldX : worldZ) + RANGE;
-        for(int k = 0; from + k * STEP <= to; k++) {
+        float from = axis == 0 ? x0 : z0, to = axis == 0 ? x1 : z1;
+        for(int k = 0; from + k * STEP <= to + 1e-4f; k++) {
             float w = from + k * STEP;
             bool major = fabsf(w - roundf(w)) < 0.01f;
             ImU32 col = major ? IM_COL32(150, 150, 150, 255) : IM_COL32(124, 124, 124, 255);
             V3 a, b;
-            if(axis == 0) { a = {w - worldX, groundY, -RANGE}; b = {w - worldX, groundY, RANGE}; }
-            else          { a = {-RANGE, groundY, w - worldZ}; b = {RANGE, groundY, w - worldZ}; }
+            if(axis == 0) { a = {w - worldX, groundY, az}; b = {w - worldX, groundY, bz}; }
+            else          { a = {ax, groundY, w - worldZ}; b = {bx, groundY, w - worldZ}; }
             // split long lines, so near-plane clipping and perspective stay accurate
             for(int s = 0; s < 8; s++) line(a + (b - a) * (s / 8.0f), a + (b - a) * ((s + 1) / 8.0f), col, major ? 1.5f : 1.0f);
         }
@@ -683,6 +684,27 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
             tri.depth = za + zb + zc;
             tri.a = proj(ra, za); tri.b = proj(rb, zb); tri.c = proj(rc, zc);
             tri.ca = colour(sh[0]); tri.cb = colour(sh[1]); tri.cc = colour(sh[2]);
+            tris_.push_back(tri);
+        }
+    }
+    // the scene around the droid (obstacles), flat shaded
+    if(scene_ != nullptr) {
+        for(const SceneTri& st: *scene_) {
+            V3 a = {st.v[0] - sceneOff_[0], st.v[1] - sceneOff_[1], st.v[2] - sceneOff_[2]};
+            V3 b = {st.v[3] - sceneOff_[0], st.v[4] - sceneOff_[1], st.v[5] - sceneOff_[2]};
+            V3 c = {st.v[6] - sceneOff_[0], st.v[7] - sceneOff_[1], st.v[8] - sceneOff_[2]};
+            V3 ra = a - eye, rb = b - eye, rc = c - eye;
+            float za = dot(ra, fwd), zb = dot(rb, fwd), zc = dot(rc, fwd);
+            if(za < 0.05f || zb < 0.05f || zc < 0.05f) continue;
+            V3 n = normalize(cross(b - a, c - a));
+            if(dot(n, eye - a) < 0) n = n * -1.0f;
+            float shade = 0.38f + 0.62f * std::max(0.0f, dot(n, light));
+            ImU32 col = IM_COL32((int)(255 * st.r * shade), (int)(255 * st.g * shade), (int)(255 * st.b * shade), 255);
+            auto proj = [&](V3 r, float z) { return ImVec2(center.x + dot(r, right) / z * focal, center.y - dot(r, up) / z * focal); };
+            Tri tri;
+            tri.depth = za + zb + zc;
+            tri.a = proj(ra, za); tri.b = proj(rb, zb); tri.c = proj(rc, zc);
+            tri.ca = tri.cb = tri.cc = col;
             tris_.push_back(tri);
         }
     }

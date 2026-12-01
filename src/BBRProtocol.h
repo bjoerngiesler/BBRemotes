@@ -318,8 +318,9 @@ public:
     //! Measure all channels. Blocks for a few seconds; the link is interrupted meanwhile.
     virtual bool measureSpectrum(SpectrumMeasurement& result) { return false; }
     virtual bool supportsChannelChange() { return false; }
-    //! Whether this transport carries extended telemetry streams (see BBRTelemetry.h). Weak links (XBee) don't:
-    //! a node on one refuses stream requests and sends base telemetry only.
+    //! Whether this transport carries extended telemetry streams (see BBRTelemetry.h); a node on one that doesn't
+    //! refuses stream requests and sends base telemetry only. All Monaco transports do; on XBee a stream competes
+    //! with the control packets for 250 kbit/s, so it's the user's call.
     virtual bool supportsExtendedTelemetry() { return true; }
     //! The channel the radio is on now (0 if not applicable).
     virtual uint8_t currentChannel() { return 0; }

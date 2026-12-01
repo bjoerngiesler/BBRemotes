@@ -33,6 +33,9 @@ public:
         float neckTilt = 0;     // neck (and head) about the axle, + = forward
         float yaw = 0;          // whole droid about the vertical, + = to the right
     };
+    //! A triangle of the scene around the droid (obstacles), drawn sorted together with the droid's.
+    //! World frame as for drawGround(): x forward, y up, z to the right, metres.
+    struct SceneTri { float v[9]; float r, g, b; };
     struct Camera {
         float azimuth = 40;     // degrees around the vertical; 0 = from the droid's right side, + = more from the front
         float elevation = 18;   // degrees above the horizon
@@ -55,6 +58,9 @@ public:
     //! Loads a URDF model (see UrdfModel.h) with its meshes. Returns false with a message; the previous model stays.
     bool loadURDF(const std::string& path, std::string& error);
     bool isURDF() const { return urdfMode_; }
+    //! Scene triangles for the following draw calls (nullptr: none), at `offset` (subtracted: where the droid is,
+    //! as x, y, z of the world frame -- the view keeps the droid in the middle).
+    void setScene(const std::vector<SceneTri>* tris, float ox, float oy, float oz) { scene_ = tris; sceneOff_[0] = ox; sceneOff_[1] = oy; sceneOff_[2] = oz; }
     const UrdfModel& urdf() const { return urdf_; }
     //! Draws a URDF model with these joint values (by joint name; missing ones are 0). The model's z = 0 (the
     //! ground) lands at height `groundY` of the view (e.g. minus the wheel radius, as for drawGround()).
@@ -91,6 +97,8 @@ private:
     float headPivot_[3] = {0, 0, 0};
     std::vector<float> scratch_;     // transformed vertices: world xyz
     std::vector<Tri> tris_;
+    const std::vector<SceneTri>* scene_ = nullptr;
+    float sceneOff_[3] = {0, 0, 0};
     bool urdfMode_ = false;
     UrdfModel urdf_;
     std::vector<float> linkXf_;      // per link: R (9, row-major), t (3) in the view frame, set by drawURDF()

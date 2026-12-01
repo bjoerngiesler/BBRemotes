@@ -231,10 +231,12 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
         snprintf(lab, sizeof lab, rates[i] ? "%d Hz" : "Off", rates[i]);
         if(ImGui::RadioButton(lab, prefs.telemetryRate == rates[i])) { prefs.telemetryRate = rates[i]; prefs.changed = true; link.setTelemetryRate(rates[i]); }
     }
+    if(prefs.telemetryRate > 0 && prefs.transport == AppPrefs::SATBRIDGE && prefs.satRadio == "xbee")
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1), "Over XBee the stream competes with the control packets: expect a low frame rate, maybe stuttering control.");
     if(!st.channelsLoaded) { ImGui::TextColored(MUTED, "The droid offers no telemetry channels."); return; }
     if(st.channels.empty()) { ImGui::TextColored(MUTED, "The droid has no telemetry channels."); return; }
     if(prefs.telemetryRate > 0) {
-        if(!st.streamRunning) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "The droid didn't accept the stream request -- on XBee, droids send base telemetry only");
+        if(!st.streamRunning) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "The droid didn't accept the stream request");
         else {
             // on the air: 18 byte packets plus per-packet overhead of the transport -- shown as payload only
             ImGui::TextColored(MUTED, "%zu channels in %d packets per frame: %.1f frames/s, %.0f %% complete, %.0f packets/s (%.1f kB/s payload), last frame %lu ms ago",
