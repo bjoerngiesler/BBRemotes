@@ -54,9 +54,9 @@
   </joint>
   <link name="wheel_l">
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="wheel.stl"/></geometry>
-      <material name="cream"><color rgba="0.95 0.94 0.91 1"/></material></visual>
+      <material name="white"><color rgba="0.95 0.94 0.91 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="wheel_marks.stl"/></geometry>
-      <material name="orange"><color rgba="1.00 0.45 0.08 1"/></material></visual>
+      <material name="green"><color rgba="0.20 0.62 0.33 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="tyre.stl"/></geometry>
       <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
     <inertial><origin xyz="0 0.03 0"/><mass value="0.225"/><inertia ixx="0.0018" iyy="0.0036" izz="0.0018" ixy="0" ixz="0" iyz="0"/></inertial>
@@ -69,9 +69,9 @@
   </joint>
   <link name="wheel_r">
     <visual><origin xyz="0 0 0" rpy="0 0 3.141593"/><geometry><mesh filename="wheel.stl"/></geometry>
-      <material name="cream"><color rgba="0.95 0.94 0.91 1"/></material></visual>
+      <material name="white"><color rgba="0.95 0.94 0.91 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 3.141593"/><geometry><mesh filename="wheel_marks.stl"/></geometry>
-      <material name="orange"><color rgba="1.00 0.45 0.08 1"/></material></visual>
+      <material name="green"><color rgba="0.20 0.62 0.33 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 3.141593"/><geometry><mesh filename="tyre.stl"/></geometry>
       <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
     <inertial><origin xyz="0 -0.03 0"/><mass value="0.225"/><inertia ixx="0.0018" iyy="0.0036" izz="0.0018" ixy="0" ixz="0" iyz="0"/></inertial>
@@ -107,9 +107,9 @@
   </joint>
   <link name="head">
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_shell.stl"/></geometry>
-      <material name="cream"><color rgba="0.95 0.94 0.91 1"/></material></visual>
+      <material name="white"><color rgba="0.95 0.94 0.91 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_stripe.stl"/></geometry>
-      <material name="orange"><color rgba="1.00 0.45 0.08 1"/></material></visual>
+      <material name="green"><color rgba="0.20 0.62 0.33 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_ring.stl"/></geometry>
       <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_eye.stl"/></geometry>

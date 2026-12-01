@@ -131,7 +131,7 @@ def ring_z(r, z0, z1, n=40):
     return tris
 
 # ---- meshes (left wheel; the right one is the same mesh turned about z by 180 degrees in the URDF)
-# wheel half: rim and inner face white; the outer face in sectors -- four orange ones (marks) between white ones
+# wheel half: rim and inner face white; the outer face in sectors -- four green ones (marks) between white ones
 Q = math.pi / 2
 marks = [(a, a + 0.75) for a in (0, Q, 2 * Q, 3 * Q)]
 whites = [(a + 0.75, a + Q) for a in (0, Q, 2 * Q, 3 * Q)]
@@ -142,22 +142,24 @@ write_stl("tyre.stl", cylinder_y(R_WHEEL, 0.033, 0.067, caps=False))
 write_stl("chassis.stl", box(-0.035, 0.035, -0.03, 0.03, -0.095, 0.01))
 write_stl("neck.stl", box(-0.012, 0.012, -0.012, 0.012, 0.03, HEAD_PIVOT - 0.01))
 # D-O's head: a cone lying forward (wide end at the back, where the neck holds it; the eye in the narrow front end),
-# an orange stripe around it, a dark ring with the black eye at the front, two antennas at the back
+# a green stripe around it, a dark ring with the black eye at the front, two antennas at the back
 HZ = 0.035                                       # cone axis above the head pivot
-r_at = lambda x: 0.072 + (0.040 - 0.072) * (x + 0.075) / 0.145     # the cone's radius along x
-write_stl("head_shell.stl", cone_x(0.072, r_at(-0.012), -0.075, -0.012, HZ, cap1=False, slices=4) +
-                            cone_x(r_at(0.012), 0.040, 0.012, 0.070, HZ, cap0=False, cap1=False, slices=4))
-write_stl("head_stripe.stl", cone_x(r_at(-0.012), r_at(0.012), -0.012, 0.012, HZ, cap0=False, cap1=False, slices=2))
-write_stl("head_ring.stl", cone_x(0.040, 0.036, 0.070, 0.080, HZ, cap0=False, cap1=False))
-write_stl("head_eye.stl", cone_x(0.036, 0.036, 0.080, 0.0801, HZ, cap0=False))
+X0, X1, R0, R1 = -0.075, 0.110, 0.072, 0.034                   # the cone: back and front end, their radii
+r_at = lambda x: R0 + (R1 - R0) * (x - X0) / (X1 - X0)          # its radius along x
+S0, S1 = -0.005, 0.020                                          # the stripe
+write_stl("head_shell.stl", cone_x(R0, r_at(S0), X0, S0, HZ, cap1=False, slices=4) +
+                            cone_x(r_at(S1), R1, S1, X1, HZ, cap0=False, cap1=False, slices=6))
+write_stl("head_stripe.stl", cone_x(r_at(S0), r_at(S1), S0, S1, HZ, cap0=False, cap1=False, slices=2))
+write_stl("head_ring.stl", cone_x(R1, R1 - 0.003, X1, X1 + 0.010, HZ, cap0=False, cap1=False))
+write_stl("head_eye.stl", cone_x(R1 - 0.003, R1 - 0.003, X1 + 0.010, X1 + 0.0101, HZ, cap0=False))
 write_stl("head_antenna.stl", rod((-0.060, 0.020, HZ + 0.050), (-0.090, 0.030, HZ + 0.140)) +
                               rod((-0.062, -0.018, HZ + 0.048), (-0.085, -0.026, HZ + 0.115)))
 for old in ("head_dome.stl", "head_band.stl"):
     if os.path.exists(old): os.remove(old)
 
 # ---- URDF
-CREAM, ORANGE, DARK, GREY, BLACK = "0.95 0.94 0.91 1", "1.00 0.45 0.08 1", "0.19 0.21 0.23 1", "0.55 0.57 0.60 1", "0.06 0.06 0.07 1"
-COLOR_NAMES = {CREAM: "cream", ORANGE: "orange", DARK: "tyre", GREY: "grey", BLACK: "black"}
+CREAM, ACCENT, DARK, GREY, BLACK = "0.95 0.94 0.91 1", "0.20 0.62 0.33 1", "0.19 0.21 0.23 1", "0.55 0.57 0.60 1", "0.06 0.06 0.07 1"
+COLOR_NAMES = {CREAM: "white", ACCENT: "green", DARK: "tyre", GREY: "grey", BLACK: "black"}
 
 def visual(mesh, color, xyz="0 0 0", rpy="0 0 0"):
     return f'''    <visual><origin xyz="{xyz}" rpy="{rpy}"/><geometry><mesh filename="{mesh}"/></geometry>
@@ -200,7 +202,7 @@ urdf += joint("base_pitch", "revolute", "roll_link", "chassis", ['telemetry="bod
               axis="0 1 0", limit=(-1.5, 1.5))
 for side, y, rpy in (("l", 1, "0 0 0"), ("r", -1, f"0 0 {math.pi:.6f}")):
     name = f"wheel_{side}"
-    vis = visual("wheel.stl", CREAM, rpy=rpy) + visual("wheel_marks.stl", ORANGE, rpy=rpy) + visual("tyre.stl", DARK, rpy=rpy)
+    vis = visual("wheel.stl", CREAM, rpy=rpy) + visual("wheel_marks.stl", ACCENT, rpy=rpy) + visual("tyre.stl", DARK, rpy=rpy)
     urdf += link(name, vis, inertial=(0.225, f"0 {0.03 * y} 0", 0.0018, 0.0036, 0.0018))
     urdf += joint(name, "continuous", "chassis", name, [f'telemetry="drive.wheel{side.upper()}_ang"', f'integrate="state.speed" scale="{1 / R_WHEEL:.5f}"'],
                   axis="0 1 0")
@@ -209,7 +211,7 @@ urdf += joint("neck", "revolute", "chassis", "neck", ['telemetry="body.neck_rel"
 urdf += link("head_heading_link") + link("head_roll_link")
 urdf += joint("head_heading", "revolute", "neck", "head_heading_link", ['telemetry="head.heading"'], xyz=f"0 0 {HEAD_PIVOT}", axis="0 0 1", limit=(-3.14, 3.14))
 urdf += joint("head_roll", "revolute", "head_heading_link", "head_roll_link", ['telemetry="head.roll"'], axis="1 0 0", limit=(-0.8, 0.8))
-head = (visual("head_shell.stl", CREAM) + visual("head_stripe.stl", ORANGE) + visual("head_ring.stl", DARK) +
+head = (visual("head_shell.stl", CREAM) + visual("head_stripe.stl", ACCENT) + visual("head_ring.stl", DARK) +
         visual("head_eye.stl", BLACK) + visual("head_antenna.stl", DARK))
 urdf += link("head", head, inertial=(1.2, "0 0 0.03", 0.004, 0.004, 0.004))
 urdf += joint("head_pitch", "revolute", "head_roll_link", "head", ['telemetry="head.pitch"'], axis="0 1 0", limit=(-0.8, 0.8))
