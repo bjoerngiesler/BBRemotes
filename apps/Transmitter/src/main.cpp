@@ -18,6 +18,8 @@
 */
 #include "Link.h"
 #include "DroidView.h"
+#include "ModelAnimator.h"
+#include "ModelFiles.h"
 #include "SettingsUI.h"
 
 #include <SDL3/SDL.h>
@@ -164,6 +166,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
         else if(k == "satDevice") m.satDevice = v;
         else if(k == "satRadio") m.satRadio = v;
         else if(k == "satChannel") m.satChannel = atoi(v.c_str());
+        else if(k == "telemetryRate") m.telemetryRate = atoi(v.c_str());
         else {
             for(int i = 0; i < 2; i++) {
                 if(k == "label.stickTitle" + std::to_string(i)) m.stickTitle[i] = v;
@@ -179,7 +182,7 @@ static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
     f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
       << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : "udp") << "\nsatDevice=" << m.satDevice
-      << "\nsatRadio=" << m.satRadio << "\nsatChannel=" << m.satChannel << "\n";
+      << "\nsatRadio=" << m.satRadio << "\nsatChannel=" << m.satChannel << "\ntelemetryRate=" << m.telemetryRate << "\n";
     for(int i = 0; i < 2; i++) {
         f << "label.stickTitle" << i << "=" << m.stickTitle[i] << "\nlabel.stickY" << i << "=" << m.stickY[i]
           << "\nlabel.stickX" << i << "=" << m.stickX[i] << "\n";
@@ -578,10 +581,16 @@ int main(int argc, char** argv) {
         return lo;
     };
     Link link;
+    link.setTelemetryRate(prefs.telemetryRate);
     link.start(linkOptions());
 
     DroidView droid;
     applyModel(droid, prefs);
+    // The animated (URDF) model: the one the droid names, else D-O; a model file chosen in the settings wins
+    DroidView urdfView;
+    ModelAnimator animator;
+    std::string urdfPath, urdfFailed;
+    float previewHeading = 0;
     DroidView::Camera cam, camDefault;
     DroidView::Pose pose;
     unsigned long lastFrameMs = millis();
@@ -708,8 +717,40 @@ int main(int argc, char** argv) {
         pose.wheelAngle += in.leftY * (1.0f / 0.114f) * dt; // up to 1 m/s on a 0.114 m wheel
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(170 * s, 34 * s), IM_COL32(24, 31, 42, 255));
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(105 * s, 16 * s), IM_COL32(6, 8, 11, 170));
-        droid.draw(c.dl, c.P(640, 340), 1000 * s, cam, pose);
-        if(!droid.loaded()) {
+        // which URDF model: the droid's, else D-O -- unless a model file was chosen in the settings
+        std::string wantUrdf;
+        if(prefs.path.empty()) wantUrdf = findDroidModel(st.modelKnown && !st.modelName.empty() ? st.modelName : "DO", prefs.modelsDir);
+        if(wantUrdf != urdfPath && wantUrdf != urdfFailed) {
+            std::string err;
+            if(wantUrdf.empty()) urdfPath.clear();
+            else if(urdfView.loadURDF(wantUrdf, err)) { urdfPath = wantUrdf; animator.setModel(&urdfView.urdf()); printf("Model: %s\n", wantUrdf.c_str()); }
+            else { urdfFailed = wantUrdf; fprintf(stderr, "%s\n", err.c_str()); }
+        }
+        bool useUrdf = !urdfPath.empty() && urdfView.isURDF();
+        prefs.modelInUse = useUrdf ? urdfPath : prefs.status;
+        if(useUrdf) {
+            // Joint values through the model's bindings: extended telemetry where the droid streams it, base
+            // telemetry (attitude, speed) otherwise; without any telemetry, a preview from the sticks
+            std::map<std::string, float> channels;
+            if(st.channelsLoaded && st.frameAgeMs > 0 && st.frameAgeMs < 1000)
+                for(size_t i = 0; i < st.channels.size() && i < st.channelValues.size(); i++)
+                    channels[st.channels[i].group + "." + st.channels[i].name] = st.channelValues[i];
+            ModelAnimator::Base base;
+            if(st.haveTelemetry && st.telemetryAgeMs < 1000) {
+                base.valid = true;
+                base.speed = st.telemetry.speed; base.pitch = st.telemetry.imuPitch; base.roll = st.telemetry.imuRoll; base.heading = st.telemetry.imuHeading;
+            } else if(channels.empty()) {
+                previewHeading = fmodf(previewHeading + in.leftX * 90 * dt + 360, 360);
+                base.valid = true;
+                base.speed = in.leftY; base.pitch = in.leftY * 8; base.heading = previewHeading;
+                if(in.haveIMU) { channels["head.pitch"] = -fmaxf(-25, fminf(25, in.pitch)) * 0.01745f; channels["head.heading"] = -fmaxf(-60, fminf(60, in.heading)) * 0.01745f; }
+            }
+            animator.update(dt, channels, base);
+            std::map<std::string, float> joints = animator.joints();
+            joints["base_x"] = joints["base_y"] = 0;   // the model stays on its spot on the stage
+            urdfView.drawURDF(c.dl, c.P(640, 340), 1000 * s, cam, joints, -0.126f);
+        } else droid.draw(c.dl, c.P(640, 340), 1000 * s, cam, pose);
+        if(!droid.loaded() && !useUrdf) {
             const char* t1 = "No droid model";
             const char* t2 = "Choose one in the settings (View button), tab \"Droid model\"";
             c.text(640 - c.textWidth(20, t1) / 2, 300, 20, ui::TEXT, t1);

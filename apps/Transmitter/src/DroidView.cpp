@@ -128,7 +128,7 @@ bool DroidView::loadDO() {
         t.r = 0.19f; t.g = 0.21f; t.b = 0.23f;
         parts_.push_back(std::move(t));
     }
-    articulated_ = true;
+    articulated_ = true; urdfMode_ = false;
     return !parts_.empty();
 #endif
 }
@@ -219,7 +219,7 @@ void DroidView::loadSimpleDO() {
     box(part("head", 0.06f, 0.06f, 0.07f), RX * 0.70f, RX * 0.98f, 0.022f, 0.050f, -0.016f, 0.016f);
     box(part("head", 0.55f, 0.57f, 0.60f), -0.03f, -0.026f, RY * 0.9f, RY + 0.06f, -0.002f, 0.002f);
     headPivot_[0] = 0; headPivot_[1] = 0.215f; headPivot_[2] = 0;
-    articulated_ = true;
+    articulated_ = true; urdfMode_ = false;
 }
 
 // ---- model files ----
@@ -384,7 +384,7 @@ bool DroidView::loadFile(const std::string& path, bool zUp, int quarterTurns, st
         parts.push_back(std::move(p));
     }
     parts_ = std::move(parts);
-    articulated_ = false;
+    articulated_ = false; urdfMode_ = false;
     return true;
 }
 
@@ -442,7 +442,132 @@ void DroidView::drawGround(ImDrawList* dl, ImVec2 center, float focal, const Cam
 }
 
 void DroidView::draw(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const Pose& pose) {
+    if(urdfMode_) return;   // URDF models: drawURDF()
+    render(dl, center, focal, cam, &pose);
+}
+
+static M3 m3From(const float* r) { return M3{{{r[0], r[1], r[2]}, {r[3], r[4], r[5]}, {r[6], r[7], r[8]}}}; }
+static M3 rpyMatrix(const float* rpy) { return rotZ(rpy[2]) * rotY(rpy[1]) * rotX(rpy[0]); }   // URDF: fixed axes x, y, z
+static M3 axisAngle(V3 a, float q) {
+    a = normalize(a);
+    float c = cosf(q), s = sinf(q), t = 1 - c;
+    return M3{{{t * a.x * a.x + c, t * a.x * a.y - s * a.z, t * a.x * a.z + s * a.y},
+               {t * a.x * a.y + s * a.z, t * a.y * a.y + c, t * a.y * a.z - s * a.x},
+               {t * a.x * a.z - s * a.y, t * a.y * a.z + s * a.x, t * a.z * a.z + c}}};
+}
+
+bool DroidView::loadURDF(const std::string& path, std::string& error) {
+    UrdfModel m;
+    if(!m.load(path, error)) return false;
+    std::vector<Part> parts;
+    size_t tris = 0;
+    for(size_t li = 0; li < m.links.size(); li++) {
+        for(const UrdfVisual& vis: m.links[li].visuals) {
+            Part p;
+            p.name = m.links[li].name;
+            p.link = int(li);
+            p.r = vis.rgba[0]; p.g = vis.rgba[1]; p.b = vis.rgba[2];
+            M3 R = rpyMatrix(vis.rpy);
+            for(int i = 0; i < 3; i++) for(int j = 0; j < 3; j++) p.vis[3 * i + j] = R.m[i][j];
+            p.vis[9] = vis.xyz[0]; p.vis[10] = vis.xyz[1]; p.vis[11] = vis.xyz[2];
+            auto vtx = [&](float x, float y, float z) { p.v.insert(p.v.end(), {x, y, z}); return uint32_t(p.v.size() / 3 - 1); };
+            const float PI = 3.14159265f;
+            if(vis.geometry == UrdfVisual::MESH) {
+                std::vector<V3> verts;
+                std::vector<LoadPart> lp;
+                std::string ext = lowerExt(vis.mesh), err;
+                bool ok = ext == "stl" ? readStl(vis.mesh, verts, lp, err) : ext == "obj" ? readObj(vis.mesh, verts, lp, err) : false;
+                if(!ok) { error = err.empty() ? "Unknown mesh format: " + vis.mesh : err; return false; }
+                for(V3& v: verts) vtx(v.x * vis.meshScale[0], v.y * vis.meshScale[1], v.z * vis.meshScale[2]);
+                for(auto& part: lp) p.idx.insert(p.idx.end(), part.idx.begin(), part.idx.end());
+            } else if(vis.geometry == UrdfVisual::BOX) {
+                float hx = vis.size[0] / 2, hy = vis.size[1] / 2, hz = vis.size[2] / 2;
+                for(int i = 0; i < 8; i++) vtx(i & 1 ? hx : -hx, i & 2 ? hy : -hy, i & 4 ? hz : -hz);
+                static const uint32_t f[] = {0,2,3, 0,3,1, 4,5,7, 4,7,6, 0,1,5, 0,5,4, 2,6,7, 2,7,3, 0,4,6, 0,6,2, 1,3,7, 1,7,5};
+                p.idx.assign(f, f + 36);
+            } else if(vis.geometry == UrdfVisual::CYLINDER) {
+                const int N = 32;
+                float r = vis.radius, h = vis.length / 2;
+                uint32_t c0 = vtx(0, 0, -h), c1 = vtx(0, 0, h);
+                for(int i = 0; i < N; i++) { float a = 2 * PI * i / N; vtx(r * cosf(a), r * sinf(a), -h); vtx(r * cosf(a), r * sinf(a), h); }
+                for(int i = 0; i < N; i++) {
+                    uint32_t a0 = 2 + 2 * i, a1 = a0 + 1, b0 = 2 + 2 * ((i + 1) % N), b1 = b0 + 1;
+                    p.idx.insert(p.idx.end(), {a0, b0, a1, a1, b0, b1, c0, b0, a0, c1, a1, b1});
+                }
+            } else {   // sphere
+                const int NA = 24, NB = 12;
+                float r = vis.radius;
+                for(int j = 0; j <= NB; j++) {
+                    float e = -PI / 2 + PI * j / NB;
+                    for(int i = 0; i < NA; i++) { float a = 2 * PI * i / NA; vtx(r * cosf(e) * cosf(a), r * cosf(e) * sinf(a), r * sinf(e)); }
+                }
+                for(int j = 0; j < NB; j++)
+                    for(int i = 0; i < NA; i++) {
+                        uint32_t a = j * NA + i, b = j * NA + (i + 1) % NA, c = a + NA, d = b + NA;
+                        p.idx.insert(p.idx.end(), {a, b, c, c, b, d});
+                    }
+            }
+            tris += p.idx.size() / 3;
+            if(!p.idx.empty()) parts.push_back(std::move(p));
+        }
+    }
+    if(tris > 400000) { error = "The model has " + std::to_string(tris) + " triangles; reduce it to 400,000 or fewer"; return false; }
+    parts_ = std::move(parts);
+    urdf_ = std::move(m);
+    urdfMode_ = true;
+    articulated_ = false;
+    return true;
+}
+
+void DroidView::drawURDF(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const std::map<std::string, float>& joints,
+                         float groundY) {
+    if(!urdfMode_) return;
+    // Forward kinematics in the URDF frame: roots (links that are no joint's child) at the origin
+    size_t n = urdf_.links.size();
+    std::vector<M3> R(n, M3{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
+    std::vector<V3> t(n, V3{0, 0, 0});
+    std::vector<bool> done(n, true);
+    for(const UrdfJoint& j: urdf_.joints) done[urdf_.linkIndex(j.child)] = false;
+    for(size_t pass = 0; pass < n; pass++) {
+        bool progress = false;
+        for(const UrdfJoint& j: urdf_.joints) {
+            int pi = urdf_.linkIndex(j.parent), ci = urdf_.linkIndex(j.child);
+            if(done[ci] || !done[pi]) continue;
+            auto it = joints.find(j.name);
+            float q = it == joints.end() ? 0.0f : it->second;
+            M3 Ro = rpyMatrix(j.rpy);
+            V3 to = {j.xyz[0], j.xyz[1], j.xyz[2]};
+            M3 Rj = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+            V3 tj = {0, 0, 0};
+            V3 axis = {j.axis[0], j.axis[1], j.axis[2]};
+            if(j.type == UrdfJoint::REVOLUTE || j.type == UrdfJoint::CONTINUOUS) Rj = axisAngle(axis, q);
+            else if(j.type == UrdfJoint::PRISMATIC) tj = normalize(axis) * q;
+            R[ci] = R[pi] * Ro * Rj;
+            t[ci] = R[pi] * (to + Ro * tj) + t[pi];
+            done[ci] = true;
+            progress = true;
+        }
+        if(!progress) break;
+    }
+    // into the view frame (x forward, y up, z right): (x, z + groundY, -y)
+    const M3 C = {{{1, 0, 0}, {0, 0, 1}, {0, -1, 0}}};
+    linkXf_.assign(n * 12, 0);
+    for(size_t i = 0; i < n; i++) {
+        M3 Rv = C * R[i];
+        V3 tv = C * t[i];
+        tv.y += groundY;
+        for(int a = 0; a < 3; a++) for(int b = 0; b < 3; b++) linkXf_[12 * i + 3 * a + b] = Rv.m[a][b];
+        linkXf_[12 * i + 9] = tv.x; linkXf_[12 * i + 10] = tv.y; linkXf_[12 * i + 11] = tv.z;
+    }
+    render(dl, center, focal, cam, nullptr);
+}
+
+// The triangle pipeline: per part a rotation and offset into the view frame -- from the pose (built-in D-O), or from
+// the URDF link transforms (pose == nullptr) -- then shading, depth sort, drawing.
+void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const Pose* posePtr) {
     if(parts_.empty()) return;
+    Pose pose0;
+    const Pose& pose = posePtr ? *posePtr : pose0;
 
     ViewBasis vb = viewBasis(cam);
     V3 eye = vb.eye, fwd = vb.fwd, right = vb.right, up = vb.up;
@@ -453,7 +578,14 @@ void DroidView::draw(ImDrawList* dl, ImVec2 center, float focal, const Camera& c
     for(const Part& p: parts_) {
         M3 rot = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         V3 offset = {0, 0, 0};
-        if(!articulated_) {}
+        if(posePtr == nullptr) {
+            if(p.link < 0 || size_t(p.link) * 12 + 12 > linkXf_.size()) continue;
+            const float* x = &linkXf_[12 * p.link];
+            M3 Rl = m3From(x), Rv = m3From(p.vis);
+            rot = Rl * Rv;
+            offset = Rl * V3{p.vis[9], p.vis[10], p.vis[11]} + V3{x[9], x[10], x[11]};
+        }
+        else if(!articulated_) {}
         else if(p.name == "wheelL" || p.name == "tyreL") rot = rotZ(-pose.wheelAngle);
         else if(p.name == "wheelR" || p.name == "tyreR") rot = rotZ(-(std::isnan(pose.wheelAngleR) ? pose.wheelAngle : pose.wheelAngleR));
         else if(p.name == "chassis") rot = rotZ(pose.bodyTilt * D2R); // + swings the chassis forward, as in the simulation

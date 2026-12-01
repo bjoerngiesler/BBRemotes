@@ -200,6 +200,69 @@ void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
     if(!locked) { ImGui::SameLine(); ImGui::TextColored(MUTED, "Change the settings above, then connect."); }
 }
 
+// The droid's model, its base telemetry, and the extended telemetry stream with all channels
+void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
+    if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Connection)."); return; }
+    if(ImGui::BeginTable("model", 2, ImGuiTableFlags_SizingFixedFit)) {
+        auto row = [](const char* k, const std::string& v) {
+            ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextColored(MUTED, "%s", k);
+            ImGui::TableNextColumn(); ImGui::TextUnformatted(v.c_str());
+        };
+        row("Droid type", bb::rmt::droidTypeName(st.droidType));
+        row("Model", !st.modelKnown ? "(not told)" : st.modelName.empty() ? "(none)" : st.modelName);
+        row("Shown", prefs.modelInUse.empty() ? "-" : prefs.modelInUse);
+        char b[160];
+        if(st.haveTelemetry) {
+            snprintf(b, sizeof b, "%.2f m/s, pitch %.1f, roll %.1f, heading %.0f deg, %.1f V (%lu ms ago)", st.telemetry.speed,
+                     st.telemetry.imuPitch, st.telemetry.imuRoll, st.telemetry.imuHeading, st.telemetry.batteryVoltage, st.telemetryAgeMs);
+            row("Base telemetry", b);
+        } else row("Base telemetry", "none yet");
+        ImGui::EndTable();
+    }
+    ImGui::SameLine();
+    if(ImGui::Button("Read again")) link.requestModelInfo();
+    ImGui::Separator();
+
+    ImGui::Text("Extended telemetry");
+    static const int rates[] = {0, 10, 25, 50, 100};
+    for(int i = 0; i < 5; i++) {
+        if(i) ImGui::SameLine();
+        char lab[16];
+        snprintf(lab, sizeof lab, rates[i] ? "%d Hz" : "Off", rates[i]);
+        if(ImGui::RadioButton(lab, prefs.telemetryRate == rates[i])) { prefs.telemetryRate = rates[i]; prefs.changed = true; link.setTelemetryRate(rates[i]); }
+    }
+    if(!st.channelsLoaded) { ImGui::TextColored(MUTED, "The droid offers no telemetry channels."); return; }
+    if(st.channels.empty()) { ImGui::TextColored(MUTED, "The droid has no telemetry channels."); return; }
+    if(prefs.telemetryRate > 0) {
+        if(!st.streamRunning) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "The droid didn't accept the stream request -- on XBee, droids send base telemetry only");
+        else {
+            // on the air: 18 byte packets plus per-packet overhead of the transport -- shown as payload only
+            ImGui::TextColored(MUTED, "%zu channels in %d packets per frame: %.1f frames/s, %.0f %% complete, %.0f packets/s (%.1f kB/s payload), last frame %lu ms ago",
+                               st.channels.size(), st.streamParts, st.framesPerSec, st.completePercent, st.packetsPerSec,
+                               st.packetsPerSec * 18 / 1000.0f, st.frameAgeMs);
+        }
+    }
+    ImGui::BeginChild("channels", ImVec2(0, 0), ImGuiChildFlags_Borders);
+    if(ImGui::BeginTable("ch", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+        std::string group;
+        for(size_t i = 0; i < st.channels.size(); i++) {
+            const auto& c = st.channels[i];
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            if(c.group != group) { group = c.group; ImGui::Text("%s.%s", c.group.c_str(), c.name.c_str()); }
+            else ImGui::Text("  .%s", c.name.c_str());
+            ImGui::TableNextColumn();
+            float v = i < st.channelValues.size() ? st.channelValues[i] : 0;
+            int dec = c.scale >= 1 ? 0 : c.scale >= 0.1f ? 1 : c.scale >= 0.01f ? 2 : 3;
+            ImGui::Text("%.*f", dec, v);
+            ImGui::TableNextColumn();
+            ImGui::TextColored(MUTED, "%s", bb::rmt::telemetryUnitName(c.unit));
+        }
+        ImGui::EndTable();
+    }
+    ImGui::EndChild();
+}
+
 void connectionTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     transportChoice(st, prefs, scale);
     ImGui::TextColored(MUTED, "%s", st.transport.c_str());
@@ -492,6 +555,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
         if(ImGui::BeginTabItem("Connection", nullptr, tabFlags("connection"))) { connectionTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Telemetry", nullptr, tabFlags("telemetry"))) { telemetryTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Display", nullptr, tabFlags("display"))) { displayTab(prefs, scale); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }

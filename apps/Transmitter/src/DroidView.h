@@ -7,8 +7,10 @@
 #pragma once
 
 #include "imgui.h"
+#include "UrdfModel.h"
 #include <cmath>
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -49,6 +51,15 @@ public:
     //! steps (the front should face +x). Returns false with a message in `error`; the previous model stays.
     bool loadFile(const std::string& path, bool zUp, int quarterTurns, std::string& error);
     bool loaded() const { return !parts_.empty(); }
+
+    //! Loads a URDF model (see UrdfModel.h) with its meshes. Returns false with a message; the previous model stays.
+    bool loadURDF(const std::string& path, std::string& error);
+    bool isURDF() const { return urdfMode_; }
+    const UrdfModel& urdf() const { return urdf_; }
+    //! Draws a URDF model with these joint values (by joint name; missing ones are 0). The model's z = 0 (the
+    //! ground) lands at height `groundY` of the view (e.g. minus the wheel radius, as for drawGround()).
+    void drawURDF(ImDrawList* dl, ImVec2 center, float focalPixels, const Camera& cam, const std::map<std::string, float>& joints,
+                  float groundY);
     //! Triangle count of the current model
     size_t triangles() const;
 
@@ -66,11 +77,17 @@ private:
         std::vector<float> v;        // xyz
         std::vector<uint32_t> idx;   // triangles
         float r, g, b;
+        int link = -1;               // URDF: the link it belongs to, and the visual's origin in it (R row-major, t)
+        float vis[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
     };
+    void render(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const Pose* pose);
     struct Tri { float depth; ImVec2 a, b, c; ImU32 col; };
     std::vector<Part> parts_;
     bool articulated_ = false;       // parts named head/wheelL/... move with the pose (built-in D-O only)
     float headPivot_[3] = {0, 0, 0};
     std::vector<float> scratch_;     // transformed vertices: world xyz
     std::vector<Tri> tris_;
+    bool urdfMode_ = false;
+    UrdfModel urdf_;
+    std::vector<float> linkXf_;      // per link: R (9, row-major), t (3) in the view frame, set by drawURDF()
 };

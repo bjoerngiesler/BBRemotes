@@ -25,7 +25,11 @@ bool Link::start(const LinkOptions& options) {
     {
         std::lock_guard<std::mutex> l(mutex_);
         status_ = LinkStatus();
+        status_.streamRateHz = telemRate_;
         commands_.clear();
+        modelRequested_ = false;   // a new protocol: ask the droid again, and request the stream again
+        telemRateSent_ = 0;
+        frameMs_ = 0;
     }
     thread_ = std::thread([this] { run(); });
     return true;
@@ -71,6 +75,58 @@ void Link::requestParameters() { Command c; c.type = GET_PARAMS; push(c); }
 void Link::requestSetParameter(uint8_t group, uint8_t index, double value) { Command c; c.type = SET_PARAM; c.a = group; c.b = index; c.value = value; push(c); }
 void Link::requestSetStringParameter(uint8_t group, uint8_t index, const std::string& value) { Command c; c.type = SET_STRING_PARAM; c.a = group; c.b = index; c.text = value; push(c); }
 void Link::requestSaveParameters() { Command c; c.type = SAVE_PARAMS; push(c); }
+void Link::requestModelInfo() { Command c; c.type = GET_MODEL; push(c); }
+void Link::setTelemetryRate(int hz) {
+    std::lock_guard<std::mutex> l(mutex_);
+    telemRate_ = hz;
+    status_.streamRateHz = hz;
+}
+
+// A frame of the droid's stream: decode with the channels' scales, count for the statistics
+void Link::onTelemetryFrame(const TelemetryFrame& f) {
+    std::lock_guard<std::mutex> l(mutex_);
+    unsigned long now = millis();
+    framesInWindow_++;
+    if(f.complete()) completeInWindow_++;
+    for(uint16_t b = f.receivedParts; b; b &= b - 1) packetsInWindow_++;
+    frameMs_ = now;
+    status_.channelValues.resize(status_.channels.size(), 0.0f);
+    for(size_t i = 0; i < status_.channels.size(); i++) {
+        const RemoteTelemetryChannel& c = status_.channels[i];
+        unsigned part = c.streamIndex / 6;
+        if(c.streamIndex < f.raw.size() && (f.receivedParts & (1u << part))) status_.channelValues[i] = f.raw[c.streamIndex] * c.scale;
+    }
+}
+
+// Start, renew (every 2 s; the droid stops after 5 s without) or stop the stream as the UI asks. Link thread.
+void Link::stepTelemetryStream() {
+    int rate, sent;
+    bool channels;
+    unsigned long now = millis();
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        rate = telemRate_; sent = telemRateSent_; channels = status_.channelsLoaded;
+        if(now - statsStartMs_ >= 1000) {   // statistics over the last second
+            float dt = (now - statsStartMs_) / 1000.0f;
+            status_.framesPerSec = framesInWindow_ / dt;
+            status_.completePercent = framesInWindow_ ? 100.0f * completeInWindow_ / framesInWindow_ : 0;
+            status_.packetsPerSec = packetsInWindow_ / dt;
+            framesInWindow_ = completeInWindow_ = packetsInWindow_ = 0;
+            statsStartMs_ = now;
+        }
+        status_.frameAgeMs = frameMs_ ? now - frameMs_ : 0;
+    }
+    NodeDescription droid;
+    if(!currentDroid(droid) || !channels) return;
+    if(rate == sent && (rate == 0 || now - telemRenewMs_ < 2000)) return;
+    uint8_t ch = 0, parts = 0;
+    bool ok = protocol_->requestTelemetryStream(droid, uint8_t(rate > 255 ? 255 : rate), &ch, &parts);
+    std::lock_guard<std::mutex> l(mutex_);
+    telemRenewMs_ = now;
+    if(ok) telemRateSent_ = rate;
+    status_.streamRunning = ok && rate > 0;
+    status_.streamParts = parts;
+}
 
 std::vector<std::string> Link::serialPorts() {
     std::vector<std::string> ports;
@@ -259,8 +315,10 @@ bool Link::setupProtocol() {
         protocol_->restore();
         refreshPairedStatus();
     }
-    protocol_->setTelemetryReceivedCB([this](Protocol*, const NodeAddr&, uint8_t, const Telemetry& t) {
+    protocol_->setTelemetryFrameCallback([this](const NodeAddr&, const TelemetryFrame& f) { onTelemetryFrame(f); });
+    protocol_->setTelemetryReceivedCB([this](Protocol*, const NodeAddr& from, uint8_t, const Telemetry& t) {
         std::lock_guard<std::mutex> l(mutex_);
+        telemetryFrom_ = from;
         status_.telemetry = t;
         status_.haveTelemetry = true;
         telemetryMs_ = millis();
@@ -276,6 +334,16 @@ void Link::applyInput(const ControlInput& in) {
     MTransmitter* mtx = (MTransmitter*)tx_;
     mtx->setSendsSecondary(true);
     for(int i = 0; i < NUM_AXES; i++) mtx->setSecondaryAxisValue(AxisID(i), v[NUM_AXES + i]);
+}
+
+bool Link::currentDroid(NodeDescription& node) {
+    const auto& nodes = protocol_->pairedNodes();
+    if(nodes.empty()) return false;
+    NodeAddr from;
+    { std::lock_guard<std::mutex> l(mutex_); from = telemetryFrom_; }
+    for(const auto& n: nodes) if(n.addr == from) { node = n; return true; }
+    node = nodes.back();
+    return true;
 }
 
 void Link::refreshPairedStatus() {
@@ -318,16 +386,39 @@ void Link::run() {
             } else if(cmd.type == PAIR) {
                 { std::lock_guard<std::mutex> l(mutex_); status_.busy = true; status_.busyText = "Pairing with " + cmd.node.name + "..."; }
                 bool ok = protocol_->pairWith(cmd.node.descr);
+                if(ok) modelRequested_ = false;   // ask the new droid for its model and channels
                 std::lock_guard<std::mutex> l(mutex_);
                 status_.busy = false;
                 status_.message = ok ? "Paired with " + cmd.node.name : "Pairing with " + cmd.node.name + " failed";
+            } else if(cmd.type == GET_MODEL) {
+                NodeDescription droid;
+                if(currentDroid(droid)) {
+                    modelFrom_ = droid.addr;
+                    { std::lock_guard<std::mutex> l(mutex_); status_.busy = true; status_.busyText = "Reading the droid's model and telemetry..."; }
+                    uint8_t type = 0;
+                    std::string model;
+                    bool okModel = protocol_->retrieveModel(droid, type, model);
+                    std::vector<RemoteTelemetryChannel> channels;
+                    bool okChannels = protocol_->retrieveTelemetryChannels(droid, channels);
+                    std::lock_guard<std::mutex> l(mutex_);
+                    status_.busy = false;
+                    status_.modelKnown = okModel;
+                    status_.droidType = okModel ? type : protocol_->discoveredDroidType(droid.addr);
+                    status_.modelName = okModel ? model : "";
+                    status_.channelsLoaded = okChannels;
+                    status_.channels = channels;
+                    status_.channelValues.assign(channels.size(), 0.0f);
+                    telemRateSent_ = -1;   // (re)start the stream at the chosen rate
+                    status_.message = okModel ? "Droid model: " + (model.empty() ? std::string("none") : model) + ", " +
+                                                std::to_string(channels.size()) + " telemetry channels"
+                                              : "The droid doesn't tell its model (older firmware?)";
+                }
             } else if(cmd.type >= GET_INPUTS && cmd.type <= SAVE_PARAMS) {
-                std::vector<NodeDescription> paired = protocol_->pairedNodes();
-                if(paired.empty()) {
+                NodeDescription node;
+                if(!currentDroid(node)) {
                     std::lock_guard<std::mutex> l(mutex_);
                     status_.message = "Not paired with a droid";
                 } else {
-                    NodeDescription node = paired[0];
                     static const char* busyTexts[] = {"", "", "", "Reading mappings...", "Sending mapping...", "Reading parameters...", "Setting parameter...", "Setting parameter...", "Saving on the droid..."};
                     { std::lock_guard<std::mutex> l(mutex_); status_.busy = true; status_.busyText = busyTexts[cmd.type]; }
                     std::string msg;
@@ -375,6 +466,11 @@ void Link::run() {
                 status_.inputs.clear();
                 status_.params.clear();
                 status_.configVersion++;
+                status_.modelKnown = status_.channelsLoaded = status_.streamRunning = false;
+                status_.modelName.clear();
+                status_.channels.clear();
+                status_.channelValues.clear();
+                modelRequested_ = false;
             }
             refreshPairedStatus();
         }
@@ -389,6 +485,19 @@ void Link::run() {
             status_.inputStale = stale;
         }
         applyInput(in); // default-constructed = neutral
+
+        // Once paired (also from storage): ask for the model and the telemetry channels, then keep the stream up
+        // (Asked the wrong one -- an old pairing that isn't on? Then ask the node whose telemetry comes in.)
+        bool askAgain = false;
+        {
+            std::lock_guard<std::mutex> l(mutex_);
+            askAgain = !status_.modelKnown && !status_.busy && !telemetryFrom_.isZero() && !(telemetryFrom_ == modelFrom_);
+        }
+        if(!protocol_->pairedNodes().empty() && (!modelRequested_ || askAgain)) {
+            modelRequested_ = true;
+            requestModelInfo();
+        }
+        stepTelemetryStream();
 
         protocol_->step();
         delay(2);

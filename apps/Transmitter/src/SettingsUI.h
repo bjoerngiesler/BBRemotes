@@ -16,6 +16,8 @@ struct AppPrefs {
     std::string satDevice;
     std::string satRadio;      // empty: a SatBridge board (radio as flashed); else a Monaco remote as the bridge, with
     int satChannel = 0;        // this radio ("espnow", "xbee", "ble", "udp") and channel (0: its default)
+    int telemetryRate = 25;    // extended telemetry stream from the droid, frames per second (0 = off); saved
+    std::string modelInUse;    // what the stage shows (set by main, for the Telemetry tab)
     bool connected = true;     // the link runs (Connect / Disconnect in the settings); not saved, the app connects at start
     bool linkChanged = false;
     bool fullscreen = true;    // borderless full screen; F11 / Alt+Enter toggle

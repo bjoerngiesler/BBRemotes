@@ -68,6 +68,19 @@ struct LinkStatus {
     bool paramsLoaded = false;
     std::vector<bb::rmt::RemoteParameterGroup> params;
     unsigned configVersion = 0;      // bumped whenever inputs or params are (re)loaded
+
+    // Model and extended telemetry of the (first) paired droid
+    bool modelKnown = false;         // the droid answered the model query
+    uint8_t droidType = 0;           // bb::rmt::DroidType
+    std::string modelName;           // e.g. "DO": apps/models/DO/model.urdf
+    bool channelsLoaded = false;
+    std::vector<bb::rmt::RemoteTelemetryChannel> channels;
+    std::vector<float> channelValues;   // per channel (same order), from the newest frame
+    int streamRateHz = 0;            // what the UI asked for (0 = off)
+    bool streamRunning = false;      // the droid accepted the stream request
+    uint8_t streamParts = 0;         // packets per frame
+    float framesPerSec = 0, completePercent = 0, packetsPerSec = 0;
+    unsigned long frameAgeMs = 0;    // since the last frame (0: none yet)
 };
 
 class Link {
@@ -89,6 +102,10 @@ public:
     void requestSetParameter(uint8_t group, uint8_t index, double value);
     void requestSetStringParameter(uint8_t group, uint8_t index, const std::string& value);
     void requestSaveParameters();
+    //! Extended telemetry stream of the paired droid: frames per second, 0 = off (kept up by the link thread)
+    void setTelemetryRate(int hz);
+    //! Ask the droid again for its model and telemetry channels
+    void requestModelInfo();
 
     static const int NUM_AXES = 19;
     //! The axis values this input produces, as the droid sees them (UNIT_UNITY, 0..1): [0..18] the primary (left)
@@ -105,6 +122,11 @@ private:
     bool setupProtocol();
     void applyInput(const ControlInput& in);
     void refreshPairedStatus();
+    //! The droid we talk to when there are several paired nodes: the one whose telemetry came last, else the
+    //! one paired last. Link thread. Returns false if nothing is paired.
+    bool currentDroid(bb::rmt::NodeDescription& node);
+    bb::rmt::NodeAddr telemetryFrom_ = {};   // guarded by mutex_
+    bb::rmt::NodeAddr modelFrom_ = {};       // whom we asked for the model last (link thread)
 
     LinkOptions options_;
     std::thread thread_;
@@ -113,7 +135,7 @@ private:
     std::mutex mutex_;               // guards everything below
     ControlInput input_;
     unsigned long inputMs_ = 0;
-    enum CommandType { DISCOVER, PAIR, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS };
+    enum CommandType { DISCOVER, PAIR, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS, GET_MODEL };
     struct Command {
         CommandType type;
         DiscoveredNode node;
@@ -128,6 +150,13 @@ private:
     std::deque<Command> commands_;
     LinkStatus status_;
     unsigned long telemetryMs_ = 0;
+    // extended telemetry (guarded by mutex_)
+    int telemRate_ = 0, telemRateSent_ = 0;
+    unsigned long telemRenewMs_ = 0, frameMs_ = 0, statsStartMs_ = 0;
+    unsigned framesInWindow_ = 0, completeInWindow_ = 0, packetsInWindow_ = 0;
+    bool modelRequested_ = false;
+    void onTelemetryFrame(const bb::rmt::TelemetryFrame& f);
+    void stepTelemetryStream();
 
     // owned by the link thread
     bb::rmt::MProtocol* protocol_ = nullptr;
