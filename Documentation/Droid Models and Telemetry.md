@@ -1,6 +1,6 @@
 # Droid models and telemetry
 
-Design draft, 2026-12-01. Nothing of this is built yet; this document is for agreeing on the approach first.
+Design, 2026-12-01. The first version is built (see "Implementation" at the end); the decisions taken are marked.
 
 ## Why
 
@@ -24,7 +24,9 @@ Both need (a) a description of a droid's kinematics that is data, not code, and 
 
 **Extended telemetry -- ESP-NOW, UDP, USB/serial.** Self-describing channels (below) at higher rates, with time stamps from the droid's clock. ESP-NOW is the radio of choice; UDP for droids on Wi-Fi and for the Simulator; a serial/USB link or on-droid logging for identification runs that need more than the radio carries. A transport says whether it supports extended telemetry; on others a droid only sends base telemetry.
 
-One optional addition to base telemetry, cheap enough for XBee: echo the sequence number of the last control packet received (8 bits of the unused 37). The Transmitter could then show the real round-trip latency of every link, and recordings could align inputs and responses exactly.
+One optional addition to base telemetry, cheap enough for XBee: echo something that identifies the last control packet received, in some of the 37 unused bits. The Transmitter could then show the real round-trip latency of every link, and recordings could align inputs and responses exactly. Open: the control packets' own sequence number has only 3 bits, too coarse; this needs its own counter or a time reference (see open questions).
+
+**Decided:** base telemetry stays as it is (attitude, speed over ground, battery, status). On XBee a droid refuses stream requests (`Protocol::supportsExtendedTelemetry()`), also behind a SatBridge, since the droid decides.
 
 ## Droid model: a URDF subset with bindings
 
@@ -73,21 +75,28 @@ DroidView then becomes generic: parse the model, compute forward kinematics ever
 
 The same pattern as inputs and parameters, a third registry next to them:
 
-- **On the droid:** channels are declared once, like parameters -- name (`neck.pos`, `wheelL.vel`, `motorL.current`, `motorL.pwm`, `imu.pitch`, ...), unit, scale (value per integer step) and nominal rate:
+- **On the droid:** channels are declared once, in groups, like parameters -- group and name (`body.neck_rel`, `drive.wheelL_vel`, ...; the characters of packed names, so `_` instead of `.` inside a name), unit and scale (value per integer step on the wire):
   ```cpp
-  TelemetryRegistry& tel = TelemetryRegistry::global();
-  tel.add("neck.pos", "rad", 0.001f, [&]{ return neck.presentPosition(); });
-  tel.add("wheelL.vel", "m/s", 0.001f, [&]{ return encL.speed(); });
+  TelemetryGroup& drive = TelemetryRegistry::global().group("drive");
+  drive.add("wheelL_ang", TELEM_UNIT_RAD, 0.001f, [&]{ return encL.angle(); })
+       .add("wheelL_vel", TELEM_UNIT_RAD_S, 0.001f, [&]{ return encL.rate(); });
   ```
+- **Conventions (decided):** ROS REP-103 -- x forward, y left, z up, angles counter-clockwise about the axis, radians, metres -- in channels and models alike, so a model's bindings take channel values as they are.
 - **Discovery:** a configurator asks for the number of channels and each channel's description with config requests, as for inputs and parameters. Channel names use the same packed 6-bit names (up to 17 characters).
-- **Data:** the configurator subscribes to a set of channels at a rate; the droid sends data packets with a time stamp (droid clock, ms) and the values as scaled 16-bit integers. In the fixed 18-byte Monaco packet that is a 4-byte time stamp plus 6 values per packet; more channels take several packets per sample. Whether ESP-NOW and UDP should get a longer frame for this (ESP-NOW frames carry up to 250 bytes) is an open question below.
+- **Data (decided):** the fixed 18-byte Monaco packet, several per frame. A telemetry packet is an MPacket of type STATE with the header's `extended` bit (old nodes never ask for a stream, so they never get one). Payload (16 bytes): 16-bit time stamp (sender's clock, ms; wraps every 65.5 s, enough for a receiver that locks onto it with a PLL), 8-bit frame counter, 4-bit packet number and 4-bit packet count, six 16-bit values -- up to 16 packets, i.e. 96 channels, per frame.
+- **Subscription (decided, for now):** the droid streams all its channels; the configurator picks only the rate (CONFIG_TELEM_STREAM). The stream goes to the requester, stops after 5 s unless renewed, and a droid serves up to 4 subscribers. Picking channels can come later.
 - **The Simulator gets the same registry.** As with parameters, the Transmitter then can't tell simulation and droid apart, and a sim-to-real comparison works on the same channel names on both sides.
 
 Rough budget on ESP-NOW: 12 channels at 100 Hz are 200 packets/s of 18 bytes, on a link that carries the 50 control packets/s with lots of room. For identification runs at higher rates, the droid logs to its own storage and transfers the log afterwards; the log uses the same channel definitions.
 
 ## Which model belongs to which droid
 
-No protocol change needed: droids publish a read-only string parameter `info.model` (e.g. `DO_JamesB_Evo3`), and the Transmitter looks for a model of that name in its model folder (`<settings>/models/<name>/model.urdf`). The user can still choose a model by hand, as today. Models of public droids can ship with the Transmitter; builders' own CAD models stay local.
+**Decided:** two ways, the second as the fallback.
+
+- **Model query** (CONFIG_GET_MODEL): the droid answers its droid type and a model name (17 characters, e.g. `DO`); the Transmitter looks for `<name>/model.urdf` in the app's model folder (a builder's own models, e.g. with real meshes), then in the models that come with the app (`apps/models`).
+- **Droid type** (`DroidType`): R2 type differential, D-O type 1-axis balancing, BB-8 type 2-axis balancing, 2-legged, 4-legged, humanoid, virtual (simulator/supervisor). It goes out in discovery, in the `stationDetail` byte (which was meant for this but got lost: `NodeDescription` doesn't store it -- the protocol keeps it per discovered node, `Protocol::discoveredDroidType()`), and comes with the model query. A display can pick a generic model by type when the droid names none.
+
+The user can still choose a model file by hand, which then wins. Models of public droids ship with the apps; builders' own CAD models stay local.
 
 ## In the Transmitter
 
@@ -107,11 +116,11 @@ Following the planned repository split: the generic parts -- URDF loader and gen
 
 ## Open questions
 
-1. **Frame size for extended telemetry:** stay with the fixed 18-byte packet (simple, every transport the same; 6 values per packet) or allow longer frames on ESP-NOW and UDP (fewer packets, but a second packet format)?
-2. **Subscription model:** the configurator picks channels and rate, or the droid streams a fixed set it declares? Picking is more flexible; a fixed set is simpler on small controllers.
-3. **Time base:** is the droid's millisecond clock enough for identification, or do we need a sync exchange to map it to the receiver's clock?
-4. **Model distribution:** model folder plus `info.model` only, or also a way for a droid to point at a URL?
-5. **Format details:** XML namespace and attribute names of `bbr:source`; whether to also accept glTF (good for visuals, but no inertia) next to URDF.
+1. **Control echo:** how to identify the last control packet in base telemetry with few bits (the packets' 3-bit sequence number is too coarse) -- an own counter, or time-based?
+2. **Time sync:** the 16-bit time stamps need a PLL on the receiving side to map them to local or simulation time; not built yet.
+3. **Channel selection:** subscribing to a subset of channels, for droids with many.
+4. **Commanded fallback:** the `input` binding source (a joint following what the transmitter commands, through the droid's mix) isn't built yet.
+5. **Format details:** whether to also accept glTF (good for visuals, but no inertia) next to URDF.
 
 ## Suggested steps
 
@@ -121,3 +130,27 @@ Following the planned repository split: the generic parts -- URDF loader and gen
 4. Channel registry and extended telemetry protocol in BBRemotes, the Simulator as the first sender, the Transmitter as the first viewer (live plots).
 5. NewDODroid as the first real sender, over ESP-NOW.
 6. Sim-to-real recording and parameter fit.
+
+## Implementation (2026-12-01)
+
+- **BBRemotes library:** `BBRTelemetry.h` (TelemetryRegistry, groups, channels, units, `RemoteTelemetryChannel`, `TelemetryFrame`); `DroidType` in `BBRTypes.h`; config types 18-24 and `MTelemetryPacket` in `BBRMPacket.h`; in `MProtocol`: serving the queries, sending streams from `step()` with leases, assembling received frames (`setTelemetryFrameCallback()`), and the client calls `retrieveTelemetryChannels()`, `retrieveModel()`, `requestTelemetryStream()`. `make check` in `examples/MonacoHostTools` tests model query, channel list and stream (monaco_rx as sender, monaco_tx as receiver).
+- **Model:** `apps/models/DO` -- a mock D-O (solid shapes, no CAD geometry) written by `make_model.py`: one STL per coloured part in its link's frame, and `model.urdf` with the base joints (`base_x`, `base_y`, `base_yaw`, `base_roll`, `base_pitch`) and all joints of the simulation (`wheel_l/r`, `neck`, `head_heading/roll/pitch`), each with bindings to the simulator's channels and to base telemetry. For real meshes: a copy of the folder in the app's model folder, with STLs of the same names in the same frames.
+- **DroidView** (shared by Transmitter and Simulator): loads the URDF subset (`UrdfModel`), draws it with joint values by name (forward kinematics). `ModelAnimator` turns telemetry into joint values through the bindings (telemetry channel, base telemetry, integral, odometry).
+- **Simulator:** 26 channels in groups `base`, `body`, `drive`, `head`, `ctrl` (REP-103); droid type D-O, model `DO`; draws itself through the same model and animator from its own channels -- exactly what a transmitter does with the stream.
+- **Transmitter:** after pairing it asks for model and channels; keeps the stream up at the rate chosen in the new Telemetry tab (off, 10, 25, 50, 100 Hz; saved), which also shows droid type, model, base telemetry, stream statistics and all channel values; the stage shows the droid's URDF model, animated from extended telemetry, else from base telemetry, else as a preview from the sticks. With several paired nodes it talks to the one that sends telemetry.
+- **Measured** (Simulator to Transmitter over UDP loopback): 26 channels in 5 packets per frame, 25 frames/s, 100 % complete, 125 packets/s, 2.2 kB/s payload.
+
+### Adding telemetry to a droid (e.g. NewDODroid)
+
+```cpp
+protocol->setDroidType(bb::rmt::DROID_TYPE_BALANCING_1AXIS);
+protocol->setModelName("DO");                       // apps/models/DO/model.urdf
+TelemetryGroup& body = TelemetryRegistry::global().group("body");
+body.add("pitch", TELEM_UNIT_RAD, 0.001f, [] { return imuPitchDeg * DEG_TO_RAD; })   // + = nose down
+    .add("neck_rel", TELEM_UNIT_RAD, 0.001f, [] { return neckRelativeRad; });       // + = forward
+TelemetryGroup& drive = TelemetryRegistry::global().group("drive");
+drive.add("wheelL_ang", TELEM_UNIT_RAD, 0.001f, [] { return wrapPi(encoderL.angleRad()); })
+     .add("wheelR_ang", TELEM_UNIT_RAD, 0.001f, [] { return wrapPi(encoderR.angleRad()); });
+```
+
+The names must match the model's bindings (`apps/models/DO/model.urdf`); channels a model doesn't bind are still shown in the Transmitter's Telemetry tab. The protocol does the rest (queries, stream, leases) in `step()`. Over XBee only base telemetry flows; the stream needs ESP-NOW, UDP or a serial link.

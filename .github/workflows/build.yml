@@ -76,6 +76,7 @@ jobs:
           cp apps/Transmitter/bbr_transmitter apps/Simulator/bbr_simulator examples/MonacoHostTools/monaco_simbridge examples/MonacoHostTools/monaco_rx \
              examples/MonacoHostTools/monaco_tx examples/MonacoHostTools/viewer.html $d/
           cp "Documentation/Testing the Transmitter.md" $d/HOWTO.md
+          mkdir -p $d/models && cp -r apps/models/DO $d/models/   # droid models (URDF), found next to the programs
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
           echo "--- what the binaries need at run time:"
           for b in $d/bbr_transmitter $d/bbr_simulator $d/monaco_simbridge; do echo "$b:"; ldd $b; done
