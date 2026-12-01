@@ -296,71 +296,84 @@ struct Canvas {
     void textCentered(float cx, float y, float size, ImU32 c, const char* t) { text(cx - textWidth(size, t) / 2, y, size, c, t); }
 };
 
+// Text that fits: the size, shrunk if needed so the text is at most maxW wide
+static float fitSize(Canvas& c, float size, float maxW, const char* t) {
+    float w = c.textWidth(size, t);
+    return w > maxW && w > 0 ? fmaxf(size * 0.6f, size * maxW / w) : size;
+}
+
 // A pot: a vertical slider, dragged with a finger (touch screen) or the mouse; keeps its value like a real pot.
+// The touch area is wider than the track, so a thumb finds it.
 static void drawPot(Canvas& c, const char* id, float x, float y, float h, const char* label, float& value, ImU32 color) {
-    const float w = 22;
-    c.rect(x, y, w, h, ui::BG, 11);
-    c.frame(x, y, w, h, ui::TRACK, 11);
-    float fill = value * (h - 4);
-    c.rect(x + 2, y + h - 2 - fill, w - 4, fill, (color & 0x00ffffff) | 0x66000000, 9);
-    c.rect(x - 3, y + h - 2 - fill - 4, w + 6, 8, color, 4);
-    c.textCentered(x + w / 2, y + h + 6, 11, ui::MUTED, label);
-    ImGui::SetNextWindowPos(c.P(x - 10, y - 8));
-    ImGui::SetNextWindowSize(ImVec2((w + 20) * c.s, (h + 16) * c.s));
+    const float w = 40;
+    c.rect(x, y, w, h, ui::BG, 14);
+    c.frame(x, y, w, h, ui::TRACK, 14);
+    float fill = value * (h - 6);
+    c.rect(x + 3, y + h - 3 - fill, w - 6, fill, (color & 0x00ffffff) | 0x66000000, 11);
+    c.rect(x - 5, y + h - 3 - fill - 9, w + 10, 18, color, 8);
+    c.textCentered(x + w / 2, y + h + 10, 20, ui::MUTED, label);
+    ImGui::SetNextWindowPos(c.P(x - 14, y - 14));
+    ImGui::SetNextWindowSize(ImVec2((w + 28) * c.s, (h + 28) * c.s));
     ImGui::Begin(id, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
     ImGui::SetCursorPos(ImVec2(0, 0));
-    ImGui::InvisibleButton("pot", ImVec2((w + 20) * c.s, (h + 16) * c.s));
+    ImGui::InvisibleButton("pot", ImVec2((w + 28) * c.s, (h + 28) * c.s));
     if(ImGui::IsItemActive()) {
         float my = (ImGui::GetIO().MousePos.y - c.origin.y) / c.s;
-        value = fminf(1, fmaxf(0, 1 - (my - y - 2) / (h - 4)));
+        value = fminf(1, fmaxf(0, 1 - (my - y - 3) / (h - 6)));
     }
     ImGui::End();
 }
 
+// Stick card, 320 x 366: title, the stick with a pot on each side, the two axis values
+static const float CARD_W = 320, CARD_H = 366;
 static void drawStickCard(Canvas& c, float x, float y, const char* title, const char* sub, float sx, float sy,
                           const char* l1, const char* v1, const char* l2, const char* v2, ImU32 color, float pots[2], int side) {
-    c.rect(x, y, 252, 352, ui::PANEL, 20);
-    c.frame(x, y, 252, 352, ui::BORDER, 20);
-    c.text(x + 18, y + 16, 17, ui::TEXT, title);
-    c.text(x + 252 - 18 - c.textWidth(13, sub), y + 19, 13, ui::MUTED, sub);
-    float cx = x + 126, cy = y + 150, r = 88;
+    c.rect(x, y, CARD_W, CARD_H, ui::PANEL, 22);
+    c.frame(x, y, CARD_W, CARD_H, ui::BORDER, 22);
+    float subW = c.textWidth(20, sub);
+    c.text(x + 18, y + 12, fitSize(c, 30, CARD_W - 54 - subW, title), ui::TEXT, title);
+    c.text(x + CARD_W - 18 - subW, y + 20, 20, ui::MUTED, sub);
+    float cx = x + CARD_W / 2, cy = y + 138, r = 80;
     c.circle(cx, cy, r, ui::BG);
     c.ring(cx, cy, r, ui::TRACK, 2);
     for(int i = 0; i < 24; i++) { // dashed inner ring
         float a0 = i * 2 * 3.14159f / 24, a1 = a0 + 0.13f;
-        c.line(cx + 44 * cosf(a0), cy + 44 * sinf(a0), cx + 44 * cosf(a1), cy + 44 * sinf(a1), ui::BORDER, 1.5f);
+        c.line(cx + 40 * cosf(a0), cy + 40 * sinf(a0), cx + 40 * cosf(a1), cy + 40 * sinf(a1), ui::BORDER, 1.5f);
     }
     c.line(cx - r, cy, cx + r, cy, ui::BORDER, 1.5f);
     c.line(cx, cy - r, cx, cy + r, ui::BORDER, 1.5f);
     float kx = cx + sx * (r - 22), ky = cy - sy * (r - 22);
     c.line(cx, cy, kx, ky, (color & 0x00ffffff) | 0x8c000000, 3);
-    c.circle(kx, ky, 20, color);
-    c.circle(kx, ky, 8, IM_COL32(255, 255, 255, 90));
-    c.rect(x + 18, y + 262, 104, 70, ui::PANEL2, 12);
-    c.rect(x + 130, y + 262, 104, 70, ui::PANEL2, 12);
-    c.text(x + 30, y + 272, 13, ui::MUTED, l1);
-    c.text(x + 30, y + 292, 22, ui::TEXT, v1);
-    c.text(x + 142, y + 272, 13, ui::MUTED, l2);
-    c.text(x + 142, y + 292, 22, ui::TEXT, v2);
+    c.circle(kx, ky, 22, color);
+    c.circle(kx, ky, 9, IM_COL32(255, 255, 255, 90));
+    const float bw = (CARD_W - 36 - 12) / 2, by = y + 250, bh = 100;
+    for(int k = 0; k < 2; k++) {
+        float bx = x + 18 + k * (bw + 12);
+        const char* l = k ? l2 : l1;
+        c.rect(bx, by, bw, bh, ui::PANEL2, 14);
+        c.text(bx + 12, by + 10, fitSize(c, 22, bw - 24, l), ui::MUTED, l);
+        c.text(bx + 12, by + 42, 42, ui::TEXT, k ? v2 : v1);
+    }
     // Pot 1 left of the stick, Pot 2 right of it
-    drawPot(c, side == 0 ? "##potL1" : "##potR1", x + 8, y + 74, 152, "Pot1", pots[0], color);
-    drawPot(c, side == 0 ? "##potL2" : "##potR2", x + 252 - 30, y + 74, 152, "Pot2", pots[1], color);
+    drawPot(c, side == 0 ? "##potL1" : "##potR1", x + 14, y + 60, 150, "Pot1", pots[0], color);
+    drawPot(c, side == 0 ? "##potL2" : "##potR2", x + CARD_W - 14 - 40, y + 60, 150, "Pot2", pots[1], color);
 }
 
-static void drawChip(Canvas& c, float x, float y, float w, const char* key, const char* label, bool on) {
-    c.rect(x, y, w, 44, on ? IM_COL32(42, 29, 18, 255) : ui::PANEL, 14);
-    c.frame(x, y, w, 44, on ? ui::ACCENT : ui::BORDER, 14);
-    c.rect(x + 10, y + 11, c.textWidth(12, key) + 14, 22, IM_COL32(34, 42, 54, 255), 6);
-    c.text(x + 17, y + 14, 12, IM_COL32(201, 210, 222, 255), key);
-    c.text(x + 20 + c.textWidth(12, key) + 14, y + 13, 14, ui::TEXT, label);
+// A small indicator for a button without a label (shoulder buttons, stick clicks, Start)
+static void drawChip(Canvas& c, float x, float y, float w, const char* key, bool on) {
+    c.rect(x, y, w, 64, on ? IM_COL32(42, 29, 18, 255) : ui::PANEL, 16);
+    c.frame(x, y, w, 64, on ? ui::ACCENT : ui::BORDER, 16);
+    c.textCentered(x + w / 2, y + 18, fitSize(c, 26, w - 16, key), IM_COL32(201, 210, 222, 255), key);
 }
 
 static void drawActionButton(Canvas& c, float x, float y, float w, const char* key, ImU32 badgeBg, ImU32 badgeFg, const char* label, bool on) {
-    c.rect(x, y, w, 64, on ? IM_COL32(42, 29, 18, 255) : IM_COL32(22, 28, 37, 255), 18);
-    c.frame(x, y, w, 64, on ? ui::ACCENT : ui::TRACK, 18, on ? 2.0f : 1.0f);
-    c.circle(x + 28, y + 32, 16, badgeBg);
-    c.textCentered(x + 28, y + 22, 16, badgeFg, key);
-    c.text(x + 54, y + 22, 16, ui::TEXT, label);
+    c.rect(x, y, w, 88, on ? IM_COL32(42, 29, 18, 255) : IM_COL32(22, 28, 37, 255), 22);
+    c.frame(x, y, w, 88, on ? ui::ACCENT : ui::TRACK, 22, on ? 2.0f : 1.0f);
+    c.circle(x + 34, y + 44, 24, badgeBg);
+    float ks = fitSize(c, 26, 40, key);
+    c.textCentered(x + 34, y + 44 - ks * 0.6f, ks, badgeFg, key);
+    float ls = fitSize(c, 30, w - 66 - 10, label);
+    c.text(x + 66, y + 44 - ls * 0.6f, ls, ui::TEXT, label);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -664,31 +677,34 @@ int main(int argc, char** argv) {
         c.dl->AddRectFilled(ImVec2(0, 0), ds, ui::BG);
 
         // Top bar
-        c.line(0, 72, 1280, 72, ui::BORDER, 1);
-        c.ring(38, 36, 12, ui::ACCENT, 2.5f); c.circle(38, 36, 4.5f, ui::ACCENT);
-        c.text(58, 25, 19, ui::TEXT, "BBRemotes");
+        c.line(0, 96, 1280, 96, ui::BORDER, 1);
+        c.ring(40, 48, 16, ui::ACCENT, 3); c.circle(40, 48, 6, ui::ACCENT);
+        c.text(68, 31, 30, ui::TEXT, "BBRemotes");
         std::string droidLabel = st.paired ? st.pairedName : "No droid";
         std::string droidSub = !prefs.connected ? "not connected" : st.paired ? "paired" : (st.ready ? "press View to connect" : "starting...");
-        float pillW = fmaxf(c.textWidth(15, droidLabel.c_str()), c.textWidth(12, droidSub.c_str())) + 80;
-        c.rect(178, 12, pillW, 48, IM_COL32(22, 28, 37, 255), 24);
-        c.frame(178, 12, pillW, 48, ui::TRACK, 24);
-        c.circle(208, 36, 18, IM_COL32(34, 42, 54, 255));
-        c.circle(208, 40, 7, ui::SHELL); c.circle(208, 40, 2.5f, ui::ACCENT);
-        c.text(234, 17, 15, ui::TEXT, droidLabel.c_str());
-        c.text(234, 37, 12, ui::MUTED, droidSub.c_str());
+        float pillW = fmaxf(c.textWidth(26, droidLabel.c_str()), c.textWidth(20, droidSub.c_str())) + 110;
+        c.rect(236, 12, pillW, 72, IM_COL32(22, 28, 37, 255), 36);
+        c.frame(236, 12, pillW, 72, ui::TRACK, 36);
+        c.circle(272, 48, 26, IM_COL32(34, 42, 54, 255));
+        c.circle(272, 53, 10, ui::SHELL); c.circle(272, 53, 3.5f, ui::ACCENT);
+        c.text(312, 17, 26, ui::TEXT, droidLabel.c_str());
+        c.text(312, 50, 20, ui::MUTED, droidSub.c_str());
         // the pill opens the connect panel when clicked or tapped
-        ImGui::SetNextWindowPos(c.P(178, 12)); ImGui::SetNextWindowSize(ImVec2(pillW * s, 48 * s));
+        ImGui::SetNextWindowPos(c.P(236, 12)); ImGui::SetNextWindowSize(ImVec2(pillW * s, 72 * s));
         ImGui::Begin("##pill", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
         ImGui::SetCursorPos(ImVec2(0, 0));
-        if(ImGui::InvisibleButton("droid", ImVec2(pillW * s, 48 * s))) panelOpen = !panelOpen;
+        if(ImGui::InvisibleButton("droid", ImVec2(pillW * s, 72 * s))) panelOpen = !panelOpen;
         ImGui::End();
 
         std::string linkText = st.error.empty() ? st.transport : st.error;
         bool live = st.haveTelemetry && st.telemetryAgeMs < 1000;
-        c.circle(1280 - 24 - c.textWidth(13, linkText.c_str()) - 16, 36, 5, !st.error.empty() ? ui::WARN : live ? ui::OK : ui::MUTED);
-        c.text(1280 - 24 - c.textWidth(13, linkText.c_str()), 28, 13, ui::MUTED, linkText.c_str());
+        float rightW = 1280 - 24 - (236 + pillW + 24);   // what's left of the top bar for the link and input lines
+        float ls = fitSize(c, 22, rightW - 24, linkText.c_str());
+        c.circle(1280 - 24 - c.textWidth(ls, linkText.c_str()) - 18, 33, 7, !st.error.empty() ? ui::WARN : live ? ui::OK : ui::MUTED);
+        c.text(1280 - 24 - c.textWidth(ls, linkText.c_str()), 22, ls, ui::MUTED, linkText.c_str());
         const char* inputText = opt.demo ? "Demo signal" : pad ? SDL_GetGamepadName(pad) : "Keyboard (no gamepad)";
-        c.text(1280 - 24 - c.textWidth(12, inputText), 46, 12, IM_COL32(110, 122, 140, 255), inputText);
+        float is = fitSize(c, 20, rightW, inputText);
+        c.text(1280 - 24 - c.textWidth(is, inputText), 54, is, IM_COL32(110, 122, 140, 255), inputText);
 
         // Stick cards
         char v1[32], v2[32], v3[32], v4[32];
@@ -696,19 +712,22 @@ int main(int argc, char** argv) {
         snprintf(v3, sizeof v3, "%.2f", in.rightX); snprintf(v4, sizeof v4, "%.2f", in.rightY);
         auto label = [](const std::string& l, const char* fallback) { return l.empty() ? fallback : l.c_str(); };
         // Left half = the primary (left) remote, right half = the secondary (right) one
-        drawStickCard(c, 24, 96, label(prefs.stickTitle[0], "Left stick"), "Left remote", in.leftX, in.leftY,
+        drawStickCard(c, 16, 108, label(prefs.stickTitle[0], "Left stick"), "Left remote", in.leftX, in.leftY,
                       label(prefs.stickY[0], "Up/down"), v1, label(prefs.stickX[0], "Left/right"), v2, ui::ACCENT, pots[0], 0);
-        drawStickCard(c, 1280 - 24 - 252, 96, label(prefs.stickTitle[1], "Right stick"), "Right remote", in.rightX, in.rightY,
+        drawStickCard(c, 1280 - 16 - CARD_W, 108, label(prefs.stickTitle[1], "Right stick"), "Right remote", in.rightX, in.rightY,
                       label(prefs.stickY[1], "Up/down"), v4, label(prefs.stickX[1], "Left/right"), v3, ui::BLUE, pots[1], 1);
-        drawChip(c, 24, 462, 80, "L1", "", in.buttons[ControlInput::L1]);
-        drawChip(c, 110, 462, 80, "LS", "", in.buttons[ControlInput::LEFT_STICK]);
+        // shoulder buttons, stick clicks and Start under the cards
+        {
+            const float cy = 108 + CARD_H + 12, w2 = (CARD_W - 12) / 2, w3 = (CARD_W - 24) / 3, rx = 1280 - 16 - CARD_W;
+            drawChip(c, 16, cy, w2, "L1", in.buttons[ControlInput::L1]);
+            drawChip(c, 16 + w2 + 12, cy, w2, "LS", in.buttons[ControlInput::LEFT_STICK]);
+            drawChip(c, rx, cy, w3, "R1", in.buttons[ControlInput::R1]);
+            drawChip(c, rx + w3 + 12, cy, w3, "RS", in.buttons[ControlInput::RIGHT_STICK]);
+            drawChip(c, rx + 2 * (w3 + 12), cy, w3, "Start", in.buttons[ControlInput::START]);
+        }
         char imuText[48];
         if(orientation.active) snprintf(imuText, sizeof imuText, "IMU %.0f %.0f %.0f", in.roll, in.pitch, in.heading);
         else snprintf(imuText, sizeof imuText, "No IMU");
-        c.text(198, 475, 12, orientation.active ? ui::MUTED : IM_COL32(110, 122, 140, 255), imuText);
-        drawChip(c, 1280 - 24 - 252, 462, 80, "R1", "", in.buttons[ControlInput::R1]);
-        drawChip(c, 1280 - 24 - 166, 462, 80, "RS", "", in.buttons[ControlInput::RIGHT_STICK]);
-        drawChip(c, 1280 - 24 - 80, 462, 80, "Start", "", in.buttons[ControlInput::START]);
 
         // Droid stage: the 3D model follows the commands -- head with the right stick, wheels and body lean
         // with the left stick. (Telemetry from the droid could drive it instead, later.)
@@ -757,43 +776,46 @@ int main(int argc, char** argv) {
             animator.update(dt, channels, base);
             std::map<std::string, float> joints = animator.joints();
             joints["base_x"] = joints["base_y"] = 0;   // the model stays on its spot on the stage
-            urdfView.drawURDF(c.dl, c.P(640, 340), 1000 * s, cam, joints, -0.126f);
-        } else droid.draw(c.dl, c.P(640, 340), 1000 * s, cam, pose);
+            urdfView.drawURDF(c.dl, c.P(640, 380), 800 * s, cam, joints, -0.126f);
+        } else droid.draw(c.dl, c.P(640, 380), 800 * s, cam, pose);
         if(!droid.loaded() && !useUrdf) {
-            const char* t1 = "No droid model";
-            const char* t2 = "Choose one in the settings (View button), tab \"Droid model\"";
-            c.text(640 - c.textWidth(20, t1) / 2, 300, 20, ui::TEXT, t1);
-            c.text(640 - c.textWidth(14, t2) / 2, 332, 14, ui::MUTED, t2);
+            c.textCentered(640, 290, 36, ui::TEXT, "No droid model");
+            c.textCentered(640, 344, 24, ui::MUTED, "Choose one in the settings");
+            c.textCentered(640, 376, 24, ui::MUTED, "(View button), tab \"Display\"");
         }
         // drag on the stage to orbit the camera, double-click to reset
-        ImGui::SetNextWindowPos(c.P(300, 80)); ImGui::SetNextWindowSize(ImVec2(680 * s, 500 * s));
+        const float stageX = 16 + CARD_W + 16, stageW = 1280 - 2 * stageX;   // between the cards
+        ImGui::SetNextWindowPos(c.P(stageX, 108)); ImGui::SetNextWindowSize(ImVec2(stageW * s, 480 * s));
         ImGui::Begin("##stage", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus);
         ImGui::SetCursorPos(ImVec2(0, 0));
-        ImGui::InvisibleButton("stage", ImVec2(680 * s, 500 * s));
+        ImGui::InvisibleButton("stage", ImVec2(stageW * s, 480 * s));
         if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0)) {
             cam.azimuth -= io.MouseDelta.x * 0.35f;
             cam.elevation = fmaxf(-5, fminf(80, cam.elevation + io.MouseDelta.y * 0.25f));
         }
         if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) cam = camDefault;
         ImGui::End();
-        c.dl->AddCircleFilled(c.P(316, 100), 4 * s, live ? ui::OK : ui::MUTED);
-        c.text(326, 92, 12, ui::MUTED, live ? "Live" : (st.paired ? "Waiting for telemetry" : "Not connected"));
+        c.dl->AddCircleFilled(c.P(stageX + 10, 186), 6 * s, live ? ui::OK : ui::MUTED);
+        c.text(stageX + 24, 173, 22, ui::MUTED, live ? "Live" : (st.paired ? "Waiting for telemetry" : "Not connected"));
+        c.text(stageX + 4, 205, 20, orientation.active ? ui::MUTED : IM_COL32(110, 122, 140, 255), imuText);
         if(st.haveTelemetry) {
             char t1[32], t2[32], t3[32];
             snprintf(t1, sizeof t1, "%.2f m/s", st.telemetry.speed);
             snprintf(t2, sizeof t2, "Pitch %.1f", st.telemetry.imuPitch);
             snprintf(t3, sizeof t3, "Heading %.0f", st.telemetry.imuHeading);
-            float x = 640 - (c.textWidth(15, t1) + c.textWidth(15, t2) + c.textWidth(15, t3) + 3 * 28 + 20) / 2;
+            float ts = 26, total = c.textWidth(ts, t1) + c.textWidth(ts, t2) + c.textWidth(ts, t3) + 3 * 32 + 20;
+            if(total > stageW) { ts *= stageW / total; total = stageW; }
+            float x = 640 - total / 2;
             for(const char* t: {t1, t2, t3}) {
-                float w = c.textWidth(15, t) + 28;
-                c.rect(x, 88, w, 38, ui::PANEL, 12); c.frame(x, 88, w, 38, ui::BORDER, 12);
-                c.text(x + 14, 98, 15, ui::TEXT, t);
+                float w = c.textWidth(ts, t) + 32;
+                c.rect(x, 108, w, 54, ui::PANEL, 14); c.frame(x, 108, w, 54, ui::BORDER, 14);
+                c.text(x + 16, 135 - ts * 0.6f, ts, ui::TEXT, t);
                 x += w + 10;
             }
         }
 
         // Action buttons (labels: D-O's default mixes; configurable later)
-        c.line(0, 592, 1280, 592, ui::BORDER, 1);
+        c.line(0, 600, 1280, 600, ui::BORDER, 1);
         // Bottom row: buttons 1-4 of each remote -- D-pad (left), A B X Y (right)
         static const char* keys[8] = {"Dn", "Rt", "Lt", "Up", "A", "B", "X", "Y"};
         static const char* names[8] = {"Btn1", "Btn2", "Btn3", "Btn4", "Btn1", "Btn2", "Btn3", "Btn4"};
@@ -804,10 +826,10 @@ int main(int argc, char** argv) {
         static const ImU32 badgeFg[8] = {IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255),
                                          IM_COL32(111, 224, 168, 255), IM_COL32(255, 154, 138, 255), IM_COL32(140, 188, 255, 255), IM_COL32(242, 211, 107, 255)};
         for(int i = 0; i < 8; i++) {
-            float x = 24 + i * 153 + (i >= 4 ? 8 : 0);
-            drawActionButton(c, x, 624, 145, keys[i], badgeBg[i], badgeFg[i], label(prefs.buttonLabel[i], names[i]), in.buttons[buttonOf[i]]);
+            float x = 16 + i * 156 + (i >= 4 ? 8 : 0);
+            drawActionButton(c, x, 616, 148, keys[i], badgeBg[i], badgeFg[i], label(prefs.buttonLabel[i], names[i]), in.buttons[buttonOf[i]]);
         }
-        if(st.inputStale || menuNeutral) c.textCentered(640, 600, 13, ui::WARN, menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values");
+        if(st.inputStale || menuNeutral) c.textCentered(640, 560, 24, ui::WARN, menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values");
 
         // Settings window (connection, mappings, parameters)
         if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s, prefs);
