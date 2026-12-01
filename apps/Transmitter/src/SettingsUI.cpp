@@ -201,7 +201,14 @@ void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
 }
 
 // The droid's model, its base telemetry, and the extended telemetry stream with all channels
+// Drive while tuning: the live input keeps going to the droid while this window is open
+void driveInMenuToggle(AppPrefs& prefs) {
+    if(ImGui::Checkbox("Keep driving while this window is open", &prefs.driveInMenu)) prefs.changed = true;
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("On: the droid keeps getting the gamepad's input, and the window works by touch or mouse.\nOff: the gamepad navigates the window, and the droid gets neutral values.");
+}
+
 void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
+    driveInMenuToggle(prefs);
     if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Connection)."); return; }
     if(ImGui::BeginTable("model", 2, ImGuiTableFlags_SizingFixedFit)) {
         auto row = [](const char* k, const std::string& v) {
@@ -370,7 +377,8 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
     ImGui::EndChild();
 }
 
-void parametersTab(Link& link, const LinkStatus& st, float scale) {
+void parametersTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
+    driveInMenuToggle(prefs);
     if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Connection)."); return; }
     if(!st.paramsLoaded) {
         if(!S.requestedParams && !st.busy) { link.requestParameters(); S.requestedParams = true; }
@@ -556,7 +564,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
     if(ImGui::BeginTabBar("tabs")) {
         if(ImGui::BeginTabItem("Connection", nullptr, tabFlags("connection"))) { connectionTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale); ImGui::EndTabItem(); }
-        if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Telemetry", nullptr, tabFlags("telemetry"))) { telemetryTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Display", nullptr, tabFlags("display"))) { displayTab(prefs, scale); ImGui::EndTabItem(); }
         ImGui::EndTabBar();

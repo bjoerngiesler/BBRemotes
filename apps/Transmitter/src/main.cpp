@@ -13,7 +13,9 @@
 
   Controls: left stick drives, right stick moves the head, A/B/X/Y, L1/R1, left stick click, Start and the
   triggers go to the Monaco button and pot axes. View/Back (or C, or clicking the droid name) opens the connect
-  panel; while it is open, the gamepad steers the menu and the droid gets neutral values. Without a gamepad:
+  panel; while it is open the droid keeps getting the live input and the menu works by touch or mouse ("Keep
+  driving while this window is open", default on) -- or, with that off, the gamepad steers the menu and the droid
+  gets neutral values. Without a gamepad:
   WASD = left stick, arrow keys = right stick, 1-4 = A/B/X/Y.
 */
 #include "Link.h"
@@ -167,6 +169,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
         else if(k == "satRadio") m.satRadio = v;
         else if(k == "satChannel") m.satChannel = atoi(v.c_str());
         else if(k == "telemetryRate") m.telemetryRate = atoi(v.c_str());
+        else if(k == "driveInMenu") m.driveInMenu = v == "1";
         else {
             for(int i = 0; i < 2; i++) {
                 if(k == "label.stickTitle" + std::to_string(i)) m.stickTitle[i] = v;
@@ -182,7 +185,7 @@ static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
     f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
       << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : "udp") << "\nsatDevice=" << m.satDevice
-      << "\nsatRadio=" << m.satRadio << "\nsatChannel=" << m.satChannel << "\ntelemetryRate=" << m.telemetryRate << "\n";
+      << "\nsatRadio=" << m.satRadio << "\nsatChannel=" << m.satChannel << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
     for(int i = 0; i < 2; i++) {
         f << "label.stickTitle" << i << "=" << m.stickTitle[i] << "\nlabel.stickY" << i << "=" << m.stickY[i]
           << "\nlabel.stickX" << i << "=" << m.stickX[i] << "\n";
@@ -633,7 +636,9 @@ int main(int argc, char** argv) {
         }
 
         // While the connect panel is open, the gamepad navigates the menu and the droid gets neutral values.
-        if(panelOpen) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
+        // (With "keep driving" the gamepad keeps driving instead, and the menu works by touch or mouse.)
+        bool menuNeutral = panelOpen && !prefs.driveInMenu;
+        if(menuNeutral) io.ConfigFlags |= ImGuiConfigFlags_NavEnableGamepad;
         else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
         // `liveInput` is what the controls do right now; the settings window previews mappings with it.
         ControlInput liveInput = opt.demo ? demoInput((millis() - appStart) / 1000.0f) : readInput(pad);
@@ -643,7 +648,7 @@ int main(int argc, char** argv) {
         liveInput.pitch = orientation.pitch;
         liveInput.heading = orientation.heading;
         memcpy(liveInput.pots, pots, sizeof(pots));
-        ControlInput in = panelOpen ? ControlInput() : liveInput;
+        ControlInput in = menuNeutral ? ControlInput() : liveInput;
         memcpy(in.pots, pots, sizeof(pots)); // pots keep their values, also while the menu is open
         link.setInput(in);
         LinkStatus st = link.status();
@@ -798,7 +803,7 @@ int main(int argc, char** argv) {
             float x = 24 + i * 153 + (i >= 4 ? 8 : 0);
             drawActionButton(c, x, 624, 145, keys[i], badgeBg[i], badgeFg[i], label(prefs.buttonLabel[i], names[i]), in.buttons[buttonOf[i]]);
         }
-        if(st.inputStale || panelOpen) c.textCentered(640, 600, 13, ui::WARN, panelOpen ? "Menu open: sending neutral values" : "No input: sending neutral values");
+        if(st.inputStale || menuNeutral) c.textCentered(640, 600, 13, ui::WARN, menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values");
 
         // Settings window (connection, mappings, parameters)
         if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s, prefs);

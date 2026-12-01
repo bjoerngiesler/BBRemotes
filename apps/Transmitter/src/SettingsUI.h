@@ -1,5 +1,6 @@
 // The settings window: connection (search, pair, unpair), the droid's input mappings (receiver-side mixes)
-// and its parameters. Opened with View/Back; the gamepad navigates it, and the droid gets neutral values
+// and its parameters. Opened with View/Back; the droid keeps getting the live input (touch/mouse operate the
+// window), or -- with "keep driving" off -- the gamepad navigates it and the droid gets neutral values
 // while it is open.
 #pragma once
 
@@ -17,6 +18,8 @@ struct AppPrefs {
     std::string satRadio;      // empty: a SatBridge board (radio as flashed); else a Monaco remote as the bridge, with
     int satChannel = 0;        // this radio ("espnow", "xbee", "ble", "udp") and channel (0: its default)
     int telemetryRate = 25;    // extended telemetry stream from the droid, frames per second (0 = off); saved
+    bool driveInMenu = true;   // the droid keeps getting the live input while the settings window is open (the
+                               // gamepad then doesn't navigate it: touch or mouse); saved
     std::string modelInUse;    // what the stage shows (set by main, for the Telemetry tab)
     bool connected = true;     // the link runs (Connect / Disconnect in the settings); not saved, the app connects at start
     bool linkChanged = false;
