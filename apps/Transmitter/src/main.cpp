@@ -736,14 +736,18 @@ int main(int argc, char** argv) {
         if(useUrdf) {
             // Joint values through the model's bindings: extended telemetry where the droid streams it, base
             // telemetry (attitude, speed) otherwise; without any telemetry, a preview from the sticks
+            // (both smoothed by the link's jitter buffers: interpolated between frames, a little behind)
             std::map<std::string, float> channels;
-            if(st.channelsLoaded && st.frameAgeMs > 0 && st.frameAgeMs < 1000)
-                for(size_t i = 0; i < st.channels.size() && i < st.channelValues.size(); i++)
-                    channels[st.channels[i].group + "." + st.channels[i].name] = st.channelValues[i];
+            std::vector<float> values;
+            bb::rmt::Telemetry bt;
+            unsigned long nowMs = millis();
+            if(st.channelsLoaded && link.playbackChannels(nowMs, values))
+                for(size_t i = 0; i < st.channels.size() && i < values.size(); i++)
+                    channels[st.channels[i].group + "." + st.channels[i].name] = values[i];
             ModelAnimator::Base base;
-            if(st.haveTelemetry && st.telemetryAgeMs < 1000) {
+            if(link.playbackBase(nowMs, bt)) {
                 base.valid = true;
-                base.speed = st.telemetry.speed; base.pitch = st.telemetry.imuPitch; base.roll = st.telemetry.imuRoll; base.heading = st.telemetry.imuHeading;
+                base.speed = bt.speed; base.pitch = bt.imuPitch; base.roll = bt.imuRoll; base.heading = bt.imuHeading;
             } else if(channels.empty()) {
                 previewHeading = fmodf(previewHeading + in.leftX * 90 * dt + 360, 360);
                 base.valid = true;

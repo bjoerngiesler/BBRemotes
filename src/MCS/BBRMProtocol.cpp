@@ -883,8 +883,10 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 	telem.driveMode = s.driveMode;
 
 	telem.speed = float(s.speed)/1000.0f;
-	telem.imuPitch = float(s.pitch)*360.0f/1024.0f;
-	telem.imuRoll = float(s.roll)*360.0f/1024.0f;
+	// pitch and roll in (-180, 180] (so a slight lean back is -0.4, not 359.6), heading in [0, 360)
+	auto signedAngle = [](uint16_t v) { float a = float(v)*360.0f/1024.0f; return a > 180.0f ? a - 360.0f : a; };
+	telem.imuPitch = signedAngle(s.pitch);
+	telem.imuRoll = signedAngle(s.roll);
 	telem.imuHeading = float(s.heading)*360.0f/1024.0f;
 
 	telem.batteryCurrent = float(s.battCurrent)*0.1;

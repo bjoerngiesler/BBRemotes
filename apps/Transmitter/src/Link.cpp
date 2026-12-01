@@ -27,6 +27,8 @@ bool Link::start(const LinkOptions& options) {
         status_ = LinkStatus();
         status_.streamRateHz = telemRate_;
         commands_.clear();
+        basePlayback_.setWraps({0, 0, 0, 360});   // speed, pitch, roll, heading
+        channelPlayback_.clear();
         modelRequested_ = false;   // a new protocol: ask the droid again, and request the stream again
         telemRateSent_ = 0;
         frameMs_ = 0;
@@ -96,6 +98,25 @@ void Link::onTelemetryFrame(const TelemetryFrame& f) {
         unsigned part = c.streamIndex / 6;
         if(c.streamIndex < f.raw.size() && (f.receivedParts & (1u << part))) status_.channelValues[i] = f.raw[c.streamIndex] * c.scale;
     }
+    channelPlayback_.push(f.timestamp, now, status_.channelValues);
+}
+
+bool Link::playbackChannels(unsigned long nowMs, std::vector<float>& values, float* delayMs) {
+    std::lock_guard<std::mutex> l(mutex_);
+    if(frameMs_ == 0 || nowMs - frameMs_ > 1000) return false;
+    if(delayMs) *delayMs = channelPlayback_.delayMs();
+    return channelPlayback_.sample(nowMs, values);
+}
+
+bool Link::playbackBase(unsigned long nowMs, Telemetry& t, float* delayMs) {
+    std::lock_guard<std::mutex> l(mutex_);
+    if(!status_.haveTelemetry || nowMs - telemetryMs_ > 1000) return false;
+    std::vector<float> v;
+    if(!basePlayback_.sample(nowMs, v) || v.size() < 4) return false;
+    t = status_.telemetry;
+    t.speed = v[0]; t.imuPitch = v[1]; t.imuRoll = v[2]; t.imuHeading = v[3];
+    if(delayMs) *delayMs = basePlayback_.delayMs();
+    return true;
 }
 
 // Start, renew (every 2 s; the droid stops after 5 s without) or stop the stream as the UI asks. Link thread.
@@ -322,6 +343,8 @@ bool Link::setupProtocol() {
         status_.telemetry = t;
         status_.haveTelemetry = true;
         telemetryMs_ = millis();
+        // no sender clock in base telemetry: the arrival time stands in (heading wraps at 360 degrees)
+        basePlayback_.pushFull(int64_t(telemetryMs_), telemetryMs_, {t.speed, t.imuPitch, t.imuRoll, t.imuHeading});
     });
     return true;
 }
@@ -408,6 +431,11 @@ void Link::run() {
                     status_.channelsLoaded = okChannels;
                     status_.channels = channels;
                     status_.channelValues.assign(channels.size(), 0.0f);
+                    {   // angles in rad / degrees wrap (wheel angles, yaw): interpolate those the short way
+                        std::vector<float> wraps;
+                        for(auto& c: channels) wraps.push_back(c.unit == TELEM_UNIT_RAD ? 2 * float(M_PI) : c.unit == TELEM_UNIT_DEG ? 360.0f : 0.0f);
+                        channelPlayback_.setWraps(wraps);
+                    }
                     telemRateSent_ = -1;   // (re)start the stream at the chosen rate
                     status_.message = okModel ? "Droid model: " + (model.empty() ? std::string("none") : model) + ", " +
                                                 std::to_string(channels.size()) + " telemetry channels"

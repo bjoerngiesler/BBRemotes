@@ -7,6 +7,7 @@
 #pragma once
 
 #include <LibBBRemotes.h>
+#include "TelemetryPlayback.h"
 #include <atomic>
 #include <deque>
 #include <mutex>
@@ -117,6 +118,12 @@ public:
 
     LinkStatus status();
 
+    //! Telemetry for animation at local time nowMs, smoothed through jitter buffers (TelemetryPlayback): the extended
+    //! channels (status().channels order; false without a running stream) and the base attitude/speed (false without
+    //! base telemetry). Also tells the playback delays in ms.
+    bool playbackChannels(unsigned long nowMs, std::vector<float>& values, float* delayMs = nullptr);
+    bool playbackBase(unsigned long nowMs, bb::rmt::Telemetry& t, float* delayMs = nullptr);
+
 private:
     void run();
     bool setupProtocol();
@@ -155,6 +162,7 @@ private:
     unsigned long telemRenewMs_ = 0, frameMs_ = 0, statsStartMs_ = 0;
     unsigned framesInWindow_ = 0, completeInWindow_ = 0, packetsInWindow_ = 0;
     bool modelRequested_ = false;
+    TelemetryPlayback channelPlayback_, basePlayback_;
     void onTelemetryFrame(const bb::rmt::TelemetryFrame& f);
     void stepTelemetryStream();
 
