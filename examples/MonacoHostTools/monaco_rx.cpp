@@ -92,6 +92,16 @@ int main(int argc, char** argv) {
     reg.group("wifi").add("ssid", ssid, 32).help("Network name").onChange(announce);
     reg.group("wifi").add("wpaKey", wpaKey, 32).secret().help("Network password").onChange(announce);
     reg.group("status").add("uptimeS", uptimeS).readOnly().help("Seconds since start");
+    // Extended telemetry: a few test channels (8: two packets per frame), and the model
+    TelemetryGroup& tg = TelemetryRegistry::global().group("test");
+    tg.add("sine", TELEM_UNIT_RAD, 0.001f, [] { return sinf(millis() / 1000.0f); })
+      .add("cosine", TELEM_UNIT_RAD, 0.001f, [] { return cosf(millis() / 1000.0f); })
+      .add("uptime_s", TELEM_UNIT_NONE, 0.1f, [] { return millis() / 1000.0f; });
+    TelemetryGroup& mg = TelemetryRegistry::global().group("motors");
+    for(const char* n: {"left_pwm", "right_pwm", "left_cur", "right_cur", "spare"})
+        mg.add(n, TELEM_UNIT_PWM, 1.0f, [] { return 100.0f; });
+    protocol.setDroidType(DROID_TYPE_VIRTUAL);
+    protocol.setModelName("HostRx");
     reg.setStorageFunctions(readParams, writeParams);
     FILE* saved = fopen((storagePrefix + ParameterRegistry::storageKey("telemetry") + ".par").c_str(), "rb");
     if(saved != nullptr) {

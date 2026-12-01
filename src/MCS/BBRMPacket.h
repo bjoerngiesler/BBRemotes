@@ -270,6 +270,15 @@ struct __attribute__ ((packed)) MConfigPacket {
 		// Channel change, two-phase (see Protocol::changeChannel()). Configurators only.
 		CONFIG_SET_CHANNEL              = 16, // ChannelPacket        channel, timeout -> OK, then switch and send COMEALIVE
 		CONFIG_CONFIRM_CHANNEL          = 17, // ChannelPacket        channel -> OK: keep and store it (else fall back on timeout)
+		// Extended telemetry (see BBRTelemetry.h) and the model. Paired nodes may read and subscribe.
+		CONFIG_GET_NUM_TELEM_GROUPS     = 18, // CountPacket          -> number of telemetry groups
+		CONFIG_GET_TELEM_GROUP_NAME     = 19, // ParamGroupNamePacket group -> name
+		CONFIG_GET_NUM_TELEM_CHANNELS   = 20, // ParamCountPacket     group -> count of channels in it
+		CONFIG_GET_TELEM_CHANNEL_NAME   = 21, // ParamNamePacket      group, index -> name
+		CONFIG_GET_TELEM_CHANNEL_INFO   = 22, // TelemInfoPacket      group, index -> unit, scale, position in the frames
+		CONFIG_TELEM_STREAM             = 23, // TelemStreamPacket    rate (0 = stop) -> channels, packets per frame. The
+		                                      //   stream goes to the requester and stops after 5 s unless renewed.
+		CONFIG_GET_MODEL                = 24, // ModelPacket          -> droid type, model name (e.g. of a URDF model)
 		CONFIG_FACTORY_RESET            = 63  // L->R - parameter: MAGIC
 	};
 
@@ -347,6 +356,25 @@ struct __attribute__ ((packed)) MConfigPacket {
 		uint32_t value;                         // ParameterValue::raw
 	};
 
+	struct __attribute__ ((packed)) TelemInfoPacket {
+		uint8_t group;
+		uint8_t index;
+		uint8_t unit;                           // TelemetryUnit
+		float scale;                            // value per integer step
+		uint8_t streamIndex;                    // position of the channel in the frames
+	};
+
+	struct __attribute__ ((packed)) TelemStreamPacket {
+		uint8_t rateHz;                         // request: frames per second, 0 = stop
+		uint8_t channels;                       // reply: channels per frame
+		uint8_t parts;                          // reply: packets per frame
+	};
+
+	struct __attribute__ ((packed)) ModelPacket {
+		uint8_t droidType;                      // DroidType
+		PackedName<PARAM_NAME_BYTES> name;      // model name, 17 chars of [A-Za-z0-9_]; empty: none
+	};
+
 	struct __attribute__ ((packed)) ChannelPacket {
 		uint8_t channel;
 		uint8_t timeoutTenths;                  // SET_CHANNEL: fall back to the old channel after this many 0.1 s
@@ -365,6 +393,9 @@ struct __attribute__ ((packed)) MConfigPacket {
 		ParamValuePacket paramValue;
 		ParamStringPacket paramString;
 		ChannelPacket channel;
+		TelemInfoPacket telemInfo;
+		TelemStreamPacket telemStream;
+		ModelPacket model;
 	} cfgPayload;
 };
 
@@ -394,6 +425,19 @@ inline void mixPacketToAxisMix(const MConfigPacket::MixPacket& mp, InputID& inpu
 	mix.mixType = mp.m;
 }
 
+/*
+	Telemetry frame packets (extended telemetry, see BBRTelemetry.h): MPacket type STATE with the `extended` bit.
+	A frame holds all channels of the sender's telemetry registry, six 16 bit values per packet, in stream order;
+	`parts` packets make a frame (up to 16, i.e. 96 channels).
+*/
+struct __attribute__ ((packed)) MTelemetryPacket {
+	uint16_t timestamp;                         // sender's clock, ms (wraps every 65.5 s)
+	uint8_t frame;                              // frame counter (wraps)
+	uint8_t part  : 4;                          // packet number in the frame
+	uint8_t parts : 4;                          // packets per frame, minus 1 (0..15 -> 1..16)
+	int16_t values[6];                          // channels part*6 .. part*6+5 (unused: 0)
+};
+
 struct __attribute__ ((packed)) MPacket {
 	enum PacketType {
 		PACKET_TYPE_CONTROL  = 0,
@@ -413,13 +457,14 @@ struct __attribute__ ((packed)) MPacket {
 	PacketType type             : 2; // set by transmitter / receiver / whoever creates the packet
 	PacketSource source         : 2; // set by MProtocol::sendPacket() or subclass
 	mutable uint8_t seqnum      : 3; // set by MProtocol::sendPacket() or subclass
-	uint8_t reserved            : 1; 
+	uint8_t extended            : 1; // with type STATE: an extended telemetry packet (MTelemetryPacket)
 
 	union {
 		MControlPacket control;
 		MStatePacket state;
 		MConfigPacket config;
 		MPairingPacket pairing;
+		MTelemetryPacket telemetry;
 	} payload;
 
 	mutable uint8_t crc : 8;
@@ -429,7 +474,7 @@ struct __attribute__ ((packed)) MPacket {
 		type = t;
 		source = s;
 		seqnum = seq%8;
-		reserved = 0;
+		extended = 0;
 	}
 	// Zero everything so reserved bits and unused payload bytes never carry stack garbage onto the wire.
 	MPacket() { memset((void*)this, 0, sizeof(MPacket)); }
@@ -440,6 +485,7 @@ struct __attribute__ ((packed)) MPacket {
 // into the existing union; parameter packets are sized to fill a config payload exactly.
 static_assert(sizeof(MConfigPacket) <= 16, "MConfigPacket must fit into the MPacket payload");
 static_assert(sizeof(MPacket) == 18, "MPacket size is part of the wire format");
+static_assert(sizeof(MTelemetryPacket) == 16, "MTelemetryPacket must fill the MPacket payload");
 
 static const uint8_t MAX_SEQUENCE_NUMBER = 8;
 

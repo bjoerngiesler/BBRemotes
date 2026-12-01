@@ -148,6 +148,21 @@ struct __attribute__ ((packed)) MaxlenString {
     bool operator==(const String& other) const;
 };
 
+//! What kind of node a receiver is (the stationDetail byte of the discovery packet, and the model query): lets
+//! a transmitter pick a fitting display and model when the droid names no model of its own.
+enum DroidType : uint8_t {
+    DROID_TYPE_UNKNOWN          = 0,
+    DROID_TYPE_DIFFERENTIAL     = 1,  //!< R2 type: differential drive, statically stable
+    DROID_TYPE_BALANCING_1AXIS  = 2,  //!< D-O type: differential drive, balancing about one axis
+    DROID_TYPE_BALANCING_2AXIS  = 3,  //!< BB-8 type: balancing about two axes
+    DROID_TYPE_LEGGED_2         = 4,
+    DROID_TYPE_LEGGED_4         = 5,
+    DROID_TYPE_HUMANOID         = 6,
+    DROID_TYPE_VIRTUAL          = 7,  //!< a simulator or supervisor: not a physical droid
+    DROID_TYPE_COUNT
+};
+const char* droidTypeName(uint8_t type);
+
 //! True if `name` is 1..maxLen characters from [A-Za-z0-9_] -- the characters PackedName can hold.
 bool isValidPackedName(const std::string& name, uint8_t maxLen);
 

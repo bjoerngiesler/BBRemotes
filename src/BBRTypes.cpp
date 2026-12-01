@@ -180,6 +180,12 @@ bool bb::rmt::operator<(const NodeAddr& a1, const NodeAddr& a2) {
 }
 
 // Standard CRC-32 (IEEE 802.3, reflected, poly 0xEDB88320). Bitwise to save flash; only used on load/store.
+const char* bb::rmt::droidTypeName(uint8_t type) {
+    static const char* names[] = {"unknown", "differential (R2 type)", "balancing, 1 axis (D-O type)", "balancing, 2 axes (BB-8 type)",
+                                  "2-legged", "4-legged", "humanoid", "virtual (simulator)"};
+    return type < DROID_TYPE_COUNT ? names[type] : "unknown";
+}
+
 bool bb::rmt::isValidPackedName(const std::string& name, uint8_t maxLen) {
     if(name.empty() || name.size() > maxLen) return false;
     for(char c: name) {

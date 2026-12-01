@@ -102,8 +102,39 @@ int main(int argc, char** argv) {
         Serial.printf("TX inverting vel on \"%s\": %s\n", std::string(d.name).c_str(), protocol.sendMixes(d) ? "ok" : "failed");
     }
 
+    // BBR_TELEM=1: query the receiver's model and telemetry channels, subscribe to its stream at 25 Hz
+    static unsigned long frames = 0, completeFrames = 0, badValues = 0;
+    static int sineIndex = -1;
+    bool telem = getenv("BBR_TELEM") != nullptr;
+    unsigned long lastRenew = 0;
+    if(telem) {
+        const NodeDescription& d = protocol.pairedNodes()[0];
+        uint8_t type = 0;
+        std::string model;
+        if(protocol.retrieveModel(d, type, model)) Serial.printf("TX model: \"%s\", type %s\n", model.c_str(), droidTypeName(type));
+        std::vector<RemoteTelemetryChannel> channels;
+        if(protocol.retrieveTelemetryChannels(d, channels)) {
+            Serial.printf("TX telemetry channels: %zu\n", channels.size());
+            for(auto& c: channels) {
+                Serial.printf("  %u %s.%s [%s] x %g\n", c.streamIndex, c.group.c_str(), c.name.c_str(), telemetryUnitName(c.unit), c.scale);
+                if(c.name == "sine") sineIndex = c.streamIndex;
+            }
+        }
+        protocol.setTelemetryFrameCallback([](const NodeAddr&, const TelemetryFrame& f) {
+            frames++;
+            if(f.complete()) completeFrames++;
+            if(sineIndex >= 0 && (size_t)sineIndex < f.raw.size() && (f.raw[sineIndex] < -1000 || f.raw[sineIndex] > 1000)) badValues++;
+        });
+    }
+
     unsigned long sendStart = millis();
     while(seconds <= 0 || millis() - start < seconds * 1000) {
+        if(telem && millis() - lastRenew > 2000) {
+            lastRenew = millis();
+            uint8_t ch = 0, parts = 0;
+            bool ok = protocol.requestTelemetryStream(protocol.pairedNodes()[0], 25, &ch, &parts);
+            if(frames == 0) Serial.printf("TX telemetry stream requested: %s, %d channels in %d packets\n", ok ? "ok" : "failed", ch, parts);
+        }
         float t = (millis() - sendStart) / 1000.0f;
         tx->setAxisValue(verAxis, 0.8f * sinf(t), UNIT_UNITY_CENTERED);
         tx->setAxisValue(horAxis, 0.5f * cosf(t), UNIT_UNITY_CENTERED);
@@ -111,5 +142,9 @@ int main(int argc, char** argv) {
         delay(2);
     }
     Serial.printf("TX done: %lu telemetry packets\n", telemetryPackets);
+    if(telem) {
+        Serial.printf("TX telemetry stream: %lu frames, %lu complete, %lu bad values\n", frames, completeFrames, badValues);
+        if(completeFrames == 0 || badValues > 0) return 4;
+    }
     return telemetryPackets > 0 ? 0 : 2;
 }

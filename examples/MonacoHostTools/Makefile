@@ -63,6 +63,11 @@ check: monaco_rx monaco_tx
 	BBR_UDP_PORT=7732 BBR_INVERT_VEL=1 ./monaco_tx CheckRx 4 > $(BUILD)/tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \
 	grep -hE "paired|RX from|telemetry|done" $(BUILD)/rx.log $(BUILD)/tx.log; \
 	if [ $$tx -eq 0 ] && [ $$rx -eq 0 ]; then echo "check PASSED"; else echo "check FAILED (tx $$tx, rx $$rx)"; exit 1; fi
+	@# Extended telemetry: model and channel list, stream of complete frames with plausible values
+	@rm -f monaco_rx_TelRx_udp_state.bin; BBR_UDP_PORT=7733 ./monaco_rx TelRx 7 > $(BUILD)/rxt.log 2>&1 & rxpid=$$!; \
+	BBR_UDP_PORT=7734 BBR_TELEM=1 ./monaco_tx TelRx 5 > $(BUILD)/txt.log 2>&1; tx=$$?; wait $$rxpid; \
+	grep -hE "TX model|telemetry channels|telemetry stream|Telemetry stream" $(BUILD)/txt.log $(BUILD)/rxt.log; \
+	if [ $$tx -eq 0 ]; then echo "telemetry check PASSED"; else echo "telemetry check FAILED (tx $$tx)"; exit 1; fi
 	@# Pairing and the changed mix survive a restart: a receiver started again accepts the same transmitter
 	@# without pairing, with vel still inverted
 	@BBR_UDP_PORT=7731 ./monaco_rx CheckRx 4 > $(BUILD)/rx2.log 2>&1 & rxpid=$$!; \

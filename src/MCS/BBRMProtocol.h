@@ -109,6 +109,10 @@ public:
     using Protocol::sendMixes;
     virtual bool sendMixes(const NodeDescription& descr) override;
 
+    virtual bool retrieveTelemetryChannels(const NodeDescription& node, std::vector<RemoteTelemetryChannel>& channels) override;
+    virtual bool retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) override;
+    virtual bool requestTelemetryStream(const NodeDescription& node, uint8_t rateHz, uint8_t* channels = nullptr, uint8_t* parts = nullptr) override;
+
 
 protected:
     bool isPairedAsConfigurator(const NodeAddr& addr);
@@ -133,6 +137,20 @@ protected:
     MPacket makeComealivePacket();
     //! Answers a parameter request (server side). Returns false for an ERROR reply.
     bool handleParameterRequest(const NodeAddr& addr, MConfigPacket& packet);
+
+    // Extended telemetry: streams this node sends (one per subscriber), frames being received
+    bool handleTelemetryRequest(const NodeAddr& addr, MConfigPacket& packet);
+    void stepTelemetryStreams();
+    bool incomingTelemetryPacket(const NodeAddr& addr, const MTelemetryPacket& packet);
+    struct TelemetryStream {
+        NodeAddr addr;
+        uint8_t rateHz = 0;
+        uint8_t frame = 0;
+        unsigned long leaseUntil = 0, lastFrameMS = 0;
+    };
+    std::vector<TelemetryStream> telemStreams_;
+    struct TelemetryAssembly { TelemetryFrame frame; bool active = false; };
+    std::map<NodeAddr, TelemetryAssembly> telemAssembly_;
     bool handleStringRequest(const NodeAddr& addr, MConfigPacket& packet, ParameterGroup& g, Parameter& p);
     //! Reads a string parameter of another node chunk by chunk, checking that it didn't change in between.
     bool readRemoteString(const NodeAddr& addr, uint8_t group, uint8_t index, std::string& value);

@@ -13,6 +13,7 @@
 #include "BBRTypes.h"
 #include "BBRProtocolDescription.h"
 #include "BBRParameters.h"
+#include "BBRTelemetry.h"
 
 namespace bb {
 namespace rmt {
@@ -235,6 +236,34 @@ public:
      * @}
      */
 
+    /**
+     * \defgroup extended_telemetry Extended telemetry and model (see BBRTelemetry.h)
+     * @{
+     *
+     * Serving: this node's channels come from a TelemetryRegistry (default: TelemetryRegistry::global()); paired
+     * nodes can query them and subscribe to a stream, which the protocol sends from step(). The model -- droid
+     * type and a model name, e.g. of a URDF model the display should use -- is answered from setDroidType() /
+     * setModelName(). The droid type also goes out in discovery (the stationDetail byte).
+     * Using: retrieve another node's channels and model, request its stream, receive the frames in a callback.
+     * Not every protocol supports this (Monaco does).
+     */
+    void setTelemetryRegistry(TelemetryRegistry* registry) { telemetryRegistry_ = registry; }
+    TelemetryRegistry* telemetryRegistry() { return telemetryRegistry_; }
+    void setDroidType(uint8_t type) { stationDetail_ = type; }   //!< DroidType
+    uint8_t droidType() const { return stationDetail_; }
+    void setModelName(const std::string& name) { modelName_ = name; } //!< up to 17 chars of [A-Za-z0-9_]
+    const std::string& modelName() const { return modelName_; }
+    //! The droid type a node announced in discovery (DROID_TYPE_UNKNOWN if not discovered in this session)
+    uint8_t discoveredDroidType(const NodeAddr& addr) const { auto it = discoveredTypes_.find(addr); return it == discoveredTypes_.end() ? 0 : it->second; }
+    virtual bool retrieveTelemetryChannels(const NodeDescription& node, std::vector<RemoteTelemetryChannel>& channels) { return false; }
+    virtual bool retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) { return false; }
+    //! Start (rate > 0, frames per second) or stop (0) a node's stream. The stream stops after 5 s unless this is
+    //! repeated -- renew it every second or two. `channels` / `parts`: what the node will send per frame.
+    virtual bool requestTelemetryStream(const NodeDescription& node, uint8_t rateHz, uint8_t* channels = nullptr, uint8_t* parts = nullptr) { return false; }
+    //! Called for each frame received (also incomplete ones, when the next frame starts; see TelemetryFrame).
+    void setTelemetryFrameCallback(std::function<void(const NodeAddr&, const TelemetryFrame&)> cb) { telemFrameCB_ = cb; }
+    /** @} */
+
     //! Register a watchdog to be called if communication has timed out.
     virtual void setCommTimeoutWatchdog(float seconds, std::function<void(Protocol*,float)> commTimeoutWD);
 
@@ -289,6 +318,9 @@ public:
     //! Measure all channels. Blocks for a few seconds; the link is interrupted meanwhile.
     virtual bool measureSpectrum(SpectrumMeasurement& result) { return false; }
     virtual bool supportsChannelChange() { return false; }
+    //! Whether this transport carries extended telemetry streams (see BBRTelemetry.h). Weak links (XBee) don't:
+    //! a node on one refuses stream requests and sends base telemetry only.
+    virtual bool supportsExtendedTelemetry() { return true; }
     //! The channel the radio is on now (0 if not applicable).
     virtual uint8_t currentChannel() { return 0; }
     virtual std::vector<uint8_t> availableChannels() { return std::vector<uint8_t>(); }
@@ -335,6 +367,10 @@ protected:
     std::map<NodeAddr,MixManager> mixManagers_;
     std::map<NodeAddr,std::vector<RemoteParameterGroup>> remoteParameters_;
     ParameterRegistry* parameterRegistry_ = &ParameterRegistry::global();
+    TelemetryRegistry* telemetryRegistry_ = &TelemetryRegistry::global();
+    std::string modelName_;
+    std::map<NodeAddr, uint8_t> discoveredTypes_;
+    std::function<void(const NodeAddr&, const TelemetryFrame&)> telemFrameCB_;
     std::vector<std::function<void(Protocol*)>> destroyCBs_;
     std::function<void(Protocol*,const NodeDescription&)> pairingCB_;
     std::function<void(Protocol*,const NodeDescription&)> unpairingCB_;

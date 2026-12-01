@@ -148,6 +148,7 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 	case MPacket::PACKET_TYPE_STATE:
 		//printf("Incoming state packet from %s\n", addr.toString().c_str());
 		//return ((MReceiver*)receiver_)->incomingStatePacket(addr, packet.source, packet.seqnum, packet.payload.state);
+		if(packet.extended) return incomingTelemetryPacket(addr, packet.payload.telemetry);
 		return incomingStatePacket(addr, packet.source, packet.seqnum, packet.payload.state);
 		break;
 
@@ -185,6 +186,11 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 bool MProtocol::incomingConfigPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, MConfigPacket& packet) {
 	if(packet.type == MConfigPacket::CONFIG_SET_CHANNEL || packet.type == MConfigPacket::CONFIG_CONFIRM_CHANNEL) {
 		return handleChannelRequest(addr, packet);
+	}
+
+	// Extended telemetry and model: anyone paired (checked in the handler).
+	if(packet.type >= MConfigPacket::CONFIG_GET_NUM_TELEM_GROUPS && packet.type <= MConfigPacket::CONFIG_GET_MODEL) {
+		return handleTelemetryRequest(addr, packet);
 	}
 
 	// Parameters: anyone paired may read, only configurators may set or save (checked in the handler).
@@ -781,6 +787,7 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 					descr.isReceiver ? "yes" : "no",
 					descr.isTransmitter ? "yes" : "no");
 		discoveredNodes_.push_back(descr);
+		discoveredTypes_[addr] = packet.pairingPayload.discovery.stationDetail;   // the droid type (DroidType)
 		return true;
 	}
 
@@ -1193,6 +1200,7 @@ bool MProtocol::step() {
 	if(sentComealive_ == false && !isForwarding()) { // a bridge isn't a node of its own
 		sendComealive();
 	}
+	if(!telemStreams_.empty() && !isForwarding()) stepTelemetryStreams();
 
     return Protocol::step();
 }
@@ -1284,4 +1292,230 @@ void MProtocol::sendComealive() {
 void MProtocol::sendComealiveNow() {
 	MPacket packet = makeComealivePacket();
 	sendBroadcastPacket(packet);
+}
+
+// ------------------------------------------------------------------------------------------------
+// Extended telemetry (see BBRTelemetry.h)
+// ------------------------------------------------------------------------------------------------
+
+static const unsigned long TELEM_LEASE_MS = 5000;   // a stream stops unless renewed within this time
+
+bool MProtocol::handleTelemetryRequest(const NodeAddr& addr, MConfigPacket& packet) {
+	if(!isPaired(addr)) {
+		printf("Rejecting telemetry request from %s: not paired\n", addr.toString().c_str());
+		return false;
+	}
+	if(packet.type == MConfigPacket::CONFIG_GET_MODEL) {
+		packet.cfgPayload.model.droidType = stationDetail_;
+		packet.cfgPayload.model.name = modelName_;
+		return true;
+	}
+	TelemetryRegistry* reg = telemetryRegistry_;
+	if(reg == nullptr) return false;
+
+	switch(packet.type) {
+	case MConfigPacket::CONFIG_GET_NUM_TELEM_GROUPS:
+		packet.cfgPayload.count.count = reg->numGroups();
+		return true;
+
+	case MConfigPacket::CONFIG_GET_TELEM_GROUP_NAME: {
+		TelemetryGroup* g = reg->groupAt(packet.cfgPayload.paramGroupName.group);
+		if(g == nullptr) return false;
+		packet.cfgPayload.paramGroupName.name = g->name();
+		return true;
+	}
+
+	case MConfigPacket::CONFIG_GET_NUM_TELEM_CHANNELS: {
+		TelemetryGroup* g = reg->groupAt(packet.cfgPayload.paramCount.group);
+		if(g == nullptr) return false;
+		packet.cfgPayload.paramCount.count = g->numChannels();
+		return true;
+	}
+
+	case MConfigPacket::CONFIG_GET_TELEM_CHANNEL_NAME: {
+		TelemetryGroup* g = reg->groupAt(packet.cfgPayload.paramName.group);
+		TelemetryChannel* c = g ? g->channelAt(packet.cfgPayload.paramName.index) : nullptr;
+		if(c == nullptr) return false;
+		packet.cfgPayload.paramName.name = c->name();
+		return true;
+	}
+
+	case MConfigPacket::CONFIG_GET_TELEM_CHANNEL_INFO: {
+		MConfigPacket::TelemInfoPacket& i = packet.cfgPayload.telemInfo;
+		TelemetryGroup* g = reg->groupAt(i.group);
+		TelemetryChannel* c = g ? g->channelAt(i.index) : nullptr;
+		int si = reg->streamIndex(i.group, i.index);
+		if(c == nullptr || si < 0) return false;
+		i.unit = c->unit();
+		i.scale = c->scale();
+		i.streamIndex = si > 255 ? 255 : si;
+		return true;
+	}
+
+	case MConfigPacket::CONFIG_TELEM_STREAM: {
+		MConfigPacket::TelemStreamPacket& sp = packet.cfgPayload.telemStream;
+		if(sp.rateHz != 0 && !supportsExtendedTelemetry()) {
+			printf("Refusing telemetry stream to %s: not on this transport\n", addr.toString().c_str());
+			return false;
+		}
+		unsigned n = reg->numChannels();
+		if(n > 96) n = 96;   // 16 packets of 6 values
+		sp.channels = n;
+		sp.parts = (n + 5) / 6;
+		for(size_t i=0; i<telemStreams_.size(); i++) {
+			if(telemStreams_[i].addr == addr) {
+				if(sp.rateHz == 0) { telemStreams_.erase(telemStreams_.begin() + i); return true; }
+				telemStreams_[i].rateHz = sp.rateHz;
+				telemStreams_[i].leaseUntil = millis() + TELEM_LEASE_MS;
+				return true;
+			}
+		}
+		if(sp.rateHz == 0) return true;
+		if(n == 0 || telemStreams_.size() >= 4) return false;
+		TelemetryStream s;
+		s.addr = addr;
+		s.rateHz = sp.rateHz;
+		s.leaseUntil = millis() + TELEM_LEASE_MS;
+		telemStreams_.push_back(s);
+		printf("Telemetry stream to %s: %d channels, %d packets per frame, %d Hz\n", addr.toString().c_str(), n, sp.parts, sp.rateHz);
+		return true;
+	}
+
+	default:
+		return false;
+	}
+}
+
+void MProtocol::stepTelemetryStreams() {
+	TelemetryRegistry* reg = telemetryRegistry_;
+	unsigned long now = millis();
+	for(size_t i=0; i<telemStreams_.size(); i++) {
+		TelemetryStream& s = telemStreams_[i];
+		if((long)(now - s.leaseUntil) > 0 || reg == nullptr) {
+			printf("Telemetry stream to %s ended (not renewed)\n", s.addr.toString().c_str());
+			telemStreams_.erase(telemStreams_.begin() + i);
+			i--;
+			continue;
+		}
+		unsigned long interval = 1000 / s.rateHz;
+		if(s.lastFrameMS != 0 && now - s.lastFrameMS < interval) continue;
+		// keep the rate exact on average, but don't try to catch up after a stall
+		s.lastFrameMS = (s.lastFrameMS != 0 && now - s.lastFrameMS < 2 * interval) ? s.lastFrameMS + interval : now;
+
+		unsigned n = reg->numChannels();
+		if(n > 96) n = 96;
+		uint8_t parts = (n + 5) / 6;
+		for(uint8_t p=0; p<parts; p++) {
+			MPacket packet;
+			packet.type = MPacket::PACKET_TYPE_STATE;
+			packet.extended = 1;
+			packet.source = source_;
+			MTelemetryPacket& t = packet.payload.telemetry;
+			t.timestamp = uint16_t(now & 0xffff);
+			t.frame = s.frame;
+			t.part = p;
+			t.parts = parts - 1;
+			for(uint8_t v=0; v<6; v++) {
+				TelemetryChannel* c = (p * 6 + v < n) ? reg->channelInStream(p * 6 + v) : nullptr;
+				t.values[v] = c ? c->encoded() : 0;
+			}
+			sendPacket(s.addr, packet);
+		}
+		s.frame++;
+	}
+}
+
+bool MProtocol::incomingTelemetryPacket(const NodeAddr& addr, const MTelemetryPacket& t) {
+	if(!isPaired(addr)) return false;
+	TelemetryAssembly& a = telemAssembly_[addr];
+	uint8_t parts = t.parts + 1;
+	// a new frame: hand on the previous one if it wasn't complete (complete ones went out right away)
+	if(a.active && (a.frame.frame != t.frame || a.frame.parts != parts)) {
+		if(telemFrameCB_) telemFrameCB_(addr, a.frame);
+		a.active = false;
+	}
+	if(!a.active) {
+		if(a.frame.frame == t.frame && a.frame.parts == parts && a.frame.receivedParts != 0 && a.frame.complete()) return true; // late duplicate
+		a.frame = TelemetryFrame();
+		a.frame.timestamp = t.timestamp;
+		a.frame.frame = t.frame;
+		a.frame.parts = parts;
+		a.frame.raw.assign(parts * 6, 0);
+		a.active = true;
+	}
+	if(t.part >= parts) return false;
+	for(uint8_t v=0; v<6; v++) a.frame.raw[t.part * 6 + v] = t.values[v];
+	a.frame.receivedParts |= (1u << t.part);
+	if(a.frame.complete()) {
+		if(telemFrameCB_) telemFrameCB_(addr, a.frame);
+		a.active = false;   // the frame stays in a.frame, to recognise late duplicates
+	}
+	return true;
+}
+
+bool MProtocol::retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) {
+	MConfigPacket req = {}, rep = {};
+	req.type = MConfigPacket::CONFIG_GET_MODEL;
+	if(!configRequest(node.addr, req, [](const MConfigPacket&) { return true; }, rep)) return false;
+	droidType = rep.cfgPayload.model.droidType;
+	modelName = rep.cfgPayload.model.name;
+	return true;
+}
+
+bool MProtocol::requestTelemetryStream(const NodeDescription& node, uint8_t rateHz, uint8_t* channels, uint8_t* parts) {
+	MConfigPacket req = {}, rep = {};
+	req.type = MConfigPacket::CONFIG_TELEM_STREAM;
+	req.cfgPayload.telemStream.rateHz = rateHz;
+	if(!configRequest(node.addr, req, [](const MConfigPacket&) { return true; }, rep)) return false;
+	if(channels) *channels = rep.cfgPayload.telemStream.channels;
+	if(parts) *parts = rep.cfgPayload.telemStream.parts;
+	return true;
+}
+
+bool MProtocol::retrieveTelemetryChannels(const NodeDescription& node, std::vector<RemoteTelemetryChannel>& channels) {
+	const NodeAddr& addr = node.addr;
+	MConfigPacket req = {}, rep = {};
+	std::vector<RemoteTelemetryChannel> result;
+
+	req.type = MConfigPacket::CONFIG_GET_NUM_TELEM_GROUPS;
+	if(!configRequest(addr, req, [](const MConfigPacket&) { return true; }, rep)) return false;
+	uint8_t numGroups = rep.cfgPayload.count.count;
+
+	for(uint8_t g=0; g<numGroups; g++) {
+		req = {};
+		req.type = MConfigPacket::CONFIG_GET_TELEM_GROUP_NAME;
+		req.cfgPayload.paramGroupName.group = g;
+		if(!configRequest(addr, req, [g](const MConfigPacket& c) { return c.cfgPayload.paramGroupName.group == g; }, rep)) return false;
+		std::string groupName = rep.cfgPayload.paramGroupName.name;
+
+		req = {};
+		req.type = MConfigPacket::CONFIG_GET_NUM_TELEM_CHANNELS;
+		req.cfgPayload.paramCount.group = g;
+		if(!configRequest(addr, req, [g](const MConfigPacket& c) { return c.cfgPayload.paramCount.group == g; }, rep)) return false;
+		uint8_t num = rep.cfgPayload.paramCount.count;
+
+		for(uint8_t i=0; i<num; i++) {
+			RemoteTelemetryChannel c;
+			c.group = groupName;
+			auto same = [g, i](uint8_t rg, uint8_t ri) { return rg == g && ri == i; };
+			req = {};
+			req.type = MConfigPacket::CONFIG_GET_TELEM_CHANNEL_NAME;
+			req.cfgPayload.paramName.group = g;
+			req.cfgPayload.paramName.index = i;
+			if(!configRequest(addr, req, [same](const MConfigPacket& p) { return same(p.cfgPayload.paramName.group, p.cfgPayload.paramName.index); }, rep)) return false;
+			c.name = rep.cfgPayload.paramName.name;
+
+			req = {};
+			req.type = MConfigPacket::CONFIG_GET_TELEM_CHANNEL_INFO;
+			req.cfgPayload.telemInfo.group = g;
+			req.cfgPayload.telemInfo.index = i;
+			if(!configRequest(addr, req, [same](const MConfigPacket& p) { return same(p.cfgPayload.telemInfo.group, p.cfgPayload.telemInfo.index); }, rep)) return false;
+			c.unit = (TelemetryUnit)rep.cfgPayload.telemInfo.unit;
+			c.scale = rep.cfgPayload.telemInfo.scale;
+			c.streamIndex = rep.cfgPayload.telemInfo.streamIndex;
+			result.push_back(c);
+		}
+	}
+	channels = result;
+	return true;
 }
