@@ -77,11 +77,15 @@ private:
         std::vector<float> v;        // xyz
         std::vector<uint32_t> idx;   // triangles
         float r, g, b;
+        std::vector<float> n;        // per vertex: normal, averaged over the faces around it (see smoothNormals())
         int link = -1;               // URDF: the link it belongs to, and the visual's origin in it (R row-major, t)
         float vis[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
     };
     void render(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const Pose* pose);
-    struct Tri { float depth; ImVec2 a, b, c; ImU32 col; };
+    //! Merges vertices at the same position (STL stores every triangle separately) and computes per-vertex
+    //! normals, so the renderer can shade smoothly; called by every loader.
+    static void smoothNormals(Part& p);
+    struct Tri { float depth; ImVec2 a, b, c; ImU32 ca, cb, cc; };   // a colour per corner: smooth shading
     std::vector<Part> parts_;
     bool articulated_ = false;       // parts named head/wheelL/... move with the pose (built-in D-O only)
     float headPivot_[3] = {0, 0, 0};

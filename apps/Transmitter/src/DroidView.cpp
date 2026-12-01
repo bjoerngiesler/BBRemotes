@@ -129,6 +129,7 @@ bool DroidView::loadDO() {
         parts_.push_back(std::move(t));
     }
     articulated_ = true; urdfMode_ = false;
+    for(Part& p: parts_) smoothNormals(p);
     return !parts_.empty();
 #endif
 }
@@ -220,6 +221,7 @@ void DroidView::loadSimpleDO() {
     box(part("head", 0.55f, 0.57f, 0.60f), -0.03f, -0.026f, RY * 0.9f, RY + 0.06f, -0.002f, 0.002f);
     headPivot_[0] = 0; headPivot_[1] = 0.215f; headPivot_[2] = 0;
     articulated_ = true; urdfMode_ = false;
+    for(Part& p: parts_) smoothNormals(p);
 }
 
 // ---- model files ----
@@ -384,6 +386,7 @@ bool DroidView::loadFile(const std::string& path, bool zUp, int quarterTurns, st
         parts.push_back(std::move(p));
     }
     parts_ = std::move(parts);
+    for(Part& p: parts_) smoothNormals(p);
     articulated_ = false; urdfMode_ = false;
     return true;
 }
@@ -513,6 +516,7 @@ bool DroidView::loadURDF(const std::string& path, std::string& error) {
     }
     if(tris > 400000) { error = "The model has " + std::to_string(tris) + " triangles; reduce it to 400,000 or fewer"; return false; }
     parts_ = std::move(parts);
+    for(Part& p: parts_) smoothNormals(p);
     urdf_ = std::move(m);
     urdfMode_ = true;
     articulated_ = false;
@@ -562,6 +566,33 @@ void DroidView::drawURDF(ImDrawList* dl, ImVec2 center, float focal, const Camer
     render(dl, center, focal, cam, nullptr);
 }
 
+void DroidView::smoothNormals(Part& p) {
+    // merge vertices at the same position (to 1 micrometre)
+    std::unordered_map<uint64_t, uint32_t> at;
+    std::vector<float> v;
+    std::vector<uint32_t> remap(p.v.size() / 3);
+    for(size_t i = 0; i < p.v.size() / 3; i++) {
+        auto q = [&](int k) { return uint64_t(int64_t(llroundf(p.v[3 * i + k] * 1e6f)) & 0x1fffff); };
+        uint64_t key = q(0) | (q(1) << 21) | (q(2) << 42);
+        auto it = at.find(key);
+        if(it == at.end()) { it = at.emplace(key, uint32_t(v.size() / 3)).first; v.insert(v.end(), {p.v[3 * i], p.v[3 * i + 1], p.v[3 * i + 2]}); }
+        remap[i] = it->second;
+    }
+    for(uint32_t& i: p.idx) i = remap[i];
+    p.v = std::move(v);
+    // area-weighted face normals, summed per vertex (orientation: faces of a closed CAD surface agree, mostly)
+    p.n.assign(p.v.size(), 0.0f);
+    auto V = [&](uint32_t i) { return V3{p.v[3 * i], p.v[3 * i + 1], p.v[3 * i + 2]}; };
+    for(size_t t = 0; t + 2 < p.idx.size(); t += 3) {
+        V3 n = cross(V(p.idx[t + 1]) - V(p.idx[t]), V(p.idx[t + 2]) - V(p.idx[t]));
+        for(int k = 0; k < 3; k++) { uint32_t i = p.idx[t + k]; p.n[3 * i] += n.x; p.n[3 * i + 1] += n.y; p.n[3 * i + 2] += n.z; }
+    }
+    for(size_t i = 0; i < p.n.size(); i += 3) {
+        V3 n = normalize(V3{p.n[i], p.n[i + 1], p.n[i + 2]});
+        p.n[i] = n.x; p.n[i + 1] = n.y; p.n[i + 2] = n.z;
+    }
+}
+
 // The triangle pipeline: per part a rotation and offset into the view frame -- from the pose (built-in D-O), or from
 // the URDF link transforms (pose == nullptr) -- then shading, depth sort, drawing.
 void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const Pose* posePtr) {
@@ -607,14 +638,27 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
             scratch_[3 * i] = w.x; scratch_[3 * i + 1] = w.y; scratch_[3 * i + 2] = w.z;
         }
         auto W = [&](uint32_t i) { return V3{scratch_[3 * i], scratch_[3 * i + 1], scratch_[3 * i + 2]}; };
+        bool smooth = p.n.size() == p.v.size();
+        const float CREASE = 0.766f;   // cos 40 deg: where the surface bends more, the corner keeps the face's normal
+        auto colour = [&](float shade) { return IM_COL32((int)(255 * p.r * shade), (int)(255 * p.g * shade), (int)(255 * p.b * shade), 255); };
         for(size_t t = 0; t + 2 < p.idx.size(); t += 3) {
             V3 a = W(p.idx[t]), b = W(p.idx[t + 1]), c = W(p.idx[t + 2]);
             // Two-sided: the CAD export's winding isn't consistent everywhere, and the depth sort handles hidden
             // faces anyway. The normal is turned towards the viewer for the shading.
-            V3 n = cross(b - a, c - a);
-            if(dot(n, eye - a) < 0) n = n * -1.0f;
-            n = normalize(n);
+            V3 nf = normalize(cross(b - a, c - a));
+            float flip = dot(nf, eye - a) < 0 ? -1.0f : 1.0f;
+            V3 n = nf * flip;
             float shade = 0.38f + 0.62f * std::max(0.0f, dot(n, light));
+            float sh[3] = {shade, shade, shade};
+            if(smooth) {
+                // per corner: the vertex normal (rotated with the part), unless the surface bends sharply there
+                for(int k = 0; k < 3; k++) {
+                    uint32_t i = p.idx[t + k];
+                    V3 nv = full * V3{p.n[3 * i], p.n[3 * i + 1], p.n[3 * i + 2]};
+                    if(dot(nv, nf) < CREASE) continue;
+                    sh[k] = 0.38f + 0.62f * std::max(0.0f, dot(nv * flip, light));
+                }
+            }
             V3 ra = a - eye, rb = b - eye, rc = c - eye;
             float za = dot(ra, fwd), zb = dot(rb, fwd), zc = dot(rc, fwd);
             if(za < 0.05f || zb < 0.05f || zc < 0.05f) continue; // behind the camera
@@ -622,7 +666,7 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
             Tri tri;
             tri.depth = za + zb + zc;
             tri.a = proj(ra, za); tri.b = proj(rb, zb); tri.c = proj(rc, zc);
-            tri.col = IM_COL32((int)(255 * p.r * shade), (int)(255 * p.g * shade), (int)(255 * p.b * shade), 255);
+            tri.ca = colour(sh[0]); tri.cb = colour(sh[1]); tri.cc = colour(sh[2]);
             tris_.push_back(tri);
         }
     }
@@ -631,6 +675,15 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
     // Anti-aliased fill would add a fringe to every one of these small triangles: off for the model.
     ImDrawListFlags saved = dl->Flags;
     dl->Flags &= ~ImDrawListFlags_AntiAliasedFill;
-    for(const Tri& t: tris_) dl->AddTriangleFilled(t.a, t.b, t.c, t.col);
+    // one batch, a colour per corner (Gouraud shading)
+    if(!tris_.empty()) {
+        ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+        dl->PrimReserve(int(tris_.size() * 3), int(tris_.size() * 3));
+        for(const Tri& t: tris_) {
+            ImDrawIdx i0 = (ImDrawIdx)dl->_VtxCurrentIdx;
+            dl->PrimWriteIdx(i0); dl->PrimWriteIdx(i0 + 1); dl->PrimWriteIdx(i0 + 2);
+            dl->PrimWriteVtx(t.a, uv, t.ca); dl->PrimWriteVtx(t.b, uv, t.cb); dl->PrimWriteVtx(t.c, uv, t.cc);
+        }
+    }
     dl->Flags = saved;
 }

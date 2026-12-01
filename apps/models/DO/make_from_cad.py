@@ -29,6 +29,9 @@ WHEEL_R = 115.5
 NECK_UPPER = (CX, -54.8, 157.0)  # the neck's upper horizontal axis (headbox pivot)
 HEAD_PIVOT = (CX, -57.1, 185.0)  # the head's 3 DOF rotation centre, in the servo stack
 NOSE_Y = -160.0                  # head triangles forward of this (y below) are the green nose
+# antenna.stl is the top left one of the three on the back plate; the top right one is its mirror image, the third
+# sits at the bottom in the middle, parallel to the others (from the side and back views)
+ANTENNA_LOW = (20.5, -76.3)      # the bottom one: this much further back (y) and lower (z) than the top ones
 
 def load(path):
     d = np.fromfile(path, dtype=np.uint8)
@@ -124,7 +127,11 @@ def main():
     nose, body = clip(S("head.stl"), 1, NOSE_Y)                    # the nose: forward of the plane y = NOSE_Y
     meshes["head_body"] = simplify(to_urdf(body, HEAD_PIVOT), 26000)
     meshes["head_nose"] = simplify(to_urdf(nose, HEAD_PIVOT), 4000)
-    meshes["antenna"] = simplify(to_urdf(S("antenna.stl"), HEAD_PIVOT), 1500)
+    ant = S("antenna.stl")
+    right = ant.copy(); right[..., 0] = 2 * CX - right[..., 0]
+    low = ant.copy(); low[..., 0] += CX - (ant[..., 0].min() + ant[..., 0].max()) / 2
+    low[..., 1] += ANTENNA_LOW[0]; low[..., 2] += ANTENNA_LOW[1]
+    meshes["antenna"] = simplify(to_urdf(np.concatenate([ant, right, low]), HEAD_PIVOT), 4500)
     total = 0
     for name, t in meshes.items():
         write_stl(os.path.join(out, name + ".stl"), t)
