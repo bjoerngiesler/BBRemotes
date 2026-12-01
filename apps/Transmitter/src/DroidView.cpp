@@ -533,8 +533,8 @@ void DroidView::drawURDF(ImDrawList* dl, ImVec2 center, float focal, const Camer
         for(const UrdfJoint& j: urdf_.joints) {
             int pi = urdf_.linkIndex(j.parent), ci = urdf_.linkIndex(j.child);
             if(done[ci] || !done[pi]) continue;
-            auto it = joints.find(j.name);
-            float q = it == joints.end() ? 0.0f : it->second;
+            auto value = [&](const std::string& n) { auto it = joints.find(n); return it == joints.end() ? 0.0f : it->second; };
+            float q = j.mimic.empty() ? value(j.name) : value(j.mimic) * j.mimicMultiplier + j.mimicOffset;
             M3 Ro = rpyMatrix(j.rpy);
             V3 to = {j.xyz[0], j.xyz[1], j.xyz[2]};
             M3 Rj = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};

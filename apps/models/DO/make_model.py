@@ -17,13 +17,17 @@ bbr:source bindings need no sign changes. Kinematic tree:
       base_pitch          revolute    chassis pitch = IMU pitch, about the axle (at wheel radius height)
         chassis
           wheel_l, wheel_r   continuous  wheel angle relative to the chassis (what the encoders measure)
-          neck               revolute    neck relative to the chassis
-            head_heading, head_roll, head_pitch   revolute   the head servos
+          neck               revolute    neck relative to the chassis, about the axle; shaft on the left side
+            headbox          revolute    about the neck's upper axis; mimics -neck (parallel linkage: stays
+                                         parallel to the chassis)
+              head_heading, head_roll, head_pitch   revolute   the head: one 3 DOF rotation on the headbox
 """
 import math, os, struct
 
 R_WHEEL = 0.126         # m, as in the simulation
-HEAD_PIVOT = 0.215      # m above the axle
+NECK_UPPER = 0.157      # m above the axle: the neck's upper horizontal axis, where the headbox pivots
+NECK_SIDE = 0.075       # m to the left: where the neck's shaft comes out (beside the left wheel)
+HEAD_PIVOT = 0.028      # m above the neck's upper axis: the head's 3 DOF rotation centre on the headbox
 
 def write_stl(name, tris):
     with open(name, "wb") as f:
@@ -140,7 +144,14 @@ write_stl("wheel.stl", cylinder_y(0.118, 0.004, 0.050, caps=False) + disc_y(0.0,
 write_stl("wheel_marks.stl", sum((disc_y(0.0, 0.110, 0.050, a, b, n=6) for a, b in marks), []))
 write_stl("tyre.stl", cylinder_y(R_WHEEL, 0.033, 0.067, caps=False))
 write_stl("chassis.stl", box(-0.035, 0.035, -0.03, 0.03, -0.095, 0.01))
-write_stl("neck.stl", box(-0.012, 0.012, -0.012, 0.012, 0.03, HEAD_PIVOT - 0.01))
+# neck: a stub along the axle from the chassis centre out to the left, the shaft up on the left side, and the upper
+# joint housing (the neck pivots about the axle; the headbox about the upper axis)
+write_stl("neck.stl", box(-0.012, 0.012, 0.0, NECK_SIDE + 0.012, -0.012, 0.012) +
+                      box(-0.008, 0.008, NECK_SIDE - 0.008, NECK_SIDE + 0.008, 0.0, NECK_UPPER) +
+                      box(-0.014, 0.014, NECK_SIDE - 0.012, NECK_SIDE + 0.014, NECK_UPPER - 0.014, NECK_UPPER + 0.014))
+# headbox: a bar across, from the neck's upper joint on the left over to the right, carrying the head (in the
+# headbox frame: origin on the neck's upper axis)
+write_stl("headbox.stl", box(-0.045, 0.035, -0.065, NECK_SIDE - 0.014, -0.012, 0.016))
 # D-O's head: a cone lying forward (wide end at the back, where the neck holds it; the eye in the narrow front end),
 # a green stripe around it, a dark ring with the black eye at the front, two antennas at the back
 HZ = 0.035                                       # cone axis above the head pivot
@@ -172,10 +183,11 @@ def link(name, visuals="", inertial=None):
         s += f'    <inertial><origin xyz="{xyz}"/><mass value="{m}"/><inertia ixx="{ixx}" iyy="{iyy}" izz="{izz}" ixy="0" ixz="0" iyz="0"/></inertial>\n'
     return s + "  </link>\n"
 
-def joint(name, jtype, parent, child, sources, xyz="0 0 0", axis="0 0 1", limit=None):
+def joint(name, jtype, parent, child, sources, xyz="0 0 0", axis="0 0 1", limit=None, mimic=None):
     s = f'  <joint name="{name}" type="{jtype}">\n    <parent link="{parent}"/><child link="{child}"/>\n    <origin xyz="{xyz}" rpy="0 0 0"/>'
     if jtype != "fixed": s += f'<axis xyz="{axis}"/>'
     if limit: s += f'<limit lower="{limit[0]}" upper="{limit[1]}" effort="10" velocity="10"/>'
+    if mimic: s += f'<mimic joint="{mimic[0]}" multiplier="{mimic[1]}" offset="0"/>'
     s += "\n" + "".join(f"    <bbr:source {src}/>\n" for src in sources)
     return s + "  </joint>\n"
 
@@ -208,8 +220,11 @@ for side, y, rpy in (("l", 1, "0 0 0"), ("r", -1, f"0 0 {math.pi:.6f}")):
                   axis="0 1 0")
 urdf += link("neck", visual("neck.stl", GREY))
 urdf += joint("neck", "revolute", "chassis", "neck", ['telemetry="body.neck_rel"'], axis="0 1 0", limit=(-0.8, 0.8))
+# the second shaft makes a parallel linkage: the headbox stays parallel to the chassis
+urdf += link("headbox", visual("headbox.stl", GREY))
+urdf += joint("headbox", "revolute", "neck", "headbox", [], xyz=f"0 0 {NECK_UPPER}", axis="0 1 0", limit=(-0.8, 0.8), mimic=("neck", -1))
 urdf += link("head_heading_link") + link("head_roll_link")
-urdf += joint("head_heading", "revolute", "neck", "head_heading_link", ['telemetry="head.heading"'], xyz=f"0 0 {HEAD_PIVOT}", axis="0 0 1", limit=(-3.14, 3.14))
+urdf += joint("head_heading", "revolute", "headbox", "head_heading_link", ['telemetry="head.heading"'], xyz=f"0 0 {HEAD_PIVOT}", axis="0 0 1", limit=(-3.14, 3.14))
 urdf += joint("head_roll", "revolute", "head_heading_link", "head_roll_link", ['telemetry="head.roll"'], axis="1 0 0", limit=(-0.8, 0.8))
 head = (visual("head_shell.stl", CREAM) + visual("head_stripe.stl", ACCENT) + visual("head_ring.stl", DARK) +
         visual("head_eye.stl", BLACK) + visual("head_antenna.stl", DARK))

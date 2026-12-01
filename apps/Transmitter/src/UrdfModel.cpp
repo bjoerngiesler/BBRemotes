@@ -185,6 +185,11 @@ bool UrdfModel::load(const std::string& path, std::string& error) {
                 j.lower = strtof(lim->attr("lower", "0").c_str(), nullptr);
                 j.upper = strtof(lim->attr("upper", "0").c_str(), nullptr);
             }
+            if(const XmlNode* mi = c->child("mimic")) {
+                j.mimic = mi->attr("joint");
+                j.mimicMultiplier = strtof(mi->attr("multiplier", "1").c_str(), nullptr);
+                j.mimicOffset = strtof(mi->attr("offset", "0").c_str(), nullptr);
+            }
             for(auto& s: c->children) {
                 if(s->name != "bbr:source") continue;
                 UrdfSource src;

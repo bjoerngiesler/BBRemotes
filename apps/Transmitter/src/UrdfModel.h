@@ -40,6 +40,8 @@ struct UrdfJoint {
     bool hasLimit = false;
     float lower = 0, upper = 0;
     std::vector<UrdfSource> sources;
+    std::string mimic;          // <mimic joint=... multiplier=... offset=...>: value = mimic's value * mult + offset
+    float mimicMultiplier = 1, mimicOffset = 0;
 };
 
 struct UrdfModel {

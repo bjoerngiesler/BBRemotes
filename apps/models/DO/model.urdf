@@ -91,13 +91,21 @@
     <origin xyz="0 0 0" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
     <bbr:source telemetry="body.neck_rel"/>
   </joint>
+  <link name="headbox">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="headbox.stl"/></geometry>
+      <material name="grey"><color rgba="0.55 0.57 0.60 1"/></material></visual>
+  </link>
+  <joint name="headbox" type="revolute">
+    <parent link="neck"/><child link="headbox"/>
+    <origin xyz="0 0 0.157" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/><mimic joint="neck" multiplier="-1" offset="0"/>
+  </joint>
   <link name="head_heading_link">
   </link>
   <link name="head_roll_link">
   </link>
   <joint name="head_heading" type="revolute">
-    <parent link="neck"/><child link="head_heading_link"/>
-    <origin xyz="0 0 0.215" rpy="0 0 0"/><axis xyz="0 0 1"/><limit lower="-3.14" upper="3.14" effort="10" velocity="10"/>
+    <parent link="headbox"/><child link="head_heading_link"/>
+    <origin xyz="0 0 0.028" rpy="0 0 0"/><axis xyz="0 0 1"/><limit lower="-3.14" upper="3.14" effort="10" velocity="10"/>
     <bbr:source telemetry="head.heading"/>
   </joint>
   <joint name="head_roll" type="revolute">
