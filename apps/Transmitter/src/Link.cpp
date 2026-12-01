@@ -343,8 +343,8 @@ bool Link::setupProtocol() {
         status_.telemetry = t;
         status_.haveTelemetry = true;
         telemetryMs_ = millis();
-        // no sender clock in base telemetry: the arrival time stands in (heading wraps at 360 degrees)
-        basePlayback_.pushFull(int64_t(telemetryMs_), telemetryMs_, {t.speed, t.imuPitch, t.imuRoll, t.imuHeading});
+        // no sender clock in base telemetry: rebuilt from the (steady) arrivals (heading wraps at 360 degrees)
+        basePlayback_.pushRegular(telemetryMs_, {t.speed, t.imuPitch, t.imuRoll, t.imuHeading});
     });
     return true;
 }

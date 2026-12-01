@@ -21,6 +21,10 @@ public:
     void push(uint16_t timestamp, unsigned long arrivalMs, const std::vector<float>& values);
     //! Same with a full-width timestamp (e.g. the arrival time itself)
     void pushFull(int64_t timestamp, unsigned long arrivalMs, const std::vector<float>& values);
+    //! A frame from a sender without a clock that sends at a steady rate (base telemetry): a regular sender clock
+    //! is rebuilt from the arrivals (period and phase tracked slowly, lost frames skipped), so the arrival jitter
+    //! shows up as jitter and gets covered by the delay, instead of going straight into the motion
+    void pushRegular(unsigned long arrivalMs, const std::vector<float>& values);
     //! Values at local time nowMs; false while empty
     bool sample(unsigned long nowMs, std::vector<float>& out);
     void clear();
@@ -36,4 +40,8 @@ private:
     unsigned long lastArrival_ = 0;
     float delay_ = 0, target_ = 0;
     unsigned long lastSample_ = 0;
+    double clock_ = 0, period_ = 0;       // pushRegular(): rebuilt sender time of the last frame, period (ms)
+    unsigned long lastRegular_ = 0;
+    double play_ = 0;                     // playback time on the sender's clock (ms)
+    bool playing_ = false;
 };

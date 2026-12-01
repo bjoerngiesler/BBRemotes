@@ -18,6 +18,8 @@ void TelemetryPlayback::clear() {
     transits_.clear();
     haveTs_ = false;
     delay_ = target_ = 0;
+    lastRegular_ = 0;
+    playing_ = false;
 }
 
 void TelemetryPlayback::push(uint16_t timestamp, unsigned long arrivalMs, const std::vector<float>& values) {
@@ -58,28 +60,62 @@ void TelemetryPlayback::pushFull(int64_t ts, unsigned long arrivalMs, const std:
     for(auto& t: transits_) d.push_back(t.second);
     std::sort(d.begin(), d.end());
     int64_t minD = d.front();
-    float jitter = float(d[std::min(d.size() - 1, size_t(d.size() * 0.95))] - minD);
+    float jitter = float(d[std::min(d.size() - 1, size_t(d.size() * 0.99))] - minD);
     float period = 0;
     if(frames_.size() >= 2) period = float(frames_.back().ts - frames_.front().ts) / float(frames_.size() - 1);
-    target_ = std::max(MIN_DELAY, std::min(MAX_DELAY, jitter + period + 5));
-    if(delay_ == 0) delay_ = target_;
+    // the next frame must be there before playback reaches it: one period plus the worst jitter, and a margin
+    target_ = std::max(MIN_DELAY, std::min(MAX_DELAY, period + jitter * 1.25f + 10));
+}
+
+void TelemetryPlayback::pushRegular(unsigned long arrivalMs, const std::vector<float>& values) {
+    double a = double(arrivalMs);
+    if(period_ <= 0 || lastRegular_ == 0 || arrivalMs - lastRegular_ > STALL_MS) {
+        // (re)start: the first interval seeds the period; until then, 100 ms
+        period_ = lastRegular_ && arrivalMs - lastRegular_ <= STALL_MS ? std::max(5.0, a - double(lastRegular_)) : 100.0;
+        clock_ = a;
+    } else {
+        // the next tick(s) of the sender's clock: as many periods as fit (lost frames), at least one
+        double n = std::max(1.0, std::round((a - clock_) / period_));
+        double predicted = clock_ + n * period_;
+        double err = a - predicted;              // + late, - early
+        // the clock runs at the lower envelope of the arrivals: follow early frames quickly, late ones slowly
+        clock_ = predicted + err * (err < 0 ? 0.3 : 0.02);
+        period_ += err / n * 0.01;               // and the rate slowly
+        period_ = std::max(5.0, std::min(1000.0, period_));
+    }
+    lastRegular_ = arrivalMs;
+    pushFull(int64_t(std::llround(clock_)), arrivalMs, values);
 }
 
 bool TelemetryPlayback::sample(unsigned long nowMs, std::vector<float>& out) {
     if(frames_.empty()) return false;
-    // ease the delay toward its target (~0.5 s), so playback doesn't jump when the jitter estimate changes
-    float dt = lastSample_ ? float(nowMs - lastSample_) : 0;
-    lastSample_ = nowMs;
-    delay_ += (target_ - delay_) * std::min(1.0f, dt / 500.0f);
-
-    int64_t minD = transits_.empty() ? 0 : transits_.front().second;
+    // Where playback should be on the sender's clock: behind the least-delayed frame by the delay. The playback
+    // clock follows that by running up to 3 % fast or slow, never jumping (the minimum transit and the delay
+    // change in steps as frames enter and leave the window); only far off (start, after a stall) it snaps.
+    int64_t minD = transits_.front().second;
     for(auto& t: transits_) minD = std::min(minD, t.second);
-    double t = double(int64_t(nowMs) - minD) - delay_;   // playback time on the sender's clock
+    double want = double(int64_t(nowMs) - minD) - target_;
+    double dt = lastSample_ ? double(nowMs - lastSample_) : 0;
+    lastSample_ = nowMs;
+    if(!playing_ || std::fabs(want - play_) > 250) { play_ = want; playing_ = true; }
+    else {
+        play_ += dt;
+        double slew = 0.03 * dt;
+        play_ += std::max(-slew, std::min(slew, want - play_));
+    }
+    delay_ = float(double(int64_t(nowMs) - minD) - play_);
+    double t = play_;
 
     const Frame* a = &frames_.front();
     const Frame* b = a;
-    if(t >= frames_.back().ts) a = b = &frames_.back();   // no newer frame: hold the newest (no extrapolation)
-    else if(t > frames_.front().ts) {
+    if(t >= frames_.back().ts) {
+        // no newer frame yet (lost, or late): carry on along the last two frames for up to one of their
+        // intervals, then hold -- so a lost frame doesn't stop the model and snap it on when the next one comes
+        b = &frames_.back();
+        a = frames_.size() >= 2 ? &frames_[frames_.size() - 2] : b;
+        if(b->ts > a->ts) t = std::min(t, double(b->ts + (b->ts - a->ts)));
+        else a = b;
+    } else if(t > frames_.front().ts) {
         for(size_t i = 1; i < frames_.size(); i++)
             if(frames_[i].ts >= t) { a = &frames_[i - 1]; b = &frames_[i]; break; }
     }

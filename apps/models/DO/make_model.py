@@ -153,8 +153,8 @@ write_stl("neck.stl", box(-0.012, 0.012, 0.0, NECK_SIDE + 0.012, -0.012, 0.012) 
 # headbox frame: origin on the neck's upper axis)
 write_stl("headbox.stl", box(-0.045, 0.035, -0.065, NECK_SIDE - 0.014, -0.012, 0.016))
 # D-O's head: a cone lying forward (wide end at the back, where the neck holds it; the eye in the narrow front end),
-# a green stripe around it, a dark ring with the black eye at the front, two antennas at the back
-HZ = 0.035                                       # cone axis above the head pivot
+# a green stripe around it, a dark ring with the black eye at the front, three antennas out of the rear plate
+HZ = 0.065                                       # cone axis above the head pivot
 X0, X1, R0, R1 = -0.075, 0.110, 0.072, 0.034                   # the cone: back and front end, their radii
 r_at = lambda x: R0 + (R1 - R0) * (x - X0) / (X1 - X0)          # its radius along x
 S0, S1 = -0.005, 0.020                                          # the stripe
@@ -163,8 +163,13 @@ write_stl("head_shell.stl", cone_x(R0, r_at(S0), X0, S0, HZ, cap1=False, slices=
 write_stl("head_stripe.stl", cone_x(r_at(S0), r_at(S1), S0, S1, HZ, cap0=False, cap1=False, slices=2))
 write_stl("head_ring.stl", cone_x(R1, R1 - 0.003, X1, X1 + 0.010, HZ, cap0=False, cap1=False))
 write_stl("head_eye.stl", cone_x(R1 - 0.003, R1 - 0.003, X1 + 0.010, X1 + 0.0101, HZ, cap0=False))
-write_stl("head_antenna.stl", rod((-0.060, 0.020, HZ + 0.050), (-0.090, 0.030, HZ + 0.140)) +
-                              rod((-0.062, -0.018, HZ + 0.048), (-0.085, -0.026, HZ + 0.115)))
+# antennas: a triangle on the rear plate (two on top, the tip at the bottom), pointing back and up
+def antenna(y, z, length):
+    p0 = (X0 + 0.002, y, HZ + z)
+    d = (-0.80, 0.25 * y / 0.022 if y else 0.0, 0.55)
+    n = math.sqrt(sum(c * c for c in d))
+    return rod((X0 - 0.004, y, HZ + z), tuple(p0[i] + d[i] / n * length for i in range(3)), w=0.0025)
+write_stl("head_antenna.stl", antenna(0.022, 0.032, 0.095) + antenna(-0.022, 0.032, 0.095) + antenna(0.0, -0.010, 0.075))
 for old in ("head_dome.stl", "head_band.stl"):
     if os.path.exists(old): os.remove(old)
 
