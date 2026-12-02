@@ -10,7 +10,7 @@ Conventions: ROS REP-103 (x forward, y left, z up, radians, metres). Every model
 |---|---|---|
 | **DO** | mock D-O with a CAD D-O's proportions | `base_roll`, `base_pitch` (chassis = IMU), `wheel_l`, `wheel_r`, `neck`, `headbox` (mimics the neck), `head_heading`, `head_roll`, `head_pitch` -- NewDODroid's channels (`body.pitch`, `drive.wheelL_ang`, `body.neck_rel`, `head.*`), base telemetry as fallback |
 | **BB8** | BB-8 after the browser simulation (BBDroids `BB8Droid/sim`) | `ball` (rolling: `drive.ball_ang`, else speed / radius), `dome_pitch`, `dome_roll` (tilt on the ball: `dome.pitch`, `dome.roll`), `dome_heading` (`dome.heading`) |
-| **R2** | simple R2-D2, 2-leg and 3-leg stance | `body_tilt` (at the shoulders), `center_leg` (prismatic), `center_foot` (mimics the tilt: stays flat), `dome` (`dome.heading`). The stance: `legs.mode` (0 = 2-leg, 1 = 3-leg: body 18 degrees back, centre leg down), or `legs.body_tilt` / `legs.center_ext` directly |
+| **R2** | simple R2-D2, 2-leg and 3-leg stance | `leg_tilt` (outer legs on their ankles), `body_tilt` (at the shoulders, relative to the legs), `center_leg` (prismatic, along the body), `center_foot` (mimics half the body tilt: stays flat), `dome` (`dome.heading`). The stance: `legs.mode` (0 = 2-leg: all upright; 1 = 3-leg: legs 18 degrees back, body 36 degrees to them = 18 degrees forward, centre leg down on the floor), or `legs.leg_tilt` / `legs.body_tilt` / `legs.center_ext` directly |
 
 To see a model without its droid: Settings, Display, or `monaco_deck --model <folder>/model.urdf`; `--channel legs.mode=1` sets a telemetry value for the preview (here: R2-D2 in 3-leg stance).
 
@@ -24,7 +24,7 @@ To see a model without its droid: Settings, Display, or `monaco_deck --model <fo
 | `headbox.stl` | headbox | the neck's upper axis, 157 mm above the axle | light |
 | `head_body.stl`, `head_nose.stl`, `antenna.stl` | head | the head's rotation centre, 28 mm above the headbox axis | white, green, dark |
 
-Wheel radius 115 mm (NewDODroid's `WHEEL_CIRCUMFERENCE`).
+Wheel radius 115.5 mm (the CAD tyre).
 
 ## Colours
 

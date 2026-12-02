@@ -27,7 +27,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 from meshgen import write_stl, box, lathe_z, disc_z, cylinder_z, to_y, to_x, mirror_y, flip, rod
 import do_urdf
 
-R_WHEEL = 0.115                 # m: NewDODroid's WHEEL_CIRCUMFERENCE (722.6 mm), the CAD tyre 115.5 mm
+R_WHEEL = 0.1155                # m: the CAD tyre (NewDODroid's WHEEL_CIRCUMFERENCE, 722.6 mm, gives 115.0)
 NECK_UPPER = 0.157              # m above the axle: the neck's upper horizontal axis, where the headbox pivots
 HEAD_PIVOT = (0.0023, 0, 0.028) # m from the neck's upper axis: the head's 3 DOF rotation centre
 NECK_SIDE = 0.080               # m to the left: the neck's shaft, outside the left tyre

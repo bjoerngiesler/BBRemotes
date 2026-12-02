@@ -974,7 +974,7 @@ int main(int argc, char** argv) {
         ease(pose.headHeading, in.haveIMU ? fmaxf(-60, fminf(60, in.heading)) : 0);
         ease(pose.bodyTilt, in.leftY * 10);
         ease(pose.yaw, in.leftX * 25);
-        pose.wheelAngle += in.leftY * (1.0f / 0.114f) * dt; // up to 1 m/s on a 0.114 m wheel
+        pose.wheelAngle += in.leftY * (1.0f / 0.1155f) * dt; // up to 1 m/s on a 0.1155 m wheel
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(170 * s, 34 * s), IM_COL32(24, 31, 42, 255));
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(105 * s, 16 * s), IM_COL32(6, 8, 11, 170));
         // which URDF model: the droid's, else D-O -- unless a model file was chosen in the settings

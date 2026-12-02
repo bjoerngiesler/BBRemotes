@@ -93,7 +93,7 @@ void DroidView::loadSimpleDO() {
     for(float zc: {-0.05f, 0.05f}) {
         Part& t = part(zc < 0 ? "tyreL" : "tyreR", 0.19f, 0.21f, 0.23f);
         const int N = 48;
-        const float R = 0.126f, hw = 0.017f;
+        const float R = 0.1155f, hw = 0.017f;
         for(int i = 0; i < N; i++) {
             float a = i * 2 * PI / N;
             for(float dz: {-hw, hw}) vtx(t, R * cosf(a), R * sinf(a), zc + dz);

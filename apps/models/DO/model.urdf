@@ -44,7 +44,7 @@
   </link>
   <joint name="base_roll" type="revolute">
     <parent link="yaw_link"/><child link="roll_link"/>
-    <origin xyz="0.00000 0.00000 0.11500" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-0.5" upper="0.5" effort="10" velocity="10"/>
+    <origin xyz="0.00000 0.00000 0.11550" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-0.5" upper="0.5" effort="10" velocity="10"/>
     <bbr:source telemetry="base.roll"/>
     <bbr:source state="roll" scale="0.01745329"/>
   </joint>
@@ -66,7 +66,7 @@
     <parent link="chassis"/><child link="wheel_l"/>
     <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/>
     <bbr:source telemetry="drive.wheelL_ang"/>
-    <bbr:source integrate="state.speed" scale="8.69565"/>
+    <bbr:source integrate="state.speed" scale="8.65801"/>
   </joint>
   <link name="wheel_r">
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="tyre_r.stl"/></geometry><material name="white"/></visual>
@@ -76,7 +76,7 @@
     <parent link="chassis"/><child link="wheel_r"/>
     <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/>
     <bbr:source telemetry="drive.wheelR_ang"/>
-    <bbr:source integrate="state.speed" scale="8.69565"/>
+    <bbr:source integrate="state.speed" scale="8.65801"/>
   </joint>
   <link name="neck">
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="neck.stl"/></geometry><material name="grey"/></visual>
