@@ -66,7 +66,7 @@ void draw(bool* open, SDL_Renderer* renderer, ImFont* font, float scale) {
     auto height = [&](const Logo& l) { return &l == &ddc ? 0.8f * logoH : logoH; };
     auto width = [&](const Logo& l) { return l.tex && l.h > 0 ? height(l) * l.w / l.h : 0.0f; };
     float total = width(bb) + width(ddc) + (bb.tex && ddc.tex ? 40 * u : 0);
-    float textW = ImGui::CalcTextSize("Copyright (c) 2026 Bavarian Builders").x;
+    float textW = fmaxf(ImGui::CalcTextSize("Copyright (c) 2026 Bavarian Builders").x, ImGui::CalcTextSize("Copyright (c) 2026 Danube Droid Craft").x);
     float contentW = fmaxf(total, textW);
     // on a light panel: the DDC logo's dark letters would vanish on the dark window
     const float pad = 14 * u;
@@ -92,6 +92,7 @@ void draw(bool* open, SDL_Renderer* renderer, ImFont* font, float scale) {
     centred("Monaco Deck", IM_COL32(233, 237, 243, 255));
     ImGui::PopFont();
     centred("Copyright (c) 2026 Bavarian Builders", IM_COL32(200, 207, 218, 255));
+    centred("Copyright (c) 2026 Danube Droid Craft", IM_COL32(200, 207, 218, 255));
     std::string v = std::string("Version ") + version();
     centred(v.c_str(), IM_COL32(147, 160, 180, 255));
     ImGui::Dummy(ImVec2(0, 8 * u));
