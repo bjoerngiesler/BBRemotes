@@ -21,13 +21,13 @@ DroidDepotTransmitter::DroidDepotTransmitter(DroidDepotProtocol *proto): Transmi
 }
 
 void DroidDepotTransmitter::setDefaultMixes(MixManager& mgr) {
-    mgr.setMix(DroidDepotProtocol::INPUT_SPEED,     AxisMix(0, INTERP_LIN_CENTERED));
-    mgr.setMix(DroidDepotProtocol::INPUT_TURN,      AxisMix(1, INTERP_LIN_CENTERED));
+    mgr.setMix(DroidDepotProtocol::INPUT_TURN,     AxisMix(0, INTERP_LIN_CENTERED_INV));
+    mgr.setMix(DroidDepotProtocol::INPUT_SPEED,      AxisMix(1, INTERP_LIN_CENTERED));
     mgr.setMix(DroidDepotProtocol::INPUT_DOME,      AxisMix(2, INTERP_LIN_CENTERED));
-    //mgr.setMix(DroidDepotProtocol::INPUT_SOUND1,    AxisMix(3, INTERP_LIN_POSITIVE));
-    //mgr.setMix(DroidDepotProtocol::INPUT_SOUND2,    AxisMix(4, INTERP_LIN_POSITIVE));
-    //mgr.setMix(DroidDepotProtocol::INPUT_SOUND3,    AxisMix(5, INTERP_LIN_POSITIVE));
-    //mgr.setMix(DroidDepotProtocol::INPUT_ACCESSORY, AxisMix(6, INTERP_LIN_POSITIVE));
+    mgr.setMix(DroidDepotProtocol::INPUT_SOUND1,    AxisMix(11, INTERP_LIN_POSITIVE));
+    mgr.setMix(DroidDepotProtocol::INPUT_SOUND2,    AxisMix(12, INTERP_LIN_POSITIVE));
+    mgr.setMix(DroidDepotProtocol::INPUT_SOUND3,    AxisMix(13, INTERP_LIN_POSITIVE));
+    mgr.setMix(DroidDepotProtocol::INPUT_ACCESSORY, AxisMix(14, INTERP_LIN_POSITIVE));
 }
 
 bool DroidDepotTransmitter::transmit() {
@@ -60,14 +60,18 @@ bool DroidDepotTransmitter::transmit() {
                           0x29, 0x42, 0x05, 0x46, mot1DirByte, mot1PowerByte, 0x01, 0x2C, 0x00, 0x00,
                           0x29, 0x42, 0x05, 0x46, mot2DirByte, mot2PowerByte, 0x01, 0x2C, 0x00, 0x00};
 
-    protocol_->transmitCommand(motCmd, sizeof(motCmd));
+    // One write per motor command: 10 bytes fit a write without response at the minimum MTU (23 -> 20 bytes
+    // payload). All three in one 30-byte write became a long write with response there -- ~100 ms blocking per
+    // packet, and the droid didn't act on it.
+    for(int i=0; i<3; i++) protocol_->transmitCommand(motCmd + 10*i, 10);
 
     for(uint8_t i=0; i<3; i++) {
         if(soundPressed_[i] == false && inputVals_[DroidDepotProtocol::INPUT_SOUND1+i] > 0.5) {
             bb::rmt::printf("Playing sound %d\n", i);
             soundPressed_[i] = true;
             uint8_t sndCmd[] = {0x27, 0x42, 0x0F, 0x44, 0x44, 0x00, 0x1F, 0x00, 0x27, 0x42, 0x0F, 0x44, 0x44, 0x00, 0x18, i};
-            protocol_->transmitCommand(sndCmd, sizeof(sndCmd));
+            protocol_->transmitCommand(sndCmd, 8);       // two commands, one write each (see above)
+            protocol_->transmitCommand(sndCmd + 8, 8);
         } else if(inputVals_[DroidDepotProtocol::INPUT_SOUND1+i] <= 0.5) soundPressed_[i] = false; // released
     }
 

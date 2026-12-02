@@ -101,8 +101,21 @@ bool DroidDepotProtocol::pairWith(const NodeDescription& node) {
 }
 
 bool DroidDepotProtocol::transmitCommand(uint8_t *payload, uint8_t len) {
-    if(writeChar_ < 0 || central_ == nullptr) return false;
-    return central_->write(writeChar_, payload, len);
+    // Says why when sending stops or starts again, once per change (not per packet).
+    static int lastState = -1;
+    int state;
+    bool ok = false;
+    if(central_ == nullptr) state = 1;
+    else if(!central_->isConnected()) state = 2;
+    else if(writeChar_ < 0) state = 3;
+    else { ok = central_->write(writeChar_, payload, len); state = ok ? 0 : 4; }
+    if(state != lastState) {
+        static const char* why[] = {"sending", "not sending: no BLE central", "not sending: not connected",
+                                    "not sending: no characteristic", "not sending: write failed"};
+        Serial.printf("DroidDepot: %s (%d bytes)\n", why[state], len);
+        lastState = state;
+    }
+    return ok;
 }
 
 uint8_t DroidDepotProtocol::numInputs(const NodeAddr& addr) {

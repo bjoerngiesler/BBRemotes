@@ -19,7 +19,10 @@ public:
 
     bool begin(const std::string& ownName) override {
         if(started_) return true;
-        if(!nimble::acquire(ownName)) return false;
+        if(!nimble::acquire(ownName)) {
+            Serial.printf("BLE: NimBLE init failed\n");
+            return false;
+        }
         started_ = true;
         return true;
     }
@@ -44,9 +47,19 @@ public:
         s->setActiveScan(true);   // active scan uses more power, but gets results (and names) faster
         s->setInterval(100);
         s->setWindow(99);         // less or equal setInterval value
-        s->getResults(uint32_t(seconds * 1000), false);   // blocks for the scan; results arrive in onResult()
+        // Not getResults(): that returns at once when the scan cannot start, and says so only in NimBLE's log.
+        // Results arrive in onResult().
+        if(!s->start(uint32_t(seconds * 1000), false, true)) {
+            Serial.printf("BLE: scan could not start (connection in progress or host not synced)\n");
+            found_ = nullptr;
+            return false;
+        }
+        unsigned long start = millis();
+        while(s->isScanning() && millis() - start < (unsigned long)(seconds * 1000) + 1000) delay(10);
+        if(s->isScanning()) s->stop();
         s->clearResults();
         found_ = nullptr;
+        Serial.printf("BLE: scanned %.1f s, %d devices seen\n", (millis() - start) / 1000.0f, int(found.size()));
         return true;
     }
 
@@ -73,8 +86,10 @@ public:
         }
         chars_.clear();
         if(client_->isConnected()) client_->disconnect();
-        // NimBLE negotiates the MTU by itself
-        return client_->connect(NimBLEAddress(addr.toString(), randomAddress ? BLE_ADDR_RANDOM : BLE_ADDR_PUBLIC));
+        // NimBLE negotiates the MTU by itself. Writes longer than MTU-3 become long writes with response.
+        if(!client_->connect(NimBLEAddress(addr.toString(), randomAddress ? BLE_ADDR_RANDOM : BLE_ADDR_PUBLIC))) return false;
+        Serial.printf("BLE: MTU %d\n", client_->getMTU());
+        return true;
     }
 
     void disconnect() override {

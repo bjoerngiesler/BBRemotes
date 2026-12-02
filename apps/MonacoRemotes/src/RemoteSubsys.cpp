@@ -353,7 +353,9 @@ Protocol* RemoteSubsys::createProtocol(ProtocolType type) {
         return nullptr;
     }
     current_ = proto;
-    current_->init(isLeftRemote ? "LeftRemote" : "RightRemote");
+    if(!current_->init(isLeftRemote ? "LeftRemote" : "RightRemote")) {
+        bb::printf("Warning: init of protocol type '%c' failed\n", type);
+    }
     current_->setStorageName(nextProtocolName());
     attachStorageCallbacks(current_);
 
@@ -537,9 +539,12 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
             stream->printf("Protocol is null\n");
             return RES_SUBSYS_RESOURCE_NOT_AVAILABLE;
         }
-        proto->discoverNodes();
+        if(!proto->discoverNodes()) {
+            stream->printf("Discovery failed (see log above)\n");
+            return RES_CMD_FAILURE;
+        }
         stream->printf("%d nodes discovered\n", proto->numDiscoveredNodes());
-        for(int i=0; i<current_->numDiscoveredNodes(); i++) {
+        for(int i=0; i<proto->numDiscoveredNodes(); i++) {
             const NodeDescription& descr = proto->discoveredNode(i);
             stream->printf("    Name: %s Addr: %s (configurator: %s receiver: %s transmitter: %s)\n", 
                 std::string(descr.name).c_str(), descr.addr.toString().c_str(),

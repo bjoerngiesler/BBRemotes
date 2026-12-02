@@ -48,7 +48,10 @@ void BLEProtocol::deinit() {
 
 bool BLEProtocol::discoverNodes(float timeout) {
     discoveredNodes_.clear();
-    if(!initialized_) return false;
+    if(!initialized_) {
+        Serial.printf("BLE protocol not initialized -- cannot discover\n");
+        return false;
+    }
     std::vector<BLECentral::Device> found;
     if(!central_->scan(timeout, found)) return false;
     for(auto& d: found) {
