@@ -82,8 +82,12 @@ bool SpheroProtocol::pairWith(const NodeDescription& descr) {
     }
 
     mixManagers_[descr.addr] = MixManager();
-    
-    return Protocol::pairWith(descr);
+    if(Protocol::pairWith(descr) == false) return false;
+
+    // Sphero mixes live on our side, like Droid Depot's. Give a freshly paired droid the default mixes.
+    MixManager& mgr = mixManager(descr.addr);
+    if(mgr.numMixes() == 0) SpheroTransmitter::setDefaultMixes(mgr);
+    return true;
 }
 
 
@@ -123,51 +127,36 @@ bool SpheroProtocol::initialWrites() {
 
 bool SpheroProtocol::transmitCommand(const Command& cmd, uint8_t *payload, uint8_t len) {
     if(controlChar_ < 0 || central_ == nullptr) return false;
-    uint8_t buf[255], escapedBuf[255];
-    uint8_t i=0, j=0, checksum=0;
+    uint8_t buf[128], escapedBuf[2*128+3];
+    unsigned int i=0, j=0;
+    if(len > sizeof(buf) - 6) return false;
 
-    // fill buf
+    // flags, [target ID], device ID, command ID, sequence number, payload
     buf[i++] = cmd.byte1;
+    if(cmd.byte1 & 0x10) buf[i++] = cmd.target;
     buf[i++] = cmd.byte2;
     buf[i++] = cmd.byte3;
     buf[i++] = seqnum_++;
     for(int ii=0; ii<len; ii++) buf[i++] = payload[ii];
 
-    // Serial.printf("%d bytes in original buffer\n", i);
+    // The checksum is over the unescaped bytes, and is escaped like them
+    uint8_t checksum = 0;
+    for(unsigned int ii=0; ii<i; ii++) checksum += buf[ii];
+    buf[i++] = checksum ^ 0xff;
 
-    // escape buf
     escapedBuf[j++] = SOP;
-    for(int ii=0; ii<i; ii++) {
+    for(unsigned int ii=0; ii<i; ii++) {
         switch(buf[ii]) {
-        case ESC:
-            escapedBuf[j++] = ESC;
-            checksum += ESC;
-            escapedBuf[j++] = ESC_ESC;
-            checksum += ESC_ESC;
-            break;
-        case SOP:
-            escapedBuf[j++] = ESC;
-            checksum += ESC;
-            escapedBuf[j++] = ESC_SOP;
-            checksum += ESC_SOP;
-            break;
-        case EOP:
-            escapedBuf[j++] = ESC;
-            checksum += ESC;
-            escapedBuf[j++] = ESC_EOP;
-            checksum += ESC_EOP;
-            break;
-        default:
-            escapedBuf[j++] = buf[ii];
-            checksum += buf[ii];
-            break;
+        case ESC: escapedBuf[j++] = ESC; escapedBuf[j++] = ESC_ESC; break;
+        case SOP: escapedBuf[j++] = ESC; escapedBuf[j++] = ESC_SOP; break;
+        case EOP: escapedBuf[j++] = ESC; escapedBuf[j++] = ESC_EOP; break;
+        default:  escapedBuf[j++] = buf[ii]; break;
         }
     }
-    escapedBuf[j++] = checksum ^ 0xff;
     escapedBuf[j++] = EOP;
 
     // Serial.printf("Sending %d bytes: ", j);
-    // for(uint8_t ii=0; ii<j; ii++) Serial.printf("0x%02x ", escapedBuf[ii]);
+    // for(unsigned int ii=0; ii<j; ii++) Serial.printf("0x%02x ", escapedBuf[ii]);
     // Serial.printf("\n");
 
     return central_->write(controlChar_, escapedBuf, j);

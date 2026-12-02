@@ -13,10 +13,12 @@
 using namespace bb;
 using namespace bb::rmt;
 
-static const SpheroProtocol::Command CMD_MOVE = {0x0a, 0x16, 0x07};   // 6 bytes: uint8_t speed, float32 degree, 0x00
+static const SpheroProtocol::Command CMD_MOVE = {0x0a, 0x16, 0x07};   // 4 bytes: speed, heading (16 bit, big endian), flags (1 = reverse)
+static const SpheroProtocol::Command CMD_RAW = {0x0a, 0x16, 0x01};    // 4 bytes: left mode, left power, right mode, right power (mode 0 off, 1 forward, 2 reverse)
 static const SpheroProtocol::Command CMD_ANIM = {0x0a, 0x17, 0x05};   // 2 bytes: 0x00, num
 static const SpheroProtocol::Command CMD_232 = {0x0a, 0x17, 0x0d};    // 0x01 -- 3-leg mode, 0x02 -- 2-leg mode
-static const SpheroProtocol::Command CMD_DOME = {0x0a, 0x17, 0x0f};   // 4 bytes: float32 degree
+// 4 bytes: float32 degree. To R2-D2's second processor (target 0x12), as open-source Sphero libraries do.
+static const SpheroProtocol::Command CMD_DOME = {0x1a, 0x17, 0x0f, 0x12};
 static const SpheroProtocol::Command CMD_HOLO = {0x0a, 0x1a, 0x0e};   // 3 bytes: 0x00, 0x80, intensity
 
 
@@ -30,7 +32,25 @@ SpheroTransmitter::SpheroTransmitter(SpheroProtocol *proto): TransmitterBase<Sph
     sleeping_ = true;
     turnAngle_ = 0;
     domeAngle_ = 0;
+
+    // If we're already paired (e.g. loaded from storage), make sure there are mixes -- but don't overwrite
+    // stored ones. If we're not paired yet, SpheroProtocol::pairWith() sets the defaults.
+    if(proto->pairedNodes().size() == 1) {
+        MixManager& mgr = proto->mixManager();
+        if(mgr.numMixes() == 0) setDefaultMixes(mgr);
+    }
 }
+
+void SpheroTransmitter::setDefaultMixes(MixManager& mgr) {
+    mgr.setMix(SpheroProtocol::INPUT_TURN_RATE,   AxisMix(0, INTERP_LIN_CENTERED));
+    mgr.setMix(SpheroProtocol::INPUT_SPEED,       AxisMix(1, INTERP_LIN_CENTERED));
+    mgr.setMix(SpheroProtocol::INPUT_DOME_ANGLE,  AxisMix(2, INTERP_LIN_CENTERED));   // the remote's roll: the dome follows it
+    mgr.setMix(SpheroProtocol::INPUT_EMOTE_0,     AxisMix(11, INTERP_LIN_POSITIVE));
+    mgr.setMix(SpheroProtocol::INPUT_EMOTE_1,     AxisMix(12, INTERP_LIN_POSITIVE));
+    mgr.setMix(SpheroProtocol::INPUT_EMOTE_2,     AxisMix(13, INTERP_LIN_POSITIVE));
+    mgr.setMix(SpheroProtocol::INPUT_EMOTE_3,     AxisMix(14, INTERP_LIN_POSITIVE));
+}
+
 
 bool SpheroTransmitter::transmit() {
     float dome = 0;
@@ -41,37 +61,37 @@ bool SpheroTransmitter::transmit() {
     const NodeAddr& addr = descr.addr;
     AxisMix mix;
 
-    if((mix = mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_DOME_ANGLE))).isValid()) {
+    // The dome only takes absolute positions. Dome Angle: [-1, 1] is +-180 degrees, so a roll axis (degrees)
+    // turns the dome by as much as the remote is rolled. Dome Rate: integrated here.
+    if((mix = mgr.mixForInput(SpheroProtocol::INPUT_DOME_ANGLE)).isValid()) {
         dome = computeMix(mix) * 180.0f;
-    } else if((mix = mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_DOME_RATE))).isValid()) {
+    } else if((mix = mgr.mixForInput(SpheroProtocol::INPUT_DOME_RATE)).isValid()) {
         domeAngle_ += computeMix(mix) * 1.8f;
-        if(domeAngle_ > 100) domeAngle_ = 100;
-        if(domeAngle_ < -100) domeAngle_ = -100;
         dome = domeAngle_;
     }
+    dome = constrain(dome, -MAX_DOME_ANGLE, MAX_DOME_ANGLE);
+    domeAngle_ = constrain(domeAngle_, -MAX_DOME_ANGLE, MAX_DOME_ANGLE);
     uint8_t floatBuf[4];
     floatToBuf(dome, floatBuf);
     protocol_->transmitCommand(CMD_DOME, floatBuf, 4);
 
-    float speed = computeMix(mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_SPEED))) * 255.0f;
-    float turn = 0;
-    if((mix = mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_TURN_ANGLE))).isValid()) {
-        turn = computeMix(mix) * 360.0f;
-    } else if((mix = mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_TURN_RATE))).isValid()) {
-        turnAngle_ += computeMix(mix) * 3.6f;
-        if(turnAngle_ > 360) turnAngle_ -= 360;
-        if(turnAngle_ < 0) turnAngle_ += 360;
-        turn = turnAngle_;
+    float speed = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_SPEED));   // [-1, 1]
+    if((mix = mgr.mixForInput(SpheroProtocol::INPUT_TURN_ANGLE)).isValid()) {
+        // Turn Angle: the droid holds an absolute heading, [-1, 1] is +-180 degrees
+        float heading = computeMix(mix) * 180.0f;
+        if(heading < 0) heading += 360.0f;
+        uint16_t h = uint16_t(heading) % 360;
+        uint8_t moveBuf[4] = {uint8_t(fabs(speed) * 255.0f), uint8_t(h >> 8), uint8_t(h & 0xff), uint8_t(speed < 0 ? 1 : 0)};
+        protocol_->transmitCommand(CMD_MOVE, moveBuf, 4);
+    } else {
+        // Turn Rate (or none): raw motors, mixed differentially like Droid Depot. Positive turn turns right.
+        float turn = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_TURN_RATE));
+        float left = constrain(speed + turn, -1.0f, 1.0f);
+        float right = constrain(speed - turn, -1.0f, 1.0f);
+        uint8_t rawBuf[4] = {uint8_t(left > 0 ? 1 : left < 0 ? 2 : 0), uint8_t(fabs(left) * 255.0f),
+                             uint8_t(right > 0 ? 1 : right < 0 ? 2 : 0), uint8_t(fabs(right) * 255.0f)};
+        protocol_->transmitCommand(CMD_RAW, rawBuf, 4);
     }
-    uint8_t moveBuf[4];
-    moveBuf[0] = uint8_t(fabs(speed));
-    if(turn > 255) {
-        moveBuf[1] = 1;
-        turn -= 256;
-    } else moveBuf[1] = 0;
-    moveBuf[2] = uint8_t(fabs(turn));
-    moveBuf[3] = speed < 0 ? 1 : 0;
-    protocol_->transmitCommand(CMD_MOVE, moveBuf, 4);
 
     uint8_t emoteBuf[2];
     float emote;

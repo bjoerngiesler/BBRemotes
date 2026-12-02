@@ -364,7 +364,9 @@ bool Link::setupCommercial() {
     }
     proto_ = p;
     tx_ = p->createTransmitter();
-    for(AxisID i = 0; i < 19; i++) tx_->setAxisName(i, AXIS_NAMES[i]);
+    // The commercial transmitters start without axes: add the left half's too (renaming only would fail, and
+    // the right half would land on 0..18).
+    for(AxisID i = 0; i < 19; i++) if(!tx_->setAxisName(i, AXIS_NAMES[i])) tx_->addAxis(AXIS_NAMES[i], 8);
     for(AxisID i = 0; i < 19; i++) tx_->addAxis(std::string("R") + AXIS_NAMES[i], 8);
     if(!options_.stateFile.empty()) {
         useFileStorage(*p, options_.stateFile);
@@ -383,7 +385,8 @@ bool Link::setupCommercial() {
 }
 
 // The handheld's default mapping for a commercial droid: left stick drives (up/down speed, left/right turn), the
-// right stick turns the dome, A/B/X/Y (and the right stick's click) play sounds / animations
+// right stick turns the dome, A/B/X/Y (and the right stick's click) play sounds / animations; on Droid Depot
+// A/B/X play the three sounds and Y is the accessory
 void Link::setCommercialMixes(const NodeAddr& addr) {
     const AxisID R = NUM_AXES;   // first axis of the right half
     MixManager& mm = proto_->mixManager(addr);
@@ -392,9 +395,13 @@ void Link::setCommercialMixes(const NodeAddr& addr) {
         if(in != INPUT_INVALID) mm.setMix(in, AxisMix(axis, ip));
     };
     set(INPUT_NAME_SPEED, AX_JOY_V, INTERP_LIN_CENTERED);
-    set(INPUT_NAME_TURN_RATE, AX_JOY_H, INTERP_LIN_CENTERED);
-    set(INPUT_NAME_DOME_RATE, R + AX_JOY_H, INTERP_LIN_CENTERED);
-    const char* emotes[] = {INPUT_NAME_EMOTE_0, INPUT_NAME_EMOTE_1, INPUT_NAME_EMOTE_2, INPUT_NAME_EMOTE_3, INPUT_NAME_EMOTE_4};
+    // Droid Depot turns the other way round from the stick, Sphero doesn't (tested, as on Monaco Remotes)
+    set(INPUT_NAME_TURN_RATE, AX_JOY_H, options_.commercial == DROIDDEPOT_BLE ? INTERP_LIN_CENTERED_INV : INTERP_LIN_CENTERED);
+    // Sphero's dome only takes positions: the right stick sets the angle (and it springs back to the front)
+    if(options_.commercial == SPHERO_BLE) set(INPUT_NAME_DOME_ANGLE, R + AX_JOY_H, INTERP_LIN_CENTERED);
+    else set(INPUT_NAME_DOME_RATE, R + AX_JOY_H, INTERP_LIN_CENTERED);
+    const char* fourth = options_.commercial == DROIDDEPOT_BLE ? "Accessory" : INPUT_NAME_EMOTE_3;
+    const char* emotes[] = {INPUT_NAME_EMOTE_0, INPUT_NAME_EMOTE_1, INPUT_NAME_EMOTE_2, fourth, INPUT_NAME_EMOTE_4};
     const AxisID buttons[] = {AxisID(R + AX_BTN1), AxisID(R + AX_BTN2), AxisID(R + AX_BTN3), AxisID(R + AX_BTN4), AxisID(R + AX_BTN_JOY)};
     for(int i = 0; i < 5; i++) set(emotes[i], buttons[i], INTERP_LIN_POSITIVE);
 }
