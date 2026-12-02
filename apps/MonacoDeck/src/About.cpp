@@ -62,7 +62,9 @@ void draw(bool* open, SDL_Renderer* renderer, ImFont* font, float scale) {
     ImGui::Begin("About Monaco Deck", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove);
 
     // the logos side by side at the same height, centred
-    auto width = [&](const Logo& l) { return l.tex && l.h > 0 ? logoH * l.w / l.h : 0.0f; };
+    // the DDC logo 20 % smaller: at full height its wide lettering outweighs the Bavarian Builders badge
+    auto height = [&](const Logo& l) { return &l == &ddc ? 0.8f * logoH : logoH; };
+    auto width = [&](const Logo& l) { return l.tex && l.h > 0 ? height(l) * l.w / l.h : 0.0f; };
     float total = width(bb) + width(ddc) + (bb.tex && ddc.tex ? 40 * u : 0);
     float textW = ImGui::CalcTextSize("Copyright (c) 2026 Bavarian Builders").x;
     float contentW = fmaxf(total, textW);
@@ -72,8 +74,11 @@ void draw(bool* open, SDL_Renderer* renderer, ImFont* font, float scale) {
     ImVec2 p0 = ImGui::GetCursorScreenPos();
     ImGui::GetWindowDrawList()->AddRectFilled(p0, ImVec2(p0.x + contentW, p0.y + logoH + 2 * pad), IM_COL32(236, 238, 242, 255), 8 * u);
     ImGui::SetCursorScreenPos(ImVec2(p0.x + (contentW - total) / 2, p0.y + pad));
-    if(bb.tex) { ImGui::Image((ImTextureID)(intptr_t)bb.tex, ImVec2(width(bb), logoH)); if(ddc.tex) ImGui::SameLine(0, 40 * u); }
-    if(ddc.tex) ImGui::Image((ImTextureID)(intptr_t)ddc.tex, ImVec2(width(ddc), logoH));
+    if(bb.tex) { ImGui::Image((ImTextureID)(intptr_t)bb.tex, ImVec2(width(bb), height(bb))); if(ddc.tex) ImGui::SameLine(0, 40 * u); }
+    if(ddc.tex) {   // centred vertically next to the taller one
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + (logoH - height(ddc)) / 2);
+        ImGui::Image((ImTextureID)(intptr_t)ddc.tex, ImVec2(width(ddc), height(ddc)));
+    }
     ImGui::SetCursorScreenPos(ImVec2(p0.x, p0.y + logoH + 2 * pad));
     ImGui::Dummy(ImVec2(contentW, 10 * u));
 
