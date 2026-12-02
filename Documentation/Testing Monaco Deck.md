@@ -147,6 +147,17 @@ Monaco Deck --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --
 2. In Monaco Deck: Connection, Disconnect, SatBridge (USB radio), bridge 1's port, "Bridge" **"SatBridge board"**, Connect.
 3. Search, pair, drive.
 
+## Optional test 7: Droid Depot and Sphero droids (Linux only so far)
+
+Monaco Deck talks to these droids directly over the handheld's Bluetooth, in their own protocols. The mapping is fixed: left stick drives (up/down speed, left/right turn), right stick left/right turns the dome, A/B/X/Y play sounds (Droid Depot) or animations (Sphero R2-D2).
+
+1. Lift the droid off the ground (wheels free) for the first try.
+2. Settings (View button), Connection: **Bluetooth**, Droid **Droid Depot droid** or **Sphero R2-D2**, Connect.
+3. Search: a Droid Depot droid shows up as "DROID", Sphero's R2-D2 as "D2-xxxx". Pair. Pairing a Droid Depot droid takes a few seconds (start-up commands).
+4. Drive gently. If forward/back or left/right are swapped, note which.
+
+From a terminal, to see the log: `./monaco_deck --droiddepot` (or `--sphero`). The pairing is kept; next time the Deck reconnects by itself when the droid is on.
+
 ## Serial port permission
 
 For tests 3, 4 and 6: the USB serial port of a remote or bridge belongs to a group that the user isn't in by default. If Monaco Deck says "Could not open ...: Permission denied", fix that once, then log out and in again (on the Steam Deck: restart):

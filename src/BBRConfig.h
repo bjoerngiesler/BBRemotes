@@ -25,7 +25,7 @@
 #  endif
 #endif
 
-//! Bluetooth LE (DroidDepot, Sphero). Uses the ESP32 Arduino BLE library; the ESP32-S2 has no Bluetooth.
+//! Bluetooth LE on the ESP32 (NimBLE): Monaco over BLE and the commercial droids. The ESP32-S2 has no Bluetooth.
 #if !defined(BBR_HAS_BLE)
 #  if defined(ESP32) && !defined(CONFIG_IDF_TARGET_ESP32S2)
 #    define BBR_HAS_BLE 1
@@ -41,6 +41,17 @@
 #    define BBR_HAS_MONACO_BLE 1
 #  else
 #    define BBR_HAS_MONACO_BLE 0
+#  endif
+#endif
+
+//! Commercial droids over Bluetooth LE (Droid Depot, Sphero): a BLE central (CommercialBLE/BBRBLECentral.h) --
+//! NimBLE on ESP32s with BLE, BlueZ in Linux host builds (macOS: not yet; createBLECentral() returns nullptr and
+//! the protocols' init() fails).
+#if !defined(BBR_HAS_COMMERCIAL_BLE)
+#  if BBR_HAS_BLE || defined(BBR_HOST)
+#    define BBR_HAS_COMMERCIAL_BLE 1
+#  else
+#    define BBR_HAS_COMMERCIAL_BLE 0
 #  endif
 #endif
 

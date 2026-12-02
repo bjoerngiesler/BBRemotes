@@ -902,3 +902,282 @@ private:
 MBLEBackend* bb::rmt::createPlatformMBLEBackend() {
     return new BlueZBackend;
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// BLECentral for the commercial droids (Droid Depot, Sphero): a GATT client over BlueZ, synchronous, on its own
+// bus connection (one per protocol, used from one thread -- the caller's). Scanning is BlueZ discovery plus a look
+// at the device objects it creates; connecting is Device1.Connect; writes go to the GattCharacteristic1 objects.
+
+#include "CommercialBLE/BBRBLECentral.h"
+
+namespace {
+
+class BlueZCentral: public BLECentral {
+public:
+    ~BlueZCentral() { end(); }
+
+    bool begin(const std::string&) override {
+        if(bus_ != nullptr) return true;
+        if(sd_bus_open_system(&bus_) < 0) { bus_ = nullptr; fprintf(stderr, "BLE: no D-Bus system bus\n"); return false; }
+        Objects objs;
+        if(!managedObjects(objs)) { end(); return false; }
+        for(auto& o: objs) if(o.second.count("org.bluez.Adapter1")) { adapter_ = o.first; break; }
+        if(adapter_.empty()) { fprintf(stderr, "BLE: no Bluetooth adapter\n"); end(); return false; }
+        int powered = 0;
+        sd_bus_get_property_trivial(bus_, BLUEZ, adapter_.c_str(), "org.bluez.Adapter1", "Powered", nullptr, 'b', &powered);
+        if(!powered) {
+            sd_bus_error err = SD_BUS_ERROR_NULL;
+            if(sd_bus_set_property(bus_, BLUEZ, adapter_.c_str(), "org.bluez.Adapter1", "Powered", &err, "b", 1) < 0)
+                fprintf(stderr, "BLE: could not switch Bluetooth on: %s\n", err.message ? err.message : "?");
+            sd_bus_error_free(&err);
+        }
+        return true;
+    }
+
+    void end() override {
+        disconnect();
+        if(bus_ != nullptr) { sd_bus_flush_close_unref(bus_); bus_ = nullptr; }
+        adapter_.clear();
+    }
+
+    bool scan(float seconds, std::vector<Device>& found) override {
+        found.clear();
+        if(bus_ == nullptr) return false;
+        if(!startDiscovery()) return false;
+        usleep(useconds_t(seconds * 1e6));
+        Objects objs;
+        bool ok = managedObjects(objs);
+        stopDiscovery();
+        if(!ok) return false;
+        for(auto& o: objs) {
+            auto dev = o.second.find("org.bluez.Device1");
+            if(dev == o.second.end() || o.first.compare(0, adapter_.size(), adapter_) != 0) continue;
+            Device d;
+            if(!parseAddress(dev->second["Address"].s, d.addr)) continue;
+            d.randomAddress = dev->second["AddressType"].s == "random";
+            d.name = dev->second.count("Name") ? dev->second["Name"].s : "";
+            // Devices BlueZ only remembers (not seen in this scan) have no RSSI: skip them, they may be off
+            if(!dev->second.count("RSSI") && !dev->second["Connected"].b) continue;
+            found.push_back(d);
+        }
+        return true;
+    }
+
+    bool connect(const NodeAddr& addr, bool randomAddress) override {
+        if(bus_ == nullptr) return false;
+        disconnect();
+        devPath_ = adapter_ + "/dev_" + pathAddress(addr);
+        // BlueZ connects only to devices it has seen: if it hasn't (yet), look for it for a few seconds
+        if(!hasObject(devPath_)) {
+            startDiscovery();
+            for(int i = 0; i < 16 && !hasObject(devPath_); i++) usleep(500000);
+            stopDiscovery();
+            if(!hasObject(devPath_)) { fprintf(stderr, "BLE: %s not found\n", addr.toString().c_str()); devPath_.clear(); return false; }
+        }
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        int r = callWithTimeout(devPath_.c_str(), "org.bluez.Device1", "Connect", 30000000, &err);
+        if(r < 0 && !(err.name && strstr(err.name, "AlreadyConnected"))) {
+            fprintf(stderr, "BLE: connecting to %s failed: %s\n", addr.toString().c_str(), err.message ? err.message : strerror(-r));
+            sd_bus_error_free(&err);
+            devPath_.clear();
+            return false;
+        }
+        sd_bus_error_free(&err);
+        (void)randomAddress;   // BlueZ knows the address type from its scan
+        // the GATT objects exist once BlueZ has resolved the services
+        for(int i = 0; i < 100; i++) {
+            int resolved = 0;
+            sd_bus_get_property_trivial(bus_, BLUEZ, devPath_.c_str(), "org.bluez.Device1", "ServicesResolved", nullptr, 'b', &resolved);
+            if(resolved) { connected_ = true; connectedCheckMs_ = nowMS(); return true; }
+            usleep(100000);
+        }
+        fprintf(stderr, "BLE: %s connected, but its services weren't resolved\n", addr.toString().c_str());
+        disconnect();
+        return false;
+    }
+
+    void disconnect() override {
+        chars_.clear();
+        if(bus_ != nullptr && !devPath_.empty() && connected_)
+            sd_bus_call_method(bus_, BLUEZ, devPath_.c_str(), "org.bluez.Device1", "Disconnect", nullptr, nullptr, "");
+        connected_ = false;
+        devPath_.clear();
+    }
+
+    bool isConnected() override {
+        if(bus_ == nullptr || devPath_.empty() || !connected_) return false;
+        if(nowMS() - connectedCheckMs_ > 500) {   // asking BlueZ costs a round trip: twice a second is enough
+            int c = 0;
+            if(sd_bus_get_property_trivial(bus_, BLUEZ, devPath_.c_str(), "org.bluez.Device1", "Connected", nullptr, 'b', &c) < 0) c = 0;
+            connected_ = c != 0;
+            connectedCheckMs_ = nowMS();
+        }
+        return connected_;
+    }
+
+    int characteristic(const char* serviceUUID, const char* charUUID) override {
+        if(!isConnected()) return -1;
+        Objects objs;
+        if(!managedObjects(objs)) return -1;
+        std::string svc = lower(serviceUUID), chr = lower(charUUID), svcPath;
+        for(auto& o: objs) {
+            auto s = o.second.find(GATT_SVC_IF);
+            if(s != o.second.end() && o.first.compare(0, devPath_.size(), devPath_) == 0 && lower(s->second["UUID"].s) == svc) { svcPath = o.first; break; }
+        }
+        if(svcPath.empty()) return -1;
+        for(auto& o: objs) {
+            auto c = o.second.find(GATT_CHR_IF);
+            if(c == o.second.end() || c->second["Service"].s != svcPath || lower(c->second["UUID"].s) != chr) continue;
+            Char ch;
+            ch.path = o.first;
+            for(auto& f: c->second["Flags"].strv) if(f == "write-without-response") ch.command = true;
+            chars_.push_back(ch);
+            return int(chars_.size()) - 1;
+        }
+        return -1;
+    }
+
+    bool write(int chr, const uint8_t* data, size_t len) override {
+        if(chr < 0 || chr >= int(chars_.size()) || bus_ == nullptr) return false;
+        sd_bus_message* m = nullptr;
+        if(sd_bus_message_new_method_call(bus_, &m, BLUEZ, chars_[chr].path.c_str(), GATT_CHR_IF, "WriteValue") < 0) return false;
+        sd_bus_message_append_array(m, 'y', data, len);
+        sd_bus_message_append(m, "a{sv}", 1, "type", "s", chars_[chr].command ? "command" : "request");
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        int r = sd_bus_call(bus_, m, 2000000, &err, nullptr);
+        if(r < 0) {
+            static unsigned long lastReport = 0;
+            if(nowMS() - lastReport > 2000) { fprintf(stderr, "BLE: write failed: %s\n", err.message ? err.message : strerror(-r)); lastReport = nowMS(); }
+        }
+        sd_bus_error_free(&err);
+        sd_bus_message_unref(m);
+        return r >= 0;
+    }
+
+private:
+    struct Value { std::string s; bool b = false; std::vector<std::string> strv; };
+    typedef std::map<std::string, std::map<std::string, std::map<std::string, Value>>> Objects;   // path -> interface -> property
+    struct Char { std::string path; bool command = false; };
+
+    sd_bus* bus_ = nullptr;
+    std::string adapter_, devPath_;
+    bool connected_ = false;
+    unsigned long connectedCheckMs_ = 0;
+    std::vector<Char> chars_;
+
+    int callWithTimeout(const char* path, const char* iface, const char* method, uint64_t usec, sd_bus_error* err) {
+        sd_bus_message* m = nullptr;
+        int r = sd_bus_message_new_method_call(bus_, &m, BLUEZ, path, iface, method);
+        if(r < 0) return r;
+        r = sd_bus_call(bus_, m, usec, err, nullptr);
+        sd_bus_message_unref(m);
+        return r;
+    }
+
+    bool startDiscovery() {
+        sd_bus_message* m = nullptr;
+        if(sd_bus_message_new_method_call(bus_, &m, BLUEZ, adapter_.c_str(), "org.bluez.Adapter1", "SetDiscoveryFilter") >= 0) {
+            sd_bus_message_append(m, "a{sv}", 1, "Transport", "s", "le");
+            sd_bus_call(bus_, m, 0, nullptr, nullptr);
+            sd_bus_message_unref(m);
+        }
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        int r = sd_bus_call_method(bus_, BLUEZ, adapter_.c_str(), "org.bluez.Adapter1", "StartDiscovery", &err, nullptr, "");
+        bool ok = r >= 0 || (err.name && strstr(err.name, "InProgress"));
+        if(!ok) fprintf(stderr, "BLE: scanning failed: %s\n", err.message ? err.message : strerror(-r));
+        sd_bus_error_free(&err);
+        return ok;
+    }
+
+    void stopDiscovery() {
+        sd_bus_call_method(bus_, BLUEZ, adapter_.c_str(), "org.bluez.Adapter1", "StopDiscovery", nullptr, nullptr, "");
+    }
+
+    bool hasObject(const std::string& path) {
+        Objects objs;
+        return managedObjects(objs) && objs.count(path) && objs[path].count("org.bluez.Device1");
+    }
+
+    // org.freedesktop.DBus.ObjectManager.GetManagedObjects: a{oa{sa{sv}}}, keeping string, object path, bool and
+    // string array values (all this needs)
+    bool managedObjects(Objects& out) {
+        sd_bus_message* reply = nullptr;
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        int r = sd_bus_call_method(bus_, BLUEZ, "/", OBJMGR_IF, "GetManagedObjects", &err, &reply, "");
+        if(r < 0) {
+            fprintf(stderr, "BLE: BlueZ doesn't answer: %s\n", err.message ? err.message : strerror(-r));
+            sd_bus_error_free(&err);
+            return false;
+        }
+        sd_bus_error_free(&err);
+        sd_bus_message_enter_container(reply, 'a', "{oa{sa{sv}}}");
+        while(sd_bus_message_enter_container(reply, 'e', "oa{sa{sv}}") > 0) {
+            const char* path = nullptr;
+            sd_bus_message_read(reply, "o", &path);
+            auto& ifaces = out[path ? path : ""];
+            sd_bus_message_enter_container(reply, 'a', "{sa{sv}}");
+            while(sd_bus_message_enter_container(reply, 'e', "sa{sv}") > 0) {
+                const char* iface = nullptr;
+                sd_bus_message_read(reply, "s", &iface);
+                auto& props = ifaces[iface ? iface : ""];
+                sd_bus_message_enter_container(reply, 'a', "{sv}");
+                while(sd_bus_message_enter_container(reply, 'e', "sv") > 0) {
+                    const char* name = nullptr;
+                    sd_bus_message_read(reply, "s", &name);
+                    Value& v = props[name ? name : ""];
+                    const char* contents = nullptr;
+                    char type = 0;
+                    sd_bus_message_peek_type(reply, &type, &contents);
+                    if(contents && (!strcmp(contents, "s") || !strcmp(contents, "o"))) {
+                        const char* s = nullptr;
+                        sd_bus_message_enter_container(reply, 'v', contents);
+                        sd_bus_message_read_basic(reply, contents[0], &s);
+                        sd_bus_message_exit_container(reply);
+                        v.s = s ? s : "";
+                    } else if(contents && !strcmp(contents, "b")) {
+                        int b = 0;
+                        sd_bus_message_read(reply, "v", "b", &b);
+                        v.b = b != 0;
+                    } else if(contents && !strcmp(contents, "as")) {
+                        char** l = nullptr;
+                        sd_bus_message_enter_container(reply, 'v', "as");
+                        if(sd_bus_message_read_strv(reply, &l) >= 0 && l != nullptr) {
+                            for(char** p = l; *p; p++) { v.strv.push_back(*p); free(*p); }
+                            free(l);
+                        }
+                        sd_bus_message_exit_container(reply);
+                    } else sd_bus_message_skip(reply, "v");
+                    sd_bus_message_exit_container(reply);   // e
+                }
+                sd_bus_message_exit_container(reply);   // a{sv}
+                sd_bus_message_exit_container(reply);   // e
+            }
+            sd_bus_message_exit_container(reply);   // a{sa{sv}}
+            sd_bus_message_exit_container(reply);   // e
+        }
+        sd_bus_message_unref(reply);
+        return true;
+    }
+
+    static bool parseAddress(const std::string& s, NodeAddr& addr) {
+        unsigned b[6];
+        if(sscanf(s.c_str(), "%x:%x:%x:%x:%x:%x", &b[0], &b[1], &b[2], &b[3], &b[4], &b[5]) != 6) return false;
+        uint8_t mac[6];
+        for(int i = 0; i < 6; i++) mac[i] = uint8_t(b[i]);
+        addr = NodeAddr();
+        addr.fromMACAddress(mac);
+        return true;
+    }
+
+    static std::string pathAddress(const NodeAddr& addr) {   // "AA_BB_CC_DD_EE_FF", as in BlueZ's object paths
+        char buf[24];
+        snprintf(buf, sizeof buf, "%02X_%02X_%02X_%02X_%02X_%02X", addr.byte[0], addr.byte[1], addr.byte[2], addr.byte[3], addr.byte[4], addr.byte[5]);
+        return buf;
+    }
+};
+
+} // namespace
+
+BLECentral* bb::rmt::createBLECentral() {
+    return new BlueZCentral;
+}

@@ -12,8 +12,9 @@
 //! window edits them and sets `changed` (main then applies and saves them; `linkChanged`: restarts the link with
 //! the new transport) or `openDialog` (main shows the file dialog).
 struct AppPrefs {
-    enum Transport { NETWORK, SATBRIDGE, BLUETOOTH };
-    int transport = NETWORK;   // NETWORK: UDP; SATBRIDGE: through a SatBridge on satDevice; BLUETOOTH: Monaco over BLE
+    enum Transport { NETWORK, SATBRIDGE, BLUETOOTH, DROIDDEPOT, SPHERO };
+    int transport = NETWORK;   // NETWORK: UDP; SATBRIDGE: through a SatBridge on satDevice; BLUETOOTH: Monaco over BLE;
+                               // DROIDDEPOT, SPHERO: those droids over BLE
     std::string satDevice;
     std::string satRadio;      // empty: a SatBridge board (radio as flashed); else a Monaco remote as the bridge, with
     int satChannel = 0;        // this radio ("espnow", "xbee", "ble", "udp") and channel (0: its default)

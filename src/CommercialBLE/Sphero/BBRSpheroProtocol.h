@@ -4,9 +4,8 @@
 #include <Arduino.h>
 
 #include "BBRConfig.h"
-#if BBR_HAS_BLE
+#if BBR_HAS_COMMERCIAL_BLE
 
-#include <NimBLEDevice.h>
 #include "../BBRBLEProtocol.h"
 
 namespace bb {
@@ -25,7 +24,7 @@ public:
 
     virtual bool pairWith(const NodeDescription& descr) override;
 
-    virtual bool isAcceptableForDiscovery(const NimBLEAdvertisedDevice* advertisedDevice) override;
+    virtual bool isAcceptableForDiscovery(const std::string& name) override;
     virtual bool acceptsPairingRequests() override { return false; }
 
     virtual bool syncInputs(const NodeDescription& descr);
@@ -46,10 +45,10 @@ protected:
     virtual bool connect(const NodeAddr& addr) override;
     bool initialWrites();
 
-    NimBLERemoteCharacteristic *pInitialChar_, *pControlChar_;
+    int initialChar_, controlChar_;   // BLECentral characteristic handles, -1 = none
 };
 };
 };
 
-#endif // BBR_HAS_BLE
+#endif // BBR_HAS_COMMERCIAL_BLE
 #endif // #define BBRSPHEROPROTOCOL_H

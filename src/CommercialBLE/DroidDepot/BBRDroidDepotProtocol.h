@@ -2,9 +2,7 @@
 #define BBRDROIDDEPOTPROTOCOL_H
 
 #include "BBRConfig.h"
-#if BBR_HAS_BLE
-
-#include <NimBLEDevice.h>
+#if BBR_HAS_COMMERCIAL_BLE
 
 #include "../BBRBLEProtocol.h"
 
@@ -24,7 +22,7 @@ public:
     virtual Receiver* createReceiver() override { return nullptr; }
     virtual Configurator* createConfigurator() { return nullptr; }
 
-    virtual bool isAcceptableForDiscovery(const NimBLEAdvertisedDevice* advertisedDevice) override;
+    virtual bool isAcceptableForDiscovery(const std::string& name) override;
     virtual bool acceptsPairingRequests() override { return false; }
 
     virtual bool pairWith(const NodeDescription& node) override;
@@ -52,11 +50,11 @@ protected:
 
     static const std::vector<std::string> inputNames;
 
-    NimBLERemoteCharacteristic *pCharacteristic_;
+    int writeChar_;   // BLECentral characteristic handle, -1 = none
 }; // class DroidDepotProtocol
 }; // namespace rmt
 }; // namespace bb
 
-#endif // BBR_HAS_BLE
+#endif // BBR_HAS_COMMERCIAL_BLE
 
 #endif // #define BBRDROIDDEPOTPROTOCOL_H

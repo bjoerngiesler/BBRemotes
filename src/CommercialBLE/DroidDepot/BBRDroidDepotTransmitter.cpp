@@ -1,7 +1,7 @@
 #include <Arduino.h>
 
 #include "BBRConfig.h"
-#if BBR_HAS_BLE
+#if BBR_HAS_COMMERCIAL_BLE
 
 #include "BBRDroidDepotTransmitter.h"
 #include "BBRDroidDepotProtocol.h"
@@ -75,4 +75,4 @@ bool DroidDepotTransmitter::transmit() {
 }
 
 
-#endif // BBR_HAS_BLE
+#endif // BBR_HAS_COMMERCIAL_BLE

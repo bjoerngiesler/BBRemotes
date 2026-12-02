@@ -1,7 +1,7 @@
 #include <Arduino.h>
 
 #include "BBRConfig.h"
-#if BBR_HAS_BLE
+#if BBR_HAS_COMMERCIAL_BLE
 
 #include "BBRSpheroProtocol.h"
 #include "BBRSpheroTransmitter.h"
@@ -9,10 +9,10 @@
 using namespace bb;
 using namespace bb::rmt;
 
-static NimBLEUUID INITIAL_SVC_UUID("00020001-574f-4f20-5370-6865726f2121");
-static NimBLEUUID INITIAL_CHR_UUID("00020005-574f-4f20-5370-6865726f2121");
-static NimBLEUUID CONTROL_SVC_UUID("00010001-574f-4f20-5370-6865726f2121");
-static NimBLEUUID CONTROL_CHR_UUID("00010002-574f-4f20-5370-6865726f2121");
+static const char* INITIAL_SVC_UUID = "00020001-574f-4f20-5370-6865726f2121";
+static const char* INITIAL_CHR_UUID = "00020005-574f-4f20-5370-6865726f2121";
+static const char* CONTROL_SVC_UUID = "00010001-574f-4f20-5370-6865726f2121";
+static const char* CONTROL_CHR_UUID = "00010002-574f-4f20-5370-6865726f2121";
 
 static const uint8_t ESC = 0xAB;
 static const uint8_t SOP = 0x8D;
@@ -26,8 +26,8 @@ static std::vector<std::string> inputNames_ = {INPUT_NAME_SPEED, INPUT_NAME_TURN
 
 SpheroProtocol::SpheroProtocol() {
     seqnum_ = 0;
-    pInitialChar_ = nullptr;
-    pControlChar_ = nullptr;
+    initialChar_ = -1;
+    controlChar_ = -1;
 }
 
 uint8_t SpheroProtocol::numTransmitterTypes() { return 1; }
@@ -37,14 +37,8 @@ Transmitter* SpheroProtocol::createTransmitter(uint8_t transmitterType) {
     return transmitter_;
 }
 
-bool SpheroProtocol::isAcceptableForDiscovery(const NimBLEAdvertisedDevice* advertisedDevice) {
-    std::string str = advertisedDevice->getName();
-
-    if(str.rfind("D2-", 0) == 0) {
-        Serial.printf("Found device with name \"%s\"\n", str.c_str());
-        return true;
-    }
-    return false;
+bool SpheroProtocol::isAcceptableForDiscovery(const std::string& name) {
+    return name.rfind("D2-", 0) == 0;   // Sphero's R2-D2 ("D2-xxxx")
 }
 
 bool SpheroProtocol::syncInputs(const NodeDescription& descr) {
@@ -94,50 +88,17 @@ bool SpheroProtocol::pairWith(const NodeDescription& descr) {
 
 
 bool SpheroProtocol::connect(const NodeAddr& addr) {
-    if(client() == nullptr) return false;
-
-    // Connect to the remote BLE Server (NimBLE negotiates the MTU by itself).
-    Serial.printf("Connecting to %s\n", addr.toString().c_str());
-    if(pClient_->connect(bleAddress(addr)) == false) {
-        Serial.printf("Connecting failed\n");
+    initialChar_ = controlChar_ = -1;
+    if(!connectDevice(addr)) return false;
+    initialChar_ = central_->characteristic(INITIAL_SVC_UUID, INITIAL_CHR_UUID);
+    controlChar_ = central_->characteristic(CONTROL_SVC_UUID, CONTROL_CHR_UUID);
+    if(initialChar_ < 0 || controlChar_ < 0) {
+        Serial.printf("Failed to find the %s characteristic\n", initialChar_ < 0 ? "initial" : "control");
+        central_->disconnect();
+        initialChar_ = controlChar_ = -1;
         return false;
     }
-    Serial.printf(" - Connected to server\n");
-  
-    // Obtain a reference to the service we are after in the remote BLE server.
-    NimBLERemoteService* pRemoteService = pClient_->getService(INITIAL_SVC_UUID);
-    if (pRemoteService == nullptr) {
-      Serial.printf("Failed to find initial service UUID: %s\n", INITIAL_SVC_UUID.toString().c_str());
-      pClient_->disconnect();
-      return false;
-    }
-    Serial.printf(" - Found initial service\n");
-
-    // Obtain a reference to the characteristic in the service of the remote BLE server.
-    pInitialChar_ = pRemoteService->getCharacteristic(INITIAL_CHR_UUID);
-    if (pInitialChar_ == nullptr) {
-      Serial.printf("Failed to find initial writes UUID: %s\n", INITIAL_CHR_UUID.toString().c_str());
-      pClient_->disconnect();
-      return false;
-    }
-    Serial.printf(" - Found initial characteristic\n");
-
-    pRemoteService = pClient_->getService(CONTROL_SVC_UUID);
-    if (pRemoteService == nullptr) {
-      Serial.printf("Failed to find control service UUID: %s\n", CONTROL_SVC_UUID.toString().c_str());
-      pClient_->disconnect();
-      return false;
-    }
-    Serial.printf(" - Found control service\n");
-
-    // Obtain a reference to the characteristic in the service of the remote BLE server.
-    pControlChar_ = pRemoteService->getCharacteristic(CONTROL_CHR_UUID);
-    if (pControlChar_ == nullptr) {
-      Serial.printf("Failed to find control UUID: %s\n", CONTROL_CHR_UUID.toString().c_str());
-      pClient_->disconnect();
-      return false;
-    }
-    Serial.printf(" - Found control characteristic\n");
+    Serial.printf(" - Found the characteristics\n");
 
     Serial.printf(" - Doing initial writes... ");
     initialWrites();
@@ -151,18 +112,17 @@ bool SpheroProtocol::connect(const NodeAddr& addr) {
 }
 
 bool SpheroProtocol::initialWrites() {
-    if(pInitialChar_ == nullptr) {
-        Serial.printf("Initial characteristic is NULL\n");
+    if(initialChar_ < 0) {
+        Serial.printf("No initial characteristic\n");
         return false;
     }
 
     const char *initial = "usetheforce...band";
-    pInitialChar_->writeValue(initial, strlen(initial));
-    return true;
+    return central_->write(initialChar_, (const uint8_t*)initial, strlen(initial));
 }
 
 bool SpheroProtocol::transmitCommand(const Command& cmd, uint8_t *payload, uint8_t len) {
-    if(pControlChar_ == nullptr) return false;
+    if(controlChar_ < 0 || central_ == nullptr) return false;
     uint8_t buf[255], escapedBuf[255];
     uint8_t i=0, j=0, checksum=0;
 
@@ -210,8 +170,7 @@ bool SpheroProtocol::transmitCommand(const Command& cmd, uint8_t *payload, uint8
     // for(uint8_t ii=0; ii<j; ii++) Serial.printf("0x%02x ", escapedBuf[ii]);
     // Serial.printf("\n");
 
-    pControlChar_->writeValue(escapedBuf, j);
-    return true;
+    return central_->write(controlChar_, escapedBuf, j);
 }
 
-#endif // BBR_HAS_BLE
+#endif // BBR_HAS_COMMERCIAL_BLE

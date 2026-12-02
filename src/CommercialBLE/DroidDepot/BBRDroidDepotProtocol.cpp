@@ -1,7 +1,7 @@
 #include <Arduino.h>
 
 #include "BBRConfig.h"
-#if BBR_HAS_BLE
+#if BBR_HAS_COMMERCIAL_BLE
 
 #include "BBRDroidDepotProtocol.h"
 #include "BBRDroidDepotTransmitter.h"
@@ -9,9 +9,8 @@
 using namespace bb;
 using namespace bb::rmt;
 
-static NimBLEUUID SERVICE_UUID("09b600A0-3e42-41fc-b474-e9c0c8f0c801");
-static NimBLEUUID NOTIFICATION_UUID("09b600b0-3e42-41fc-b474-e9c0c8f0c801");
-static NimBLEUUID WRITE_UUID("09b600b1-3e42-41fc-b474-e9c0c8f0c801");
+static const char* SERVICE_UUID = "09b600a0-3e42-41fc-b474-e9c0c8f0c801";
+static const char* WRITE_UUID = "09b600b1-3e42-41fc-b474-e9c0c8f0c801";   // (notifications: 09b600b0-..., unused)
 
 const std::vector<std::string> DroidDepotProtocol::inputNames = {
     INPUT_NAME_SPEED, 
@@ -26,9 +25,7 @@ const std::vector<std::string> DroidDepotProtocol::inputNames = {
 static const std::string EMPTY("");
 
 DroidDepotProtocol::DroidDepotProtocol() {
-    pBLEScan_ = nullptr;
-    myDevice_ = nullptr;
-    pCharacteristic_ = nullptr;
+    writeChar_ = -1;
 }
 
 uint8_t DroidDepotProtocol::numTransmitterTypes() { return 1; }
@@ -40,55 +37,27 @@ Transmitter* DroidDepotProtocol::createTransmitter(uint8_t transmitterType) {
     return transmitter_;
 }
 
-bool DroidDepotProtocol::isAcceptableForDiscovery(const NimBLEAdvertisedDevice* advertisedDevice) {
-    if(advertisedDevice->getName() == "DROID") {
-        printf("Found device with name \"%s\"\n", advertisedDevice->getName().c_str());
-        return true;
-    }
-    return false;
+bool DroidDepotProtocol::isAcceptableForDiscovery(const std::string& name) {
+    return name == "DROID";
 }
 
 bool DroidDepotProtocol::connect(const NodeAddr& addr) {
-    //bb::rmt::printf("FIXME not connecting for now - just for test\n");
-    //return false;
-
-    if(client() == nullptr) return false;
-
-    // Connect to the remote BLE Server (NimBLE negotiates the MTU by itself).
-    Serial.printf("Connecting to %s\n", addr.toString().c_str());
-    if(pClient_->connect(bleAddress(addr)) == false) {
-        Serial.printf("Connecting failed\n");
-        return false; // keep pClient_ for the next attempt -- setting it to nullptr leaked it
-    }
-
-    Serial.printf(" - Connected to server\n");
-  
-    // Obtain a reference to the service we are after in the remote BLE server.
-    NimBLERemoteService* pRemoteService = pClient_->getService(SERVICE_UUID);
-    if (pRemoteService == nullptr) {
-      Serial.printf("Failed to find our service UUID: %s\n", SERVICE_UUID.toString().c_str());
-      pClient_->disconnect();
-      return false;
-    }
-    Serial.printf(" - Found our service\n");
-
-    // Obtain a reference to the characteristic in the service of the remote BLE server.
-    pCharacteristic_ = pRemoteService->getCharacteristic(WRITE_UUID);
-    if (pCharacteristic_ == nullptr) {
-      Serial.printf("Failed to find our characteristic UUID: %s\n", WRITE_UUID.toString().c_str());
-      pClient_->disconnect();
-      return false;
+    writeChar_ = -1;
+    if(!connectDevice(addr)) return false;
+    writeChar_ = central_->characteristic(SERVICE_UUID, WRITE_UUID);
+    if(writeChar_ < 0) {
+        Serial.printf("Failed to find the characteristic %s in service %s\n", WRITE_UUID, SERVICE_UUID);
+        central_->disconnect();
+        return false;
     }
     Serial.printf(" - Found our characteristic\n");
-
     initialWrites();
-
     return true;
 }
 
 bool DroidDepotProtocol::initialWrites() {
-    if(pCharacteristic_ == nullptr) {
-        Serial.printf("Characteristic is NULL\n");
+    if(writeChar_ < 0) {
+        Serial.printf("No characteristic\n");
         return false;
     }
 
@@ -97,13 +66,13 @@ bool DroidDepotProtocol::initialWrites() {
     static const uint8_t init2[] = {0x27, 0x42, 0x0f, 0x44, 0x44, 0x00, 0x1f, 0x00};
     static const uint8_t init3[] = {0x27, 0x42, 0x0f, 0x44, 0x44, 0x00, 0x18, 0x02};
     for(int i=0; i<4; i++) {
-        pCharacteristic_->writeValue(init1, sizeof(init1));
+        central_->write(writeChar_, init1, sizeof(init1));
         delay(500);
     }
     for(int i=0; i<2; i++) {
-        pCharacteristic_->writeValue(init2, sizeof(init2));
+        central_->write(writeChar_, init2, sizeof(init2));
         delay(500);
-        pCharacteristic_->writeValue(init3, sizeof(init3));
+        central_->write(writeChar_, init3, sizeof(init3));
         delay(500);
     }
     Serial.printf("Initial writes done\n");
@@ -132,10 +101,8 @@ bool DroidDepotProtocol::pairWith(const NodeDescription& node) {
 }
 
 bool DroidDepotProtocol::transmitCommand(uint8_t *payload, uint8_t len) {
-    if(pCharacteristic_ == nullptr) return false;
-    
-    pCharacteristic_->writeValue(payload, len);
-    return true;
+    if(writeChar_ < 0 || central_ == nullptr) return false;
+    return central_->write(writeChar_, payload, len);
 }
 
 uint8_t DroidDepotProtocol::numInputs(const NodeAddr& addr) {
@@ -153,4 +120,4 @@ InputID DroidDepotProtocol::inputWithName(const NodeAddr& addr, const std::strin
 }
 
 
-#endif // BBR_HAS_BLE
+#endif // BBR_HAS_COMMERCIAL_BLE

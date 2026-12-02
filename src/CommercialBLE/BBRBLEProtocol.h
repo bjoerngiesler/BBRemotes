@@ -4,63 +4,46 @@
 #include <Arduino.h>
 
 #include "BBRConfig.h"
-#if BBR_HAS_BLE
-
-#include <NimBLEDevice.h>
+#if BBR_HAS_COMMERCIAL_BLE
 
 #include "BBRProtocol.h"
+#include "BBRBLECentral.h"
 
 namespace bb {
 namespace rmt {
 
-//! Bluetooth Low Energy Protocol superclass for commercial BLE receivers. Uses NimBLE-Arduino (less flash and RAM
-//! than the Bluedroid-based ESP32 BLE library, more simultaneous connections). Only one BLE stack can run at a
-//! time, so everything in BBRemotes that uses BLE goes through NimBLE.
-class BLEProtocol: public Protocol, public NimBLEScanCallbacks, public NimBLEClientCallbacks {
+//! Bluetooth Low Energy Protocol superclass for commercial BLE receivers (Droid Depot, Sphero), on a BLECentral:
+//! NimBLE on the ESP32, BlueZ on Linux hosts.
+class BLEProtocol: public Protocol {
 public:
     BLEProtocol();
+    virtual ~BLEProtocol();
 
     virtual ProtocolType protocolType() override { return INVALID_PROTOCOL; }
 
     virtual bool init(const std::string& nodeName) override;
     virtual void deinit() override;
 
-    // BLE callbacks
     virtual bool discoverNodes(float timeout = 5) override;
-    virtual void onResult(const NimBLEAdvertisedDevice* advertisedDevice) override;
-
-    virtual bool isAcceptableForDiscovery(const NimBLEAdvertisedDevice* advertisedDevice) = 0;
-
-    NimBLEClient* getClient() { return pClient_; }
+    //! Whether a device found in a scan is one of this protocol's droids, by its advertised name.
+    virtual bool isAcceptableForDiscovery(const std::string& name) = 0;
 
     virtual bool requiresConnection() override { return true; }
-    virtual bool isConnected() override { return connected_; }
+    virtual bool isConnected() override { return central_ != nullptr && central_->isConnected(); }
 
     virtual bool connect() override;
 
-    // BLEClientCallbacks methods
-    void onConnect(NimBLEClient *pClient) override;
-    void onDisconnect(NimBLEClient *pClient, int reason) override;
-
 protected:
     virtual bool connect(const NodeAddr& addr) override = 0;
-    //! The node's BLE address, with the address type (public / random) remembered from discovery.
-    NimBLEAddress bleAddress(const NodeAddr& addr);
-    //! Creates the client on first use.
-    NimBLEClient* client();
+    //! Connects to the node at the BLE level, with the address type remembered from discovery or pairing.
+    bool connectDevice(const NodeAddr& addr);
 
-    NimBLEScan* pBLEScan_;
-    const NimBLEAdvertisedDevice* myDevice_;
-    NimBLERemoteCharacteristic* pRemoteCharacteristic_;
-
-    NimBLEClient* pClient_;
-
-    bool connected_;
+    BLECentral* central_;
     bool initialized_;
 };
 
 };
 }; // bb
 
-#endif // BBR_HAS_BLE
+#endif // BBR_HAS_COMMERCIAL_BLE
 #endif // BBRBLEPROTOCOL_H

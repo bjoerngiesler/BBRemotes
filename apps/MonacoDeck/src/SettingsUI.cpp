@@ -155,10 +155,21 @@ void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
     ImGui::BeginDisabled(locked);
     if(ImGui::RadioButton("Network (Wi-Fi)", uiTransport == AppPrefs::NETWORK)) uiTransport = AppPrefs::NETWORK;
     ImGui::SameLine();
-    if(ImGui::RadioButton("Bluetooth", uiTransport == AppPrefs::BLUETOOTH)) uiTransport = AppPrefs::BLUETOOTH;
+    bool bt = uiTransport == AppPrefs::BLUETOOTH || uiTransport == AppPrefs::DROIDDEPOT || uiTransport == AppPrefs::SPHERO;
+    if(ImGui::RadioButton("Bluetooth", bt)) { if(!bt) uiTransport = AppPrefs::BLUETOOTH; }
     ImGui::SameLine();
     if(ImGui::RadioButton("SatBridge (USB radio)", uiTransport == AppPrefs::SATBRIDGE)) { uiTransport = AppPrefs::SATBRIDGE; ports = Link::serialPorts(); }
     bool useSat = uiTransport == AppPrefs::SATBRIDGE;
+    if(uiTransport == AppPrefs::BLUETOOTH || uiTransport == AppPrefs::DROIDDEPOT || uiTransport == AppPrefs::SPHERO) {
+        // which kind of droid: Monaco, or a commercial one (its own protocol, mappings fixed here, no parameters)
+        static const int kinds[] = {AppPrefs::BLUETOOTH, AppPrefs::DROIDDEPOT, AppPrefs::SPHERO};
+        static const char* kindNames[] = {"Monaco droid", "Droid Depot droid", "Sphero R2-D2"};
+        int sel = 0;
+        for(int i = 0; i < 3; i++) if(uiTransport == kinds[i]) sel = i;
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
+        if(ImGui::Combo("Droid", &sel, kindNames, 3)) uiTransport = kinds[sel];
+        if(sel != 0) ImGui::TextColored(MUTED, "Left stick drives, right stick turns the dome, A/B/X/Y: sounds. Linux only so far.");
+    }
     if(useSat) {
         if(device.empty() && !ports.empty()) device = ports[0];
         auto label = [](const std::string& p) { size_t s = p.rfind('/'); return s == std::string::npos ? p : p.substr(s + 1); };

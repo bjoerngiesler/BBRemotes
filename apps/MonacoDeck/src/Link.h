@@ -32,6 +32,8 @@ struct LinkOptions {
     std::string satCommand;          // sent to the bridge first, e.g. "rss satbridge espnow 6" for a Monaco remote
     std::string udpInterface;        // UDP: interface IP ("127.0.0.1" = this computer only); empty = LAN
     bool ble = false;                // Monaco over Bluetooth LE (instead of UDP)
+    bb::rmt::ProtocolType commercial = bb::rmt::INVALID_PROTOCOL;   // DROIDDEPOT_BLE / SPHERO_BLE: a commercial droid
+                                                                    // over Bluetooth LE (instead of Monaco)
     std::string bleIdFile;           // BLE: our node ID is kept here (droids pair with it); created if missing
     std::string stateFile;           // non-empty: pairing kept in this file, so the droid is still paired after a restart
 };
@@ -166,8 +168,12 @@ private:
     void onTelemetryFrame(const bb::rmt::TelemetryFrame& f);
     void stepTelemetryStream();
 
-    // owned by the link thread
+    // owned by the link thread. proto_: the protocol in use; protocol_: the same if it is a Monaco one (droid
+    // configuration, telemetry, model), nullptr for a commercial droid
+    bb::rmt::Protocol* proto_ = nullptr;
     bb::rmt::MProtocol* protocol_ = nullptr;
+    bool setupCommercial();
+    void setCommercialMixes(const bb::rmt::NodeAddr& addr);
     bb::rmt::Transmitter* tx_ = nullptr;
     HardwareSerial satLink_;
 };

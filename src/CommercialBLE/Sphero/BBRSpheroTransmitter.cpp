@@ -1,7 +1,7 @@
 #include <Arduino.h>
 
 #include "BBRConfig.h"
-#if BBR_HAS_BLE
+#if BBR_HAS_COMMERCIAL_BLE
 
 #include "BBRSpheroTransmitter.h"
 #include "BBRSpheroProtocol.h"
@@ -135,4 +135,4 @@ void SpheroTransmitter::floatToBuf(float f, uint8_t *buf) {
     buf[3] = ((uint8_t*)&f)[0];
 }
 
-#endif // BBR_HAS_BLE
+#endif // BBR_HAS_COMMERCIAL_BLE

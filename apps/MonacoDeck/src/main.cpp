@@ -5,7 +5,7 @@
   (Link) that sends at 25 Hz. Transports: UDP (droid or SimBridge on Wi-Fi) or a SatBridge on a serial port
   (ESP-NOW droids).
 
-    monaco_deck [--sat <serial device> [--sat-bridge <radio> [--sat-channel <n>]] | --ble] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
+    monaco_deck [--sat <serial device> [--sat-bridge <radio> [--sat-channel <n>]] | --ble | --droiddepot | --sphero] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
     monaco_deck --headless [--pair <droid name>] [--seconds <n>] [--script <file>] [transport options]   (tests, no window)
     --script (also in window mode, instead of the gamepad, from pairing on): instead of the demo signal, timed inputs from a file (for tests on real droids: everything neutral
     unless the script sets it), and a log of base telemetry and all channels; see runScript().
@@ -81,6 +81,8 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--sat-bridge" && next(v)) o.satRadio = v;
         else if(a == "--sat-channel" && next(v)) o.satChannel = atoi(v.c_str());
         else if(a == "--ble") o.link.ble = true;
+        else if(a == "--droiddepot") o.link.commercial = bb::rmt::DROIDDEPOT_BLE;
+        else if(a == "--sphero") o.link.commercial = bb::rmt::SPHERO_BLE;
         else if(a == "--if" && next(v)) o.link.udpInterface = v;
         else if(a == "--loopback") o.link.udpInterface = "127.0.0.1";
         else if(a == "--name" && next(v)) o.link.name = v;
@@ -182,7 +184,8 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
         else if(k == "modelZUp") m.zUp = v == "1";
         else if(k == "modelTurns") m.turns = atoi(v.c_str()) & 3;
         else if(k == "fullscreen") m.fullscreen = v == "1";
-        else if(k == "transport") m.transport = v == "sat" ? AppPrefs::SATBRIDGE : v == "ble" ? AppPrefs::BLUETOOTH : AppPrefs::NETWORK;
+        else if(k == "transport") m.transport = v == "sat" ? AppPrefs::SATBRIDGE : v == "ble" ? AppPrefs::BLUETOOTH : v == "droiddepot" ? AppPrefs::DROIDDEPOT :
+                                                v == "sphero" ? AppPrefs::SPHERO : AppPrefs::NETWORK;
         else if(k == "satDevice") m.satDevice = v;
         else if(k == "satRadio") m.satRadio = v;
         else if(k == "satChannel") m.satChannel = atoi(v.c_str());
@@ -202,7 +205,8 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
 static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
     f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
-      << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : "udp") << "\nsatDevice=" << m.satDevice
+      << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : m.transport == AppPrefs::DROIDDEPOT ? "droiddepot" :
+                             m.transport == AppPrefs::SPHERO ? "sphero" : "udp") << "\nsatDevice=" << m.satDevice
       << "\nsatRadio=" << m.satRadio << "\nsatChannel=" << m.satChannel << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
     for(int i = 0; i < 2; i++) {
         f << "label.stickTitle" << i << "=" << m.stickTitle[i] << "\nlabel.stickY" << i << "=" << m.stickY[i]
@@ -778,6 +782,8 @@ int main(int argc, char** argv) {
     if(!opt.link.satDevice.empty()) { prefs.transport = AppPrefs::SATBRIDGE; prefs.satDevice = opt.link.satDevice; }
     if(!opt.satRadio.empty()) { prefs.satRadio = opt.satRadio; prefs.satChannel = opt.satChannel; }
     if(opt.link.ble) prefs.transport = AppPrefs::BLUETOOTH;
+    if(opt.link.commercial == bb::rmt::DROIDDEPOT_BLE) prefs.transport = AppPrefs::DROIDDEPOT;
+    if(opt.link.commercial == bb::rmt::SPHERO_BLE) prefs.transport = AppPrefs::SPHERO;
     auto linkOptions = [&opt, &prefs, &prefDir]() {
         LinkOptions lo = opt.link;
         bool sat = prefs.transport == AppPrefs::SATBRIDGE, ble = prefs.transport == AppPrefs::BLUETOOTH;
@@ -785,9 +791,12 @@ int main(int argc, char** argv) {
         if(sat && !prefs.satRadio.empty())
             lo.satCommand = "rss satbridge " + prefs.satRadio + (prefs.satChannel > 0 ? " " + std::to_string(prefs.satChannel) : "");
         lo.ble = ble;
+        bool dd = prefs.transport == AppPrefs::DROIDDEPOT, sphero = prefs.transport == AppPrefs::SPHERO;
+        lo.commercial = dd ? bb::rmt::DROIDDEPOT_BLE : sphero ? bb::rmt::SPHERO_BLE : bb::rmt::INVALID_PROTOCOL;
         if(!prefDir.empty()) lo.bleIdFile = prefDir + "ble-id.bin";
-        bool loopback = !sat && !ble && lo.udpInterface == "127.0.0.1";  // test setups get their own file
-        if(!prefDir.empty()) lo.stateFile = prefDir + (sat ? "pairing-sat.bin" : ble ? "pairing-ble.bin" : loopback ? "pairing-loopback.bin" : "pairing-udp.bin");
+        bool loopback = !sat && !ble && !dd && !sphero && lo.udpInterface == "127.0.0.1";  // test setups get their own file
+        if(!prefDir.empty()) lo.stateFile = prefDir + (sat ? "pairing-sat.bin" : ble ? "pairing-ble.bin" : dd ? "pairing-droiddepot.bin" :
+                                                       sphero ? "pairing-sphero.bin" : loopback ? "pairing-loopback.bin" : "pairing-udp.bin");
         return lo;
     };
     Link link;

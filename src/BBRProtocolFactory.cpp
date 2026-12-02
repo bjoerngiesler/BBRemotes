@@ -8,7 +8,7 @@
 #include "MCS/ESP/BBRMESPProtocol.h"
 #endif
 #include "MCS/BLE/BBRMBLEProtocol.h"
-#if BBR_HAS_BLE
+#if BBR_HAS_COMMERCIAL_BLE
 #include "CommercialBLE/DroidDepot/BBRDroidDepotProtocol.h"
 #include "CommercialBLE/Sphero/BBRSpheroProtocol.h"
 #endif
@@ -133,7 +133,7 @@ Protocol* ProtocolFactory::getOrCreateProtocol(ProtocolType type) {
         break;
 
     case SPHERO_BLE:
-#if BBR_HAS_BLE
+#if BBR_HAS_COMMERCIAL_BLE
         proto =  new SpheroProtocol;
         break;
 #else
@@ -142,7 +142,7 @@ Protocol* ProtocolFactory::getOrCreateProtocol(ProtocolType type) {
 #endif
 
     case DROIDDEPOT_BLE:
-#if BBR_HAS_BLE
+#if BBR_HAS_COMMERCIAL_BLE
         proto =  new DroidDepotProtocol;
         break;
 #else

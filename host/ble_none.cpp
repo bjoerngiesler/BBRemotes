@@ -6,3 +6,9 @@
 bb::rmt::MBLEBackend* bb::rmt::createPlatformMBLEBackend() {
     return nullptr;
 }
+
+// No BLE central either: the commercial droid protocols (Droid Depot, Sphero) report that in init() and fail.
+#include "CommercialBLE/BBRBLECentral.h"
+bb::rmt::BLECentral* bb::rmt::createBLECentral() {
+    return nullptr;
+}

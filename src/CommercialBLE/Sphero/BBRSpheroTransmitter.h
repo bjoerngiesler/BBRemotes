@@ -4,9 +4,7 @@
 #include <Arduino.h>
 
 #include "BBRConfig.h"
-#if BBR_HAS_BLE
-
-#include <NimBLEDevice.h>
+#if BBR_HAS_COMMERCIAL_BLE
 
 #include "BBRTransmitter.h"
 
@@ -36,5 +34,5 @@ protected:
 }; // rmt
 }; // bb
 
-#endif // BBR_HAS_BLE
+#endif // BBR_HAS_COMMERCIAL_BLE
 #endif // BBRSPHEROTRANSMITTER_H

@@ -466,3 +466,10 @@ private:
 MBLEBackend* bb::rmt::createPlatformMBLEBackend() {
     return new MacBackend;
 }
+
+// The commercial droid protocols (Droid Depot, Sphero) need a BLE central; macOS doesn't have one yet (CoreBluetooth
+// would do it), so their init() fails here. Linux has one (ble_bluez.cpp).
+#include "CommercialBLE/BBRBLECentral.h"
+bb::rmt::BLECentral* bb::rmt::createBLECentral() {
+    return nullptr;
+}
