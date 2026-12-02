@@ -52,9 +52,9 @@
   </link>
   <joint name="leg_tilt" type="revolute">
     <parent link="feet"/><child link="legs"/>
-    <origin xyz="0.00000 0.00000 0.10000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.5" upper="0.1" effort="10" velocity="10"/>
+    <origin xyz="0.00000 0.00000 0.10000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.1" upper="0.5" effort="10" velocity="10"/>
     <bbr:source telemetry="legs.leg_tilt"/>
-    <bbr:source telemetry="legs.mode" scale="-0.31416"/>
+    <bbr:source telemetry="legs.mode" scale="0.31416"/>
   </joint>
   <link name="body">
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="body.stl"/></geometry><material name="white"/></visual>
@@ -63,9 +63,9 @@
   </link>
   <joint name="body_tilt" type="revolute">
     <parent link="legs"/><child link="body"/>
-    <origin xyz="0.00000 0.00000 0.64000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.1" upper="0.8" effort="10" velocity="10"/>
+    <origin xyz="0.00000 0.00000 0.64000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.8" upper="0.1" effort="10" velocity="10"/>
     <bbr:source telemetry="legs.body_tilt"/>
-    <bbr:source telemetry="legs.mode" scale="0.62832"/>
+    <bbr:source telemetry="legs.mode" scale="-0.62832"/>
   </joint>
   <link name="center_leg">
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="center_leg.stl"/></geometry><material name="white"/></visual>

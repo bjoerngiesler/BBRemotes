@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Writes a simple R2-D2 model: model.urdf and its STLs. Solid shapes with roughly R2's proportions (about 1.1 m
-tall), in 2-leg and 3-leg stance: in 3-leg stance the outer legs lean back 18 degrees on their ankles, the body
-leans forward 18 degrees (36 degrees between body and legs), and the centre leg continues the body's line down to
-the floor.
+tall), in 2-leg and 3-leg stance: in 3-leg stance the outer legs lean forward 18 degrees on their ankles, the body
+leans back 18 degrees (36 degrees between body and legs), and the centre leg continues the body's line down to
+the floor, in front.
 
     python3 make_model.py        (in this folder)
 
@@ -35,8 +35,8 @@ SKIRT_BOT, SKIRT_R = -0.44, 0.16   # m: the skirt below the body, narrowing to t
 LEG_Y = BODY_R + 0.042     # m: outer legs' centre plane, either side
 FOOT_H = 0.08              # m: height of the centre foot (ankle above its sole)
 SHAFT = 0.12               # m: centre leg below the skirt when up
-LEG_3 = -18 * DEG          # 3-leg: outer legs lean back (shoulders to the rear) ...
-BODY_3 = 36 * DEG          # ... and the body forward relative to them: 18 degrees forward of the vertical
+LEG_3 = 18 * DEG           # 3-leg: outer legs lean forward (shoulders ahead of the feet) ...
+BODY_3 = -36 * DEG         # ... and the body back relative to them: 18 degrees back from the vertical (dome to the rear)
 # 3-leg: how far the centre leg extends so its foot stands on the ground: the shoulders sink as the legs lean
 SHOULDER_3 = ANKLE + (SHOULDER - ANKLE) * math.cos(LEG_3)
 EXT_3 = (SHOULDER_3 - FOOT_H) / math.cos(LEG_3 + BODY_3) - (-SKIRT_BOT + SHAFT)
@@ -101,10 +101,10 @@ def main():
     u += joint("feet", "fixed", "yaw_link", "feet")
     u += link("legs", visual("legs.stl", "white"))
     u += joint("leg_tilt", "revolute", "feet", "legs", ['telemetry="legs.leg_tilt"', f'telemetry="legs.mode" scale="{LEG_3:.5f}"'],
-               xyz=(0, 0, ANKLE), axis="0 1 0", limit=(-0.5, 0.1))
+               xyz=(0, 0, ANKLE), axis="0 1 0", limit=(-0.1, 0.5))
     u += link("body", visual("body.stl", "white") + visual("body_panels.stl", "blue"), inertial=(25, "0 0 -0.15", 1.2, 1.2, 0.7))
     u += joint("body_tilt", "revolute", "legs", "body", ['telemetry="legs.body_tilt"', f'telemetry="legs.mode" scale="{BODY_3:.5f}"'],
-               xyz=(0, 0, SHOULDER - ANKLE), axis="0 1 0", limit=(-0.1, 0.8))
+               xyz=(0, 0, SHOULDER - ANKLE), axis="0 1 0", limit=(-0.8, 0.1))
     u += link("center_leg", visual("center_leg.stl", "white"))
     u += joint("center_leg", "prismatic", "body", "center_leg", ['telemetry="legs.center_ext"', f'telemetry="legs.mode" scale="{EXT_3:.5f}"'],
                xyz=(0, 0, SKIRT_BOT), axis="0 0 -1", limit=(0, 0.2))
