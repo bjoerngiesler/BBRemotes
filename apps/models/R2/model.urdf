@@ -1,0 +1,89 @@
+<?xml version="1.0"?>
+<!-- Simple R2-D2 for Monaco Deck and the Simulator: solid shapes, 2-leg and 3-leg stance. Written by make_model.py.
+     bbr:source says where a joint's value comes from, tried in order until one has data:
+       telemetry="<group>.<channel>"      an extended telemetry channel
+       state="speed|pitch|roll|heading"   base telemetry (the state packet; degrees and m/s as sent)
+       integrate="state.speed"            the integral of a source over time
+       odometry="x|y"                     position from speed over ground and base_yaw
+     scale and offset map the source's value to the joint (value * scale + offset).
+     Colours: by material name; colors.txt in this folder, or <folder>-colors.txt in the app's model folder,
+     overrides them ("name = r g b" or "name = #rrggbb"). -->
+<robot name="R2" xmlns:bbr="https://github.com/bjoerngiesler/BBRemotes">
+  <material name="white"><color rgba="0.93 0.94 0.95 1"/></material>
+  <material name="blue"><color rgba="0.16 0.33 0.70 1"/></material>
+  <material name="silver"><color rgba="0.76 0.78 0.81 1"/></material>
+  <material name="grey"><color rgba="0.42 0.45 0.49 1"/></material>
+  <material name="black"><color rgba="0.07 0.08 0.10 1"/></material>
+  <link name="base_footprint">
+  </link>
+  <link name="base_x_link">
+  </link>
+  <link name="base_y_link">
+  </link>
+  <link name="yaw_link">
+  </link>
+  <joint name="base_x" type="prismatic">
+    <parent link="base_footprint"/><child link="base_x_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
+    <bbr:source telemetry="base.x"/>
+    <bbr:source odometry="x"/>
+  </joint>
+  <joint name="base_y" type="prismatic">
+    <parent link="base_x_link"/><child link="base_y_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
+    <bbr:source telemetry="base.y"/>
+    <bbr:source odometry="y"/>
+  </joint>
+  <joint name="base_yaw" type="continuous">
+    <parent link="base_y_link"/><child link="yaw_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 0 1"/>
+    <bbr:source telemetry="base.yaw"/>
+    <bbr:source state="heading" scale="-0.01745329"/>
+  </joint>
+  <link name="legs">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="legs.stl"/></geometry><material name="white"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="feet.stl"/></geometry><material name="grey"/></visual>
+  </link>
+  <joint name="legs" type="fixed">
+    <parent link="yaw_link"/><child link="legs"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/>
+  </joint>
+  <link name="body">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="body.stl"/></geometry><material name="white"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="body_panels.stl"/></geometry><material name="blue"/></visual>
+    <inertial><origin xyz="0 0 -0.15"/><mass value="25"/><inertia ixx="1.2" iyy="1.2" izz="0.7" ixy="0" ixz="0" iyz="0"/></inertial>
+  </link>
+  <joint name="body_tilt" type="revolute">
+    <parent link="legs"/><child link="body"/>
+    <origin xyz="0.00000 0.00000 0.74000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.5" upper="0.2" effort="10" velocity="10"/>
+    <bbr:source telemetry="legs.body_tilt"/>
+    <bbr:source telemetry="legs.mode" scale="-0.31416"/>
+  </joint>
+  <link name="center_leg">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="center_leg.stl"/></geometry><material name="white"/></visual>
+  </link>
+  <joint name="center_leg" type="prismatic">
+    <parent link="body"/><child link="center_leg"/>
+    <origin xyz="0.00000 0.00000 -0.44000" rpy="0 0 0"/><axis xyz="0 0 -1"/><limit lower="0" upper="0.2" effort="10" velocity="10"/>
+    <bbr:source telemetry="legs.center_ext"/>
+    <bbr:source telemetry="legs.mode" scale="0.13397"/>
+  </joint>
+  <link name="center_foot">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="center_foot.stl"/></geometry><material name="grey"/></visual>
+  </link>
+  <joint name="center_foot" type="revolute">
+    <parent link="center_leg"/><child link="center_foot"/>
+    <origin xyz="0.00000 0.00000 -0.12000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.5" upper="0.5" effort="10" velocity="10"/><mimic joint="body_tilt" multiplier="-1" offset="0"/>
+  </joint>
+  <link name="dome">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="dome.stl"/></geometry><material name="silver"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="dome_panels.stl"/></geometry><material name="blue"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="dome_eye.stl"/></geometry><material name="black"/></visual>
+    <inertial><origin xyz="0 0 0.08"/><mass value="3"/><inertia ixx="0.06" iyy="0.06" izz="0.08" ixy="0" ixz="0" iyz="0"/></inertial>
+  </link>
+  <joint name="dome" type="continuous">
+    <parent link="body"/><child link="dome"/>
+    <origin xyz="0.00000 0.00000 0.13000" rpy="0 0 0"/><axis xyz="0 0 1"/>
+    <bbr:source telemetry="dome.heading"/>
+  </joint>
+</robot>

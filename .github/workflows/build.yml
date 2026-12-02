@@ -77,7 +77,7 @@ jobs:
           cp apps/MonacoDeck/monaco_deck apps/Simulator/bbr_simulator examples/MonacoHostTools/monaco_simbridge examples/MonacoHostTools/monaco_rx \
              examples/MonacoHostTools/monaco_tx examples/MonacoHostTools/viewer.html $d/
           cp "Documentation/Testing Monaco Deck.md" $d/HOWTO.md
-          mkdir -p $d/models && cp -r apps/models/DO $d/models/   # droid models (URDF), found next to the programs
+          mkdir -p $d/models && cp -r apps/models/DO apps/models/BB8 apps/models/R2 $d/models/   # droid models (URDF), found next to the programs
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
           $d/monaco_deck --version >> $d/VERSION.txt
           echo "--- what the binaries need at run time:"

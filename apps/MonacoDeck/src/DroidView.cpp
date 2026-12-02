@@ -9,13 +9,6 @@
 #include <sstream>
 #include <unordered_map>
 
-#if __has_include("models/DOModel.inc")
-#include "models/DOModel.inc"
-#define HAVE_DO_MODEL 1
-#else
-#define HAVE_DO_MODEL 0
-#endif
-
 static const float D2R = 3.14159265f / 180.0f;
 
 // ---- tiny math ----
@@ -46,92 +39,10 @@ static M3 rotY(float a) { float c = cosf(a), s = sinf(a); return {{{c, 0, s}, {0
 static M3 rotZ(float a) { float c = cosf(a), s = sinf(a); return {{{c, -s, 0}, {s, c, 0}, {0, 0, 1}}}; }
 
 // ---- base64 ----
-static std::vector<uint8_t> decodeBase64(const char* const* chunks) {
-    static int8_t table[256];
-    static bool init = false;
-    if(!init) {
-        memset(table, -1, sizeof(table));
-        const char* a = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        for(int i = 0; i < 64; i++) table[(uint8_t)a[i]] = i;
-        init = true;
-    }
-    std::vector<uint8_t> out;
-    uint32_t acc = 0;
-    int bits = 0;
-    for(int c = 0; chunks[c] != nullptr; c++) {
-        for(const char* p = chunks[c]; *p; p++) {
-            int8_t v = table[(uint8_t)*p];
-            if(v < 0) continue; // '=' padding
-            acc = (acc << 6) | v;
-            bits += 6;
-            if(bits >= 8) { bits -= 8; out.push_back((acc >> bits) & 0xff); }
-        }
-    }
-    return out;
-}
-
-bool DroidView::haveBuiltinDO() { return HAVE_DO_MODEL; }
-
 size_t DroidView::triangles() const {
     size_t n = 0;
     for(const Part& p: parts_) n += p.idx.size() / 3;
     return n;
-}
-
-bool DroidView::loadDO() {
-#if !HAVE_DO_MODEL
-    return false;
-#else
-    std::vector<uint8_t> bin = decodeBase64(DO_MODEL_DATA);
-    // colors as in the simulation (wheels light grey, chassis blue grey, neck dark, head light)
-    struct Col { const char* name; float r, g, b; } cols[] = {
-        {"wheelL", 0.80f, 0.82f, 0.85f}, {"wheelR", 0.80f, 0.82f, 0.85f}, {"chassis", 0.34f, 0.44f, 0.55f},
-        {"neck", 0.42f, 0.46f, 0.52f}, {"head", 0.86f, 0.88f, 0.90f},
-    };
-    parts_.clear();
-    for(const ModelPartInfo& info: DO_MODEL_PARTS) {
-        size_t vBytes = size_t(info.nV) * 3 * sizeof(float);
-        size_t iBytes = size_t(info.nI) * (info.i32 ? 4 : 2);
-        if(info.vOff + vBytes > bin.size() || info.iOff + iBytes > bin.size()) { parts_.clear(); return false; }
-        Part p;
-        p.name = info.name;
-        p.v.resize(size_t(info.nV) * 3);
-        memcpy(p.v.data(), bin.data() + info.vOff, vBytes);
-        p.idx.resize(info.nI);
-        for(unsigned i = 0; i < info.nI; i++) {
-            uint32_t ix = 0;
-            if(info.i32) memcpy(&ix, bin.data() + info.iOff + 4 * i, 4);
-            else { uint16_t s; memcpy(&s, bin.data() + info.iOff + 2 * i, 2); ix = s; }
-            if(ix >= info.nV) { parts_.clear(); return false; }
-            p.idx[i] = ix;
-        }
-        p.r = p.g = p.b = 0.7f;
-        for(auto& c: cols) if(p.name == c.name) { p.r = c.r; p.g = c.g; p.b = c.b; }
-        parts_.push_back(std::move(p));
-    }
-    memcpy(headPivot_, DO_MODEL_HEAD_PIVOT, sizeof(headPivot_));
-
-    // Tyres: the CAD wheels are rims; the simulation adds open cylinders (r 126 mm, 34 mm wide, at +-50 mm).
-    for(float zc: {-0.05f, 0.05f}) {
-        Part t;
-        t.name = zc < 0 ? "tyreL" : "tyreR";
-        const int N = 48;
-        const float R = 0.126f, hw = 0.017f;
-        for(int i = 0; i < N; i++) {
-            float a = i * 2 * 3.14159265f / N;
-            for(float dz: {-hw, hw}) { t.v.push_back(R * cosf(a)); t.v.push_back(R * sinf(a)); t.v.push_back(zc + dz); }
-        }
-        for(int i = 0; i < N; i++) {
-            uint32_t a0 = 2 * i, a1 = 2 * i + 1, b0 = 2 * ((i + 1) % N), b1 = b0 + 1;
-            t.idx.insert(t.idx.end(), {a0, b0, a1, a1, b0, b1});
-        }
-        t.r = 0.19f; t.g = 0.21f; t.b = 0.23f;
-        parts_.push_back(std::move(t));
-    }
-    articulated_ = true; urdfMode_ = false;
-    for(Part& p: parts_) smoothNormals(p);
-    return !parts_.empty();
-#endif
 }
 
 void DroidView::loadSimpleDO() {
@@ -229,7 +140,7 @@ void DroidView::loadSimpleDO() {
 namespace {
 
 // A part while loading: global vertex indices, remapped to the part's own vertices at the end.
-struct LoadPart { std::string name; float r = 0.72f, g = 0.74f, b = 0.78f; std::vector<uint32_t> idx; };
+struct LoadPart { std::string name, material; float r = 0.72f, g = 0.74f, b = 0.78f; std::vector<uint32_t> idx; };
 
 std::string lowerExt(const std::string& path) {
     size_t dot = path.find_last_of('.');
@@ -261,11 +172,12 @@ bool readObj(const std::string& path, std::vector<V3>& verts, std::vector<LoadPa
     std::ifstream f(path);
     if(!f) { error = "Can't open " + path; return false; }
     std::map<std::string, V3> mtl;
-    std::string line, object = "model";
+    std::string line, object = "model", material;
     V3 color{0.72f, 0.74f, 0.78f};
     auto newPart = [&] {
         if(parts.empty() || !parts.back().idx.empty()) parts.emplace_back();
-        parts.back().name = object; parts.back().r = color.x; parts.back().g = color.y; parts.back().b = color.z;
+        parts.back().name = object; parts.back().material = material;
+        parts.back().r = color.x; parts.back().g = color.y; parts.back().b = color.z;
     };
     newPart();
     std::vector<long> face;
@@ -292,6 +204,7 @@ bool readObj(const std::string& path, std::vector<V3>& verts, std::vector<LoadPa
             std::string name; ls >> std::ws; std::getline(ls, name);
             auto it = mtl.find(name);
             if(it != mtl.end()) color = it->second;
+            material = name;
             newPart();
         }
         else if(key == "mtllib") {
@@ -332,6 +245,29 @@ bool readStl(const std::string& path, std::vector<V3>& verts, std::vector<LoadPa
     }
     for(uint32_t i = 0; i < verts.size(); i++) parts.back().idx.push_back(i);
     return true;
+}
+
+//! Colours by material name: lines "name = r g b" (0..1) or "name = #rrggbb"; lines starting with # are comments.
+//! Later files override earlier ones.
+void readPalette(const std::string& path, std::map<std::string, V3>& palette) {
+    std::ifstream f(path);
+    std::string line;
+    while(std::getline(f, line)) {
+        size_t s = line.find_first_not_of(" \t");
+        if(s == std::string::npos || line[s] == '#') continue;
+        size_t eq = line.find('=');
+        if(eq == std::string::npos) continue;
+        std::string name = line.substr(s, eq - s), val = line.substr(eq + 1);
+        while(!name.empty() && isspace((unsigned char)name.back())) name.pop_back();
+        size_t vs = val.find_first_not_of(" \t");
+        if(name.empty() || vs == std::string::npos) continue;
+        V3 c{0, 0, 0};
+        if(val[vs] == '#') {
+            unsigned long rgb = strtoul(val.c_str() + vs + 1, nullptr, 16);
+            c = {((rgb >> 16) & 255) / 255.0f, ((rgb >> 8) & 255) / 255.0f, (rgb & 255) / 255.0f};
+        } else if(sscanf(val.c_str() + vs, "%f %f %f", &c.x, &c.y, &c.z) != 3) continue;
+        palette[name] = c;
+    }
 }
 
 } // namespace
@@ -476,9 +412,49 @@ static M3 axisAngle(V3 a, float q) {
                {t * a.x * a.z - s * a.y, t * a.y * a.z + s * a.x, t * a.z * a.z + c}}};
 }
 
-bool DroidView::loadURDF(const std::string& path, std::string& error) {
+// Forward kinematics in the URDF frame: per link its rotation and position, roots (links that are no joint's child)
+// at the origin
+static void forwardKinematics(const UrdfModel& urdf_, const std::map<std::string, float>& joints, std::vector<M3>& R, std::vector<V3>& t) {
+    size_t n = urdf_.links.size();
+    R.assign(n, M3{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
+    t.assign(n, V3{0, 0, 0});
+    std::vector<bool> done(n, true);
+    for(const UrdfJoint& j: urdf_.joints) done[urdf_.linkIndex(j.child)] = false;
+    for(size_t pass = 0; pass < n; pass++) {
+        bool progress = false;
+        for(const UrdfJoint& j: urdf_.joints) {
+            int pi = urdf_.linkIndex(j.parent), ci = urdf_.linkIndex(j.child);
+            if(done[ci] || !done[pi]) continue;
+            auto value = [&](const std::string& n) { auto it = joints.find(n); return it == joints.end() ? 0.0f : it->second; };
+            float q = j.mimic.empty() ? value(j.name) : value(j.mimic) * j.mimicMultiplier + j.mimicOffset;
+            M3 Ro = rpyMatrix(j.rpy);
+            V3 to = {j.xyz[0], j.xyz[1], j.xyz[2]};
+            M3 Rj = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
+            V3 tj = {0, 0, 0};
+            V3 axis = {j.axis[0], j.axis[1], j.axis[2]};
+            if(j.type == UrdfJoint::REVOLUTE || j.type == UrdfJoint::CONTINUOUS) Rj = axisAngle(axis, q);
+            else if(j.type == UrdfJoint::PRISMATIC) tj = normalize(axis) * q;
+            R[ci] = R[pi] * Ro * Rj;
+            t[ci] = R[pi] * (to + Ro * tj) + t[pi];
+            done[ci] = true;
+            progress = true;
+        }
+        if(!progress) break;
+    }
+}
+
+bool DroidView::loadURDF(const std::string& path, std::string& error, const std::string& colorsFile) {
     UrdfModel m;
     if(!m.load(path, error)) return false;
+    // colours by material name: the model's own colors.txt, then the builder's (e.g. their droid's paint)
+    std::map<std::string, V3> palette;
+    readPalette(m.folder + "colors.txt", palette);
+    if(!colorsFile.empty()) readPalette(colorsFile, palette);
+    auto colour = [&](Part& p, const std::string& material, float r, float g, float b) {
+        auto it = material.empty() ? palette.end() : palette.find(material);
+        if(it != palette.end()) { p.r = it->second.x; p.g = it->second.y; p.b = it->second.z; }
+        else { p.r = r; p.g = g; p.b = b; }
+    };
     std::vector<Part> parts;
     size_t tris = 0;
     for(size_t li = 0; li < m.links.size(); li++) {
@@ -486,7 +462,7 @@ bool DroidView::loadURDF(const std::string& path, std::string& error) {
             Part p;
             p.name = m.links[li].name;
             p.link = int(li);
-            p.r = vis.rgba[0]; p.g = vis.rgba[1]; p.b = vis.rgba[2];
+            colour(p, vis.material, vis.rgba[0], vis.rgba[1], vis.rgba[2]);
             M3 R = rpyMatrix(vis.rpy);
             for(int i = 0; i < 3; i++) for(int j = 0; j < 3; j++) p.vis[3 * i + j] = R.m[i][j];
             p.vis[9] = vis.xyz[0]; p.vis[10] = vis.xyz[1]; p.vis[11] = vis.xyz[2];
@@ -498,8 +474,31 @@ bool DroidView::loadURDF(const std::string& path, std::string& error) {
                 std::string ext = lowerExt(vis.mesh), err;
                 bool ok = ext == "stl" ? readStl(vis.mesh, verts, lp, err) : ext == "obj" ? readObj(vis.mesh, verts, lp, err) : false;
                 if(!ok) { error = err.empty() ? "Unknown mesh format: " + vis.mesh : err; return false; }
-                for(V3& v: verts) vtx(v.x * vis.meshScale[0], v.y * vis.meshScale[1], v.z * vis.meshScale[2]);
-                for(auto& part: lp) p.idx.insert(p.idx.end(), part.idx.begin(), part.idx.end());
+                std::vector<const LoadPart*> groups;
+                for(const LoadPart& part: lp) if(!part.idx.empty()) groups.push_back(&part);
+                if(groups.size() <= 1) {   // one colour: the visual's
+                    for(V3& v: verts) vtx(v.x * vis.meshScale[0], v.y * vis.meshScale[1], v.z * vis.meshScale[2]);
+                    for(auto& part: lp) p.idx.insert(p.idx.end(), part.idx.begin(), part.idx.end());
+                } else {
+                    // an OBJ with several materials: a part per material group, each with its own vertices,
+                    // coloured by the palette, else the .mtl file's colour (no material: the visual's colour)
+                    for(const LoadPart* g: groups) {
+                        Part q;
+                        q.name = p.name; q.link = p.link; memcpy(q.vis, p.vis, sizeof(q.vis));
+                        if(g->material.empty()) colour(q, vis.material, vis.rgba[0], vis.rgba[1], vis.rgba[2]);
+                        else colour(q, g->material, g->r, g->g, g->b);
+                        std::vector<uint32_t> remap(verts.size(), UINT32_MAX);
+                        for(uint32_t i: g->idx) {
+                            if(remap[i] == UINT32_MAX) {
+                                remap[i] = uint32_t(q.v.size() / 3);
+                                q.v.insert(q.v.end(), {verts[i].x * vis.meshScale[0], verts[i].y * vis.meshScale[1], verts[i].z * vis.meshScale[2]});
+                            }
+                            q.idx.push_back(remap[i]);
+                        }
+                        tris += q.idx.size() / 3;
+                        parts.push_back(std::move(q));
+                    }
+                }
             } else if(vis.geometry == UrdfVisual::BOX) {
                 float hx = vis.size[0] / 2, hy = vis.size[1] / 2, hz = vis.size[2] / 2;
                 for(int i = 0; i < 8; i++) vtx(i & 1 ? hx : -hx, i & 2 ? hy : -hy, i & 4 ? hz : -hz);
@@ -537,39 +536,29 @@ bool DroidView::loadURDF(const std::string& path, std::string& error) {
     urdf_ = std::move(m);
     urdfMode_ = true;
     articulated_ = false;
+    // its height at the zero pose (for framing it in a view)
+    std::vector<M3> R;
+    std::vector<V3> t;
+    forwardKinematics(urdf_, {}, R, t);
+    urdfHeight_ = 0;
+    for(const Part& p: parts_) {
+        if(p.link < 0 || size_t(p.link) >= R.size()) continue;
+        M3 Rv = m3From(p.vis);
+        for(size_t i = 0; i + 2 < p.v.size(); i += 3) {
+            V3 w = R[p.link] * (Rv * V3{p.v[i], p.v[i + 1], p.v[i + 2]} + V3{p.vis[9], p.vis[10], p.vis[11]}) + t[p.link];
+            urdfHeight_ = std::max(urdfHeight_, w.z);
+        }
+    }
     return true;
 }
 
 void DroidView::drawURDF(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const std::map<std::string, float>& joints,
                          float groundY) {
     if(!urdfMode_) return;
-    // Forward kinematics in the URDF frame: roots (links that are no joint's child) at the origin
     size_t n = urdf_.links.size();
-    std::vector<M3> R(n, M3{{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}});
-    std::vector<V3> t(n, V3{0, 0, 0});
-    std::vector<bool> done(n, true);
-    for(const UrdfJoint& j: urdf_.joints) done[urdf_.linkIndex(j.child)] = false;
-    for(size_t pass = 0; pass < n; pass++) {
-        bool progress = false;
-        for(const UrdfJoint& j: urdf_.joints) {
-            int pi = urdf_.linkIndex(j.parent), ci = urdf_.linkIndex(j.child);
-            if(done[ci] || !done[pi]) continue;
-            auto value = [&](const std::string& n) { auto it = joints.find(n); return it == joints.end() ? 0.0f : it->second; };
-            float q = j.mimic.empty() ? value(j.name) : value(j.mimic) * j.mimicMultiplier + j.mimicOffset;
-            M3 Ro = rpyMatrix(j.rpy);
-            V3 to = {j.xyz[0], j.xyz[1], j.xyz[2]};
-            M3 Rj = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
-            V3 tj = {0, 0, 0};
-            V3 axis = {j.axis[0], j.axis[1], j.axis[2]};
-            if(j.type == UrdfJoint::REVOLUTE || j.type == UrdfJoint::CONTINUOUS) Rj = axisAngle(axis, q);
-            else if(j.type == UrdfJoint::PRISMATIC) tj = normalize(axis) * q;
-            R[ci] = R[pi] * Ro * Rj;
-            t[ci] = R[pi] * (to + Ro * tj) + t[pi];
-            done[ci] = true;
-            progress = true;
-        }
-        if(!progress) break;
-    }
+    std::vector<M3> R;
+    std::vector<V3> t;
+    forwardKinematics(urdf_, joints, R, t);
     // into the view frame (x forward, y up, z right): (x, z + groundY, -y)
     const M3 C = {{{1, 0, 0}, {0, 0, 1}, {0, -1, 0}}};
     linkXf_.assign(n * 12, 0);
@@ -610,7 +599,7 @@ void DroidView::smoothNormals(Part& p) {
     }
 }
 
-// The triangle pipeline: per part a rotation and offset into the view frame -- from the pose (built-in D-O), or from
+// The triangle pipeline: per part a rotation and offset into the view frame -- from the pose (the simple D-O), or from
 // the URDF link transforms (pose == nullptr) -- then shading, depth sort, drawing.
 void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const Pose* posePtr) {
     if(parts_.empty()) return;

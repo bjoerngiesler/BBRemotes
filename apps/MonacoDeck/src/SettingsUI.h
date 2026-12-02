@@ -24,8 +24,7 @@ struct AppPrefs {
     bool connected = true;     // the link runs (Connect / Disconnect in the settings); not saved, the app connects at start
     bool linkChanged = false;
     bool fullscreen = true;    // borderless full screen; F11 / Alt+Enter toggle
-    std::string path;          // model file; empty = the droid's URDF model (models/<name>), or with builtin the
-    bool builtin = false;      // simple D-O compiled into the app
+    std::string path;          // a URDF model (…/model.urdf) or a single OBJ/STL file; empty = the droid's model
     bool zUp = false;          // the file's up axis is z (common for STL)
     int turns = 0;             // quarter turns about the vertical
     std::string modelsDir;     // OBJ and STL files here are listed for picking

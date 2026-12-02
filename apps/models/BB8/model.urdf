@@ -1,0 +1,79 @@
+<?xml version="1.0"?>
+<!-- Mock BB-8 for Monaco Deck and the Simulator, after the BB-8 browser simulation. Written by make_model.py.
+     bbr:source says where a joint's value comes from, tried in order until one has data:
+       telemetry="<group>.<channel>"      an extended telemetry channel
+       state="speed|pitch|roll|heading"   base telemetry (the state packet; degrees and m/s as sent)
+       integrate="state.speed"            the integral of a source over time
+       odometry="x|y"                     position from speed over ground and base_yaw
+     scale and offset map the source's value to the joint (value * scale + offset).
+     Colours: by material name; colors.txt in this folder, or <folder>-colors.txt in the app's model folder,
+     overrides them ("name = r g b" or "name = #rrggbb"). -->
+<robot name="BB8" xmlns:bbr="https://github.com/bjoerngiesler/BBRemotes">
+  <material name="white"><color rgba="0.96 0.95 0.93 1"/></material>
+  <material name="orange"><color rgba="0.91 0.45 0.16 1"/></material>
+  <material name="grey"><color rgba="0.60 0.64 0.68 1"/></material>
+  <material name="black"><color rgba="0.08 0.09 0.11 1"/></material>
+  <link name="base_footprint">
+  </link>
+  <link name="base_x_link">
+  </link>
+  <link name="base_y_link">
+  </link>
+  <link name="yaw_link">
+  </link>
+  <joint name="base_x" type="prismatic">
+    <parent link="base_footprint"/><child link="base_x_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
+    <bbr:source telemetry="base.x"/>
+    <bbr:source odometry="x"/>
+  </joint>
+  <joint name="base_y" type="prismatic">
+    <parent link="base_x_link"/><child link="base_y_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
+    <bbr:source telemetry="base.y"/>
+    <bbr:source odometry="y"/>
+  </joint>
+  <joint name="base_yaw" type="continuous">
+    <parent link="base_y_link"/><child link="yaw_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 0 1"/>
+    <bbr:source telemetry="base.yaw"/>
+    <bbr:source state="heading" scale="-0.01745329"/>
+  </joint>
+  <link name="ball">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="ball.stl"/></geometry><material name="white"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="ball_rings.stl"/></geometry><material name="orange"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="ball_rings_inner.stl"/></geometry><material name="grey"/></visual>
+    <inertial><origin xyz="0 0 0"/><mass value="4.0"/><inertia ixx="0.17" iyy="0.17" izz="0.17" ixy="0" ixz="0" iyz="0"/></inertial>
+  </link>
+  <joint name="ball" type="continuous">
+    <parent link="yaw_link"/><child link="ball"/>
+    <origin xyz="0.00000 0.00000 0.25300" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <bbr:source telemetry="drive.ball_ang"/>
+    <bbr:source integrate="state.speed" scale="3.95257"/>
+  </joint>
+  <link name="dome_pitch_link">
+  </link>
+  <link name="dome_roll_link">
+  </link>
+  <joint name="dome_pitch" type="revolute">
+    <parent link="yaw_link"/><child link="dome_pitch_link"/>
+    <origin xyz="0.00000 0.00000 0.25300" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
+    <bbr:source telemetry="dome.pitch"/>
+  </joint>
+  <joint name="dome_roll" type="revolute">
+    <parent link="dome_pitch_link"/><child link="dome_roll_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
+    <bbr:source telemetry="dome.roll"/>
+  </joint>
+  <link name="dome">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="dome.stl"/></geometry><material name="white"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="dome_band.stl"/></geometry><material name="orange"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="dome_eye.stl"/></geometry><material name="black"/></visual>
+    <inertial><origin xyz="0 0 0.05"/><mass value="0.8"/><inertia ixx="0.006" iyy="0.006" izz="0.008" ixy="0" ixz="0" iyz="0"/></inertial>
+  </link>
+  <joint name="dome_heading" type="continuous">
+    <parent link="dome_roll_link"/><child link="dome"/>
+    <origin xyz="0.00000 0.00000 0.24900" rpy="0 0 0"/><axis xyz="0 0 1"/>
+    <bbr:source telemetry="dome.heading"/>
+  </joint>
+</robot>

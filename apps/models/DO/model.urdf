@@ -1,12 +1,19 @@
 <?xml version="1.0"?>
-<!-- Mock D-O for the Monaco Deck and Simulator: solid shapes, no CAD geometry. Written by make_model.py.
+<!-- Mock D-O for Monaco Deck and the Simulator: solid shapes, no CAD geometry. Written by make_model.py.
      bbr:source says where a joint's value comes from, tried in order until one has data:
        telemetry="<group>.<channel>"      an extended telemetry channel
        state="speed|pitch|roll|heading"   base telemetry (the state packet; degrees and m/s as sent)
        integrate="state.speed"            the integral of a source over time
        odometry="x|y"                     position from speed over ground and base_yaw
-     scale and offset map the source's value to the joint (value * scale + offset). -->
+     scale and offset map the source's value to the joint (value * scale + offset).
+     Colours: by material name; colors.txt in this folder, or <folder>-colors.txt in the app's model folder,
+     overrides them ("name = r g b" or "name = #rrggbb"). -->
 <robot name="DO" xmlns:bbr="https://github.com/bjoerngiesler/BBRemotes">
+  <material name="white"><color rgba="0.94 0.94 0.92 1"/></material>
+  <material name="green"><color rgba="0.24 0.58 0.33 1"/></material>
+  <material name="light"><color rgba="0.82 0.84 0.86 1"/></material>
+  <material name="grey"><color rgba="0.55 0.57 0.60 1"/></material>
+  <material name="dark"><color rgba="0.22 0.23 0.25 1"/></material>
   <link name="base_footprint">
   </link>
   <link name="base_x_link">
@@ -15,89 +22,76 @@
   </link>
   <link name="yaw_link">
   </link>
-  <link name="roll_link">
-  </link>
   <joint name="base_x" type="prismatic">
     <parent link="base_footprint"/><child link="base_x_link"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
     <bbr:source telemetry="base.x"/>
     <bbr:source odometry="x"/>
   </joint>
   <joint name="base_y" type="prismatic">
     <parent link="base_x_link"/><child link="base_y_link"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
     <bbr:source telemetry="base.y"/>
     <bbr:source odometry="y"/>
   </joint>
   <joint name="base_yaw" type="continuous">
     <parent link="base_y_link"/><child link="yaw_link"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/><axis xyz="0 0 1"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 0 1"/>
     <bbr:source telemetry="base.yaw"/>
     <bbr:source state="heading" scale="-0.01745329"/>
   </joint>
+  <link name="roll_link">
+  </link>
   <joint name="base_roll" type="revolute">
     <parent link="yaw_link"/><child link="roll_link"/>
-    <origin xyz="0 0 0.126" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-0.5" upper="0.5" effort="10" velocity="10"/>
+    <origin xyz="0.00000 0.00000 0.11500" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-0.5" upper="0.5" effort="10" velocity="10"/>
     <bbr:source telemetry="base.roll"/>
     <bbr:source state="roll" scale="0.01745329"/>
   </joint>
   <link name="chassis">
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="chassis.stl"/></geometry>
-      <material name="grey"><color rgba="0.55 0.57 0.60 1"/></material></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="chassis.stl"/></geometry><material name="light"/></visual>
     <inertial><origin xyz="0 0 -0.057"/><mass value="3.9"/><inertia ixx="0.012" iyy="0.012" izz="0.012" ixy="0" ixz="0" iyz="0"/></inertial>
   </link>
   <joint name="base_pitch" type="revolute">
     <parent link="roll_link"/><child link="chassis"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-1.5" upper="1.5" effort="10" velocity="10"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-1.5" upper="1.5" effort="10" velocity="10"/>
     <bbr:source telemetry="body.pitch"/>
     <bbr:source state="pitch" scale="0.01745329"/>
   </joint>
   <link name="wheel_l">
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="wheel.stl"/></geometry>
-      <material name="white"><color rgba="0.95 0.94 0.91 1"/></material></visual>
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="wheel_marks.stl"/></geometry>
-      <material name="green"><color rgba="0.20 0.62 0.33 1"/></material></visual>
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="tyre.stl"/></geometry>
-      <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
-    <inertial><origin xyz="0 0.03 0"/><mass value="0.225"/><inertia ixx="0.0018" iyy="0.0036" izz="0.0018" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="tyre_l.stl"/></geometry><material name="white"/></visual>
+    <inertial><origin xyz="0 0.05 0"/><mass value="0.225"/><inertia ixx="0.0018" iyy="0.0036" izz="0.0018" ixy="0" ixz="0" iyz="0"/></inertial>
   </link>
   <joint name="wheel_l" type="continuous">
     <parent link="chassis"/><child link="wheel_l"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/>
     <bbr:source telemetry="drive.wheelL_ang"/>
-    <bbr:source integrate="state.speed" scale="7.93651"/>
+    <bbr:source integrate="state.speed" scale="8.69565"/>
   </joint>
   <link name="wheel_r">
-    <visual><origin xyz="0 0 0" rpy="0 0 3.141593"/><geometry><mesh filename="wheel.stl"/></geometry>
-      <material name="white"><color rgba="0.95 0.94 0.91 1"/></material></visual>
-    <visual><origin xyz="0 0 0" rpy="0 0 3.141593"/><geometry><mesh filename="wheel_marks.stl"/></geometry>
-      <material name="green"><color rgba="0.20 0.62 0.33 1"/></material></visual>
-    <visual><origin xyz="0 0 0" rpy="0 0 3.141593"/><geometry><mesh filename="tyre.stl"/></geometry>
-      <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
-    <inertial><origin xyz="0 -0.03 0"/><mass value="0.225"/><inertia ixx="0.0018" iyy="0.0036" izz="0.0018" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="tyre_r.stl"/></geometry><material name="white"/></visual>
+    <inertial><origin xyz="0 -0.05 0"/><mass value="0.225"/><inertia ixx="0.0018" iyy="0.0036" izz="0.0018" ixy="0" ixz="0" iyz="0"/></inertial>
   </link>
   <joint name="wheel_r" type="continuous">
     <parent link="chassis"/><child link="wheel_r"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/>
     <bbr:source telemetry="drive.wheelR_ang"/>
-    <bbr:source integrate="state.speed" scale="7.93651"/>
+    <bbr:source integrate="state.speed" scale="8.69565"/>
   </joint>
   <link name="neck">
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="neck.stl"/></geometry>
-      <material name="grey"><color rgba="0.55 0.57 0.60 1"/></material></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="neck.stl"/></geometry><material name="grey"/></visual>
   </link>
   <joint name="neck" type="revolute">
     <parent link="chassis"/><child link="neck"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
     <bbr:source telemetry="body.neck_rel"/>
   </joint>
   <link name="headbox">
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="headbox.stl"/></geometry>
-      <material name="grey"><color rgba="0.55 0.57 0.60 1"/></material></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="headbox.stl"/></geometry><material name="light"/></visual>
   </link>
   <joint name="headbox" type="revolute">
     <parent link="neck"/><child link="headbox"/>
-    <origin xyz="0 0 0.157" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/><mimic joint="neck" multiplier="-1" offset="0"/>
+    <origin xyz="0.00000 0.00000 0.15700" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/><mimic joint="neck" multiplier="-1" offset="0"/>
   </joint>
   <link name="head_heading_link">
   </link>
@@ -105,30 +99,23 @@
   </link>
   <joint name="head_heading" type="revolute">
     <parent link="headbox"/><child link="head_heading_link"/>
-    <origin xyz="0 0 0.028" rpy="0 0 0"/><axis xyz="0 0 1"/><limit lower="-3.14" upper="3.14" effort="10" velocity="10"/>
+    <origin xyz="0.00230 0.00000 0.02800" rpy="0 0 0"/><axis xyz="0 0 1"/><limit lower="-3.14" upper="3.14" effort="10" velocity="10"/>
     <bbr:source telemetry="head.heading"/>
   </joint>
   <joint name="head_roll" type="revolute">
     <parent link="head_heading_link"/><child link="head_roll_link"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
     <bbr:source telemetry="head.roll"/>
   </joint>
   <link name="head">
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_shell.stl"/></geometry>
-      <material name="white"><color rgba="0.95 0.94 0.91 1"/></material></visual>
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_stripe.stl"/></geometry>
-      <material name="green"><color rgba="0.20 0.62 0.33 1"/></material></visual>
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_ring.stl"/></geometry>
-      <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_eye.stl"/></geometry>
-      <material name="black"><color rgba="0.06 0.06 0.07 1"/></material></visual>
-    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_antenna.stl"/></geometry>
-      <material name="tyre"><color rgba="0.19 0.21 0.23 1"/></material></visual>
-    <inertial><origin xyz="0 0 0.03"/><mass value="1.2"/><inertia ixx="0.004" iyy="0.004" izz="0.004" ixy="0" ixz="0" iyz="0"/></inertial>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_body.stl"/></geometry><material name="white"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="head_nose.stl"/></geometry><material name="green"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="antenna.stl"/></geometry><material name="dark"/></visual>
+    <inertial><origin xyz="0 0 0.06"/><mass value="1.2"/><inertia ixx="0.004" iyy="0.004" izz="0.004" ixy="0" ixz="0" iyz="0"/></inertial>
   </link>
   <joint name="head_pitch" type="revolute">
     <parent link="head_roll_link"/><child link="head"/>
-    <origin xyz="0 0 0" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
     <bbr:source telemetry="head.pitch"/>
   </joint>
 </robot>

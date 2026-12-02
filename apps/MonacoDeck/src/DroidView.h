@@ -1,6 +1,5 @@
-// DroidView: draws a droid's 3D model into an ImGui draw list. Models come from OBJ or STL files (unarticulated:
-// the whole model turns with the steering); the D-O model of the browser simulation can be compiled in, with
-// moving head and wheels, if src/models/DOModel.inc exists (not part of the public repository -- see README).
+// DroidView: draws a droid's 3D model into an ImGui draw list. Models come from URDF folders (articulated, see
+// apps/models), or from single OBJ or STL files (unarticulated: the whole model turns with the steering).
 // A small software renderer: per-part transform, back-face culling, depth sort (painter's algorithm), flat
 // shading. Enough for one model of a few ten thousand triangles at 60 fps, with no GPU API beyond what ImGui
 // already uses.
@@ -13,12 +12,6 @@
 #include <map>
 #include <string>
 #include <vector>
-
-struct ModelPartInfo {
-    const char* name;
-    unsigned vOff, nV, iOff, nI;
-    bool i32;
-};
 
 class DroidView {
 public:
@@ -42,12 +35,8 @@ public:
         float distance = 1.05;  // meters from the target
     };
 
-    //! Whether the D-O model was compiled in (src/models/DOModel.inc present at build time).
-    static bool haveBuiltinDO();
-    //! Decodes the compiled-in D-O model. Returns false (and draws nothing) if it is missing or broken.
-    bool loadDO();
     //! A simple D-O made of primitives (wheel halves, chassis, neck, dome head), articulated like the CAD model:
-    //! for builds without src/models/DOModel.inc. Always succeeds.
+    //! the last resort when no URDF model is found. Always succeeds.
     void loadSimpleDO();
     //! Loads an OBJ (with .mtl colours, if present) or STL (binary or text) file. The model is scaled to droid size
     //! and centred; `zUp` for models whose up axis is z, `quarterTurns` turns it about the vertical in 90 degree
@@ -56,8 +45,11 @@ public:
     bool loaded() const { return !parts_.empty(); }
 
     //! Loads a URDF model (see UrdfModel.h) with its meshes. Returns false with a message; the previous model stays.
-    bool loadURDF(const std::string& path, std::string& error);
+    //! Colours by material name come from colors.txt in the model's folder, then from `colorsFile` (if given).
+    bool loadURDF(const std::string& path, std::string& error, const std::string& colorsFile = "");
     bool isURDF() const { return urdfMode_; }
+    //! The URDF model's height above its ground (z = 0) with all joints at zero, metres
+    float urdfHeight() const { return urdfHeight_; }
     //! Scene triangles for the following draw calls (nullptr: none), at `offset` (subtracted: where the droid is,
     //! as x, y, z of the world frame -- the view keeps the droid in the middle).
     void setScene(const std::vector<SceneTri>* tris, float ox, float oy, float oz) { scene_ = tris; sceneOff_[0] = ox; sceneOff_[1] = oy; sceneOff_[2] = oz; }
@@ -93,7 +85,7 @@ private:
     static void smoothNormals(Part& p);
     struct Tri { float depth; ImVec2 a, b, c; ImU32 ca, cb, cc; };   // a colour per corner: smooth shading
     std::vector<Part> parts_;
-    bool articulated_ = false;       // parts named head/wheelL/... move with the pose (built-in D-O only)
+    bool articulated_ = false;       // parts named head/wheelL/... move with the pose (the simple D-O only)
     float headPivot_[3] = {0, 0, 0};
     std::vector<float> scratch_;     // transformed vertices: world xyz
     std::vector<float> scratchN_;    // their normals, rotated with the part (smooth shading)
@@ -102,6 +94,7 @@ private:
     const std::vector<SceneTri>* scene_ = nullptr;
     float sceneOff_[3] = {0, 0, 0};
     bool urdfMode_ = false;
+    float urdfHeight_ = 0;
     UrdfModel urdf_;
     std::vector<float> linkXf_;      // per link: R (9, row-major), t (3) in the view frame, set by drawURDF()
 };

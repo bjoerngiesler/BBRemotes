@@ -24,6 +24,7 @@ struct UrdfVisual {
     float radius = 0.05f, length = 0.1f;  // cylinder (along z), sphere
     float xyz[3] = {0, 0, 0}, rpy[3] = {0, 0, 0};
     float rgba[4] = {0.72f, 0.74f, 0.78f, 1};
+    std::string material;       // the material's name: colours.txt in the model folder can recolour it by name
 };
 
 struct UrdfLink {

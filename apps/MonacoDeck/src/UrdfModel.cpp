@@ -161,6 +161,7 @@ bool UrdfModel::load(const std::string& path, std::string& error) {
                     vis.radius = strtof(sp->attr("radius", "0.05").c_str(), nullptr);
                 } else continue;
                 if(const XmlNode* mat = v->child("material")) {
+                    vis.material = mat->attr("name");
                     if(const XmlNode* col = mat->child("color")) floats(col->attr("rgba"), vis.rgba, 4);
                     else {
                         auto it = materials.find(mat->attr("name"));

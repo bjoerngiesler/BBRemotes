@@ -8,7 +8,7 @@ Drive Monaco droids from a PC or a handheld (ROG Ally, Steam Deck) with a gamepa
 
 The models folder is `~/Library/Application Support/Bavarian Builders/MonacoDeck/models` on macOS and `~/.local/share/Bavarian Builders/MonacoDeck/models` on Linux.
 
-**D-O:** its CAD model is not part of this repository. Convert it from the simulation with `python3 tools/export_obj.py <path>/DODroid/sim/do-model.js "<models folder>/D-O.obj"`. Builds with `src/models/DOModel.inc` present (made by `tools/embed_model.py`, ignored by git) compile D-O in, with moving head and wheels, as "D-O (built in)".
+**Droid models:** URDF folders (see `apps/models`): the app shows the model the droid names (D-O without a droid), from your models folder first, then the ones that come with the app (D-O, BB-8, R2-D2 -- simple shapes). Settings, Display lists them all; a single OBJ or STL file can be shown instead (it turns as a whole). CAD models of the droids are not part of this repository; see `apps/models/README.md` for building your own. `python3 tools/export_obj.py <path>/DODroid/sim/do-model.js "<models folder>/D-O.obj"` converts the browser simulation's D-O into a single OBJ file.
 
 ## Build
 

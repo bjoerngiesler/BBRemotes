@@ -9,6 +9,8 @@ pip install fast-simplification). Expects chassis.stl, tyre.stl (one tyre; mirro
 head.stl, antenna.stl in millimetres, z up, forward = -y, the droid's left = +x (as exported from the CAD).
 Writes the meshes in the links' frames, the head cut into white body and green nose, and model.urdf.
 
+The links, joints, mesh names and materials are the mock D-O's (do_urdf.py), so either model's meshes fit the other.
+
 Kinematics (ROS REP-103 in the URDF: x forward, y left, z up, metres, radians):
     base joints as in the mock model (base_x, base_y, base_yaw, base_roll, base_pitch = chassis / IMU)
     chassis          passive, between the wheels; its frame is the axle centre
@@ -22,6 +24,8 @@ Kinematics (ROS REP-103 in the URDF: x forward, y left, z up, metres, radians):
 """
 import os, struct, sys
 import numpy as np
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import do_urdf
 
 # ---- geometry of this CAD model (mm, CAD frame), measured from the meshes
 CX = 55.55                       # chassis centre across (mirror plane for the tyre)
@@ -148,47 +152,10 @@ def main():
         print(f"{name}.stl: {len(t)} triangles")
     print(f"total {total} triangles")
 
-    m = lambda p: tuple((np.array([-(p[1] - AXLE[1]), p[0] - AXLE[0], p[2] - AXLE[2]]) / 1000).round(5))
-    upper = m(NECK_UPPER)
+    # the same model.urdf as the mock D-O's (do_urdf.py), with this CAD model's measurements
     hp = np.array([-(HEAD_PIVOT[1] - NECK_UPPER[1]), HEAD_PIVOT[0] - NECK_UPPER[0], HEAD_PIVOT[2] - NECK_UPPER[2]]) / 1000
-    WHITE, GREEN, LIGHT, GREY, DARK = "0.94 0.94 0.92 1", "0.24 0.58 0.33 1", "0.82 0.84 0.86 1", "0.55 0.57 0.60 1", "0.22 0.23 0.25 1"
-    names = {WHITE: "white", GREEN: "green", LIGHT: "light", GREY: "grey", DARK: "dark"}
-    vis = lambda mesh, col: f'    <visual><geometry><mesh filename="{mesh}.stl"/></geometry><material name="{names[col]}"><color rgba="{col}"/></material></visual>\n'
-    link = lambda name, v="": f'  <link name="{name}">\n{v}  </link>\n'
-    def joint(name, t, parent, child, sources=(), xyz=(0, 0, 0), axis="0 0 1", limit=None, mimic=None):
-        s = f'  <joint name="{name}" type="{t}">\n    <parent link="{parent}"/><child link="{child}"/>\n'
-        s += f'    <origin xyz="{xyz[0]:.5f} {xyz[1]:.5f} {xyz[2]:.5f}" rpy="0 0 0"/>'
-        if t != "fixed": s += f'<axis xyz="{axis}"/>'
-        if limit: s += f'<limit lower="{limit[0]}" upper="{limit[1]}" effort="10" velocity="10"/>'
-        if mimic: s += f'<mimic joint="{mimic[0]}" multiplier="{mimic[1]}" offset="0"/>'
-        s += "\n" + "".join(f"    <bbr:source {x}/>\n" for x in sources)
-        return s + "  </joint>\n"
-    DEG = np.pi / 180
-    u = ['<?xml version="1.0"?>\n<!-- D-O from CAD STLs, written by make_from_cad.py (BBRemotes apps/models/DO). Not for public repositories. -->\n'
-         '<robot name="DO" xmlns:bbr="https://github.com/bjoerngiesler/BBRemotes">\n']
-    for l in ("base_footprint", "base_x_link", "base_y_link", "yaw_link", "roll_link"): u.append(link(l))
-    u.append(joint("base_x", "prismatic", "base_footprint", "base_x_link", ['telemetry="base.x"', 'odometry="x"'], axis="1 0 0", limit=(-1000, 1000)))
-    u.append(joint("base_y", "prismatic", "base_x_link", "base_y_link", ['telemetry="base.y"', 'odometry="y"'], axis="0 1 0", limit=(-1000, 1000)))
-    u.append(joint("base_yaw", "continuous", "base_y_link", "yaw_link", ['telemetry="base.yaw"', f'state="heading" scale="{-DEG:.8f}"']))
-    u.append(joint("base_roll", "revolute", "yaw_link", "roll_link", ['telemetry="base.roll"', f'state="roll" scale="{DEG:.8f}"'],
-                   xyz=(0, 0, WHEEL_R / 1000), axis="1 0 0", limit=(-0.5, 0.5)))
-    u.append(link("chassis", vis("chassis", LIGHT)))
-    u.append(joint("base_pitch", "revolute", "roll_link", "chassis", ['telemetry="body.pitch"', f'state="pitch" scale="{DEG:.8f}"'], axis="0 1 0", limit=(-1.5, 1.5)))
-    for side in ("l", "r"):
-        u.append(link(f"wheel_{side}", vis(f"tyre_{side}", WHITE)))
-        u.append(joint(f"wheel_{side}", "continuous", "chassis", f"wheel_{side}",
-                       [f'telemetry="drive.wheel{side.upper()}_ang"', f'integrate="state.speed" scale="{1000 / WHEEL_R:.5f}"'], axis="0 1 0"))
-    u.append(link("neck", vis("neck", GREY)))
-    u.append(joint("neck", "revolute", "chassis", "neck", ['telemetry="body.neck_rel"'], axis="0 1 0", limit=(-0.8, 0.8)))
-    u.append(link("headbox", vis("headbox", LIGHT)))
-    u.append(joint("headbox", "revolute", "neck", "headbox", xyz=upper, axis="0 1 0", limit=(-0.8, 0.8), mimic=("neck", -1)))
-    u.append(link("head_heading_link") + link("head_roll_link"))
-    u.append(joint("head_heading", "revolute", "headbox", "head_heading_link", ['telemetry="head.heading"'], xyz=tuple(hp), axis="0 0 1", limit=(-3.14, 3.14)))
-    u.append(joint("head_roll", "revolute", "head_heading_link", "head_roll_link", ['telemetry="head.roll"'], axis="1 0 0", limit=(-0.8, 0.8)))
-    u.append(link("head", vis("head_body", WHITE) + vis("head_nose", GREEN) + vis("antenna", DARK)))
-    u.append(joint("head_pitch", "revolute", "head_roll_link", "head", ['telemetry="head.pitch"'], axis="0 1 0", limit=(-0.8, 0.8)))
-    u.append("</robot>\n")
-    with open(os.path.join(out, "model.urdf"), "w") as f: f.write("".join(u))
+    do_urdf.write(out, WHEEL_R / 1000, (NECK_UPPER[2] - AXLE[2]) / 1000, tuple(round(float(x), 5) for x in hp),
+                  "D-O from CAD STLs, written by make_from_cad.py (BBRemotes apps/models/DO). Not for public repositories.")
     print("model.urdf written to", out)
 
 if __name__ == "__main__":

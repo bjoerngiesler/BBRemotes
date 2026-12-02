@@ -516,9 +516,11 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     ImGui::SeparatorText("Droid model");
     // The models folder, rescanned every few seconds (files may be copied in while the app runs)
     static std::vector<std::string> files;
+    static std::vector<std::pair<std::string, std::string>> models;   // URDF models: name, model.urdf
     static unsigned long lastScan = 0;
     if(lastScan == 0 || millis() - lastScan > 3000) {
         lastScan = millis();
+        models = listDroidModels(prefs.modelsDir);
         files.clear();
         std::error_code ec;
         for(auto& e: std::filesystem::directory_iterator(prefs.modelsDir, ec)) {
@@ -534,23 +536,21 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     ImGui::Spacing();
 
     ImGui::BeginChild("models", ImVec2(ImGui::GetContentRegionAvail().x * 0.5f, ImGui::GetFontSize() * 10), ImGuiChildFlags_Borders);
-    // the droid's own model (a URDF folder named as the droid reports, D-O without a droid), then the simple one
-    // compiled in, then the single files
+    // automatic (the model the droid names), every URDF model found, then the single files
     std::string droidModel = st.modelKnown && !st.modelName.empty() ? st.modelName : "DO";
-    std::string urdf = findDroidModel(droidModel, prefs.modelsDir);
-    if(!urdf.empty()) {
-        bool own = !prefs.modelsDir.empty() && urdf.compare(0, prefs.modelsDir.size(), prefs.modelsDir) == 0;
-        std::string label = droidModel + (own ? " (from your models folder" : " (comes with the app") + ", all joints move)";
-        if(ImGui::Selectable(label.c_str(), prefs.path.empty() && !prefs.builtin)) { prefs.path.clear(); prefs.builtin = false; prefs.changed = true; }
-    }
-    if(DroidView::haveBuiltinDO() && ImGui::Selectable("D-O (built in, simple; moving head and wheels)", prefs.path.empty() && (prefs.builtin || urdf.empty()))) {
-        prefs.path.clear(); prefs.builtin = true; prefs.changed = true;
+    std::string autoLabel = "Automatic: the droid's model (" + droidModel + ")";
+    if(ImGui::Selectable(autoLabel.c_str(), prefs.path.empty())) { prefs.path.clear(); prefs.changed = true; }
+    for(auto& m: models) {
+        bool own = !prefs.modelsDir.empty() && m.second.compare(0, prefs.modelsDir.size(), prefs.modelsDir) == 0;
+        std::string label = m.first + (own ? "  (your models folder)" : "  (comes with the app)");
+        if(ImGui::Selectable(label.c_str(), prefs.path == m.second)) { prefs.path = m.second; prefs.changed = true; }
     }
     for(const std::string& f: files) {
         std::string name = std::filesystem::path(f).filename().string();
         if(ImGui::Selectable(name.c_str(), prefs.path == f)) { prefs.path = f; prefs.changed = true; }
     }
-    bool listed = prefs.path.empty() || std::find(files.begin(), files.end(), prefs.path) != files.end();
+    bool listed = prefs.path.empty() || std::find(files.begin(), files.end(), prefs.path) != files.end() ||
+                  std::any_of(models.begin(), models.end(), [&](auto& m) { return m.second == prefs.path; });
     if(!listed) ImGui::Selectable((std::filesystem::path(prefs.path).filename().string() + " (elsewhere)").c_str(), true);
     if(files.empty()) ImGui::TextColored(MUTED, "No OBJ or STL files in the models folder yet.");
     touchScroll();
@@ -565,7 +565,7 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     ImGui::TextColored(MUTED, "%s", prefs.modelsDir.c_str());
     ImGui::PopTextWrapPos();
     ImGui::Spacing();
-    ImGui::BeginDisabled(prefs.path.empty());
+    ImGui::BeginDisabled(prefs.path.empty() || (prefs.path.size() > 5 && prefs.path.compare(prefs.path.size() - 5, 5, ".urdf") == 0));
     ImGui::Text("Orientation");
     int up = prefs.zUp ? 1 : 0;
     if(ImGui::RadioButton("Y up", &up, 0)) { prefs.zUp = false; prefs.changed = true; }
@@ -575,7 +575,8 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     ImGui::EndDisabled();
     ImGui::Spacing();
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrapW);
-    ImGui::TextColored(MUTED, "Models from files don't move their head or wheels yet -- they turn as a whole. "
+    ImGui::TextColored(MUTED, "Models are folders with a model.urdf (see apps/models); their joints follow the droid's telemetry. "
+                              "Single OBJ or STL files don't move their head or wheels -- they turn as a whole. "
                               "Large CAD models: 400,000 triangles at most.");
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();

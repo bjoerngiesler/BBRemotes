@@ -11,8 +11,10 @@
     unless the script sets it), and a log of base telemetry and all channels; see runScript().
     Window mode also takes --pair <droid> (pair at start), --demo (test signal instead of the gamepad),
     --screenshot <file.bmp> (save the window after --screenshot-after seconds, default 5), --seconds <n> and
-    --model <file.obj|file.stl>, --settings connection|mappings|parameters|model (open the settings window on that tab)
-    and --about (open the info popup). --version prints the build.
+    --model <model.urdf|file.obj|file.stl>, --settings connection|mappings|parameters|model (open the settings window on
+    that tab), --channel <group.name>=<value> (a fixed telemetry value for the model, e.g. legs.mode=1 shows R2-D2 in
+    3-leg stance; repeatable), --camera <azimuth>[,<elevation>] (start view, degrees; 0 = from the right side, 90 =
+    from the front) and --about (open the info popup). --version prints the build.
 
   Controls: left stick drives, right stick moves the head, A/B/X/Y, L1/R1, left stick click, Start and the
   triggers go to the Monaco button and pot axes. View/Back (or C, or clicking the droid name) opens the connect
@@ -63,6 +65,8 @@ struct AppOptions {
     std::string screenshot;
     float screenshotAfter = 5;
     std::string model;        // model file to show (overrides the saved choice)
+    std::map<std::string, float> channels;   // --channel: fixed telemetry values for the model (previews, screenshots)
+    float camAzimuth = NAN, camElevation = NAN;  // --camera: start view (degrees)
     std::string settingsTab;  // open the settings window on this tab at start
 };
 
@@ -89,6 +93,8 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--screenshot" && next(v)) o.screenshot = v;
         else if(a == "--screenshot-after" && next(v)) o.screenshotAfter = atof(v.c_str());
         else if(a == "--model" && next(v)) o.model = v;
+        else if(a == "--camera" && next(v)) { o.camAzimuth = atof(v.c_str()); if(v.find(',') != std::string::npos) o.camElevation = atof(v.c_str() + v.find(',') + 1); }
+        else if(a == "--channel" && next(v) && v.find('=') != std::string::npos) o.channels[v.substr(0, v.find('='))] = atof(v.c_str() + v.find('=') + 1);
         else if(a == "--config-test") o.configTest = true;
         else if(a == "--script" && next(v)) o.script = v;
         else if(a == "--about") o.about = true;
@@ -174,7 +180,6 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
         std::string k = line.substr(0, eq), v = line.substr(eq + 1);
         if(k == "model") m.path = v;
         else if(k == "modelZUp") m.zUp = v == "1";
-        else if(k == "modelBuiltin") m.builtin = v == "1";
         else if(k == "modelTurns") m.turns = atoi(v.c_str()) & 3;
         else if(k == "fullscreen") m.fullscreen = v == "1";
         else if(k == "transport") m.transport = v == "sat" ? AppPrefs::SATBRIDGE : v == "ble" ? AppPrefs::BLUETOOTH : AppPrefs::NETWORK;
@@ -196,7 +201,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
 
 static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
-    f << "model=" << m.path << "\nmodelBuiltin=" << (m.builtin ? 1 : 0) << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
+    f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
       << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : "udp") << "\nsatDevice=" << m.satDevice
       << "\nsatRadio=" << m.satRadio << "\nsatChannel=" << m.satChannel << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
     for(int i = 0; i < 2; i++) {
@@ -206,10 +211,14 @@ static void savePrefs(const std::string& file, const AppPrefs& m) {
     for(int i = 0; i < 8; i++) f << "label.button" << i << "=" << m.buttonLabel[i] << "\n";
 }
 
+static bool isUrdfPath(const std::string& p) { return p.size() > 5 && p.compare(p.size() - 5, 5, ".urdf") == 0; }
+
+// The single-file model (and the fallback when no URDF model is found at all: the simple D-O)
 static void applyModel(DroidView& droid, AppPrefs& m) {
     std::string error;
-    if(m.path.empty()) {
-        m.status = droid.loadDO() ? "D-O (built in)" : "none";
+    if(m.path.empty() || isUrdfPath(m.path)) {
+        droid.loadSimpleDO();
+        m.status = "D-O (simple, no model found)";
     } else if(droid.loadFile(m.path, m.zUp, m.turns, error)) {
         char n[32]; snprintf(n, sizeof n, "%zu", droid.triangles());
         m.status = std::filesystem::path(m.path).filename().string() + " (" + n + " triangles)";
@@ -793,6 +802,8 @@ int main(int argc, char** argv) {
     std::string urdfPath, urdfFailed;
     float previewHeading = 0;
     DroidView::Camera cam, camDefault;
+    if(!std::isnan(opt.camAzimuth)) cam.azimuth = opt.camAzimuth;
+    if(!std::isnan(opt.camElevation)) cam.elevation = opt.camElevation;
     DroidView::Pose pose;
     unsigned long lastFrameMs = millis();
     Orientation orientation;
@@ -968,11 +979,15 @@ int main(int argc, char** argv) {
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(105 * s, 16 * s), IM_COL32(6, 8, 11, 170));
         // which URDF model: the droid's, else D-O -- unless a model file was chosen in the settings
         std::string wantUrdf;
-        if(prefs.path.empty() && !prefs.builtin) wantUrdf = findDroidModel(st.modelKnown && !st.modelName.empty() ? st.modelName : "DO", prefs.modelsDir);
+        if(isUrdfPath(prefs.path)) wantUrdf = prefs.path;
+        else if(prefs.path.empty()) {   // the droid's model; D-O for an unknown droid (or none)
+            wantUrdf = findDroidModel(st.modelKnown && !st.modelName.empty() ? st.modelName : "DO", prefs.modelsDir);
+            if(wantUrdf.empty()) wantUrdf = findDroidModel("DO", prefs.modelsDir);
+        }
         if(wantUrdf != urdfPath && wantUrdf != urdfFailed) {
             std::string err;
             if(wantUrdf.empty()) urdfPath.clear();
-            else if(urdfView.loadURDF(wantUrdf, err)) { urdfPath = wantUrdf; animator.setModel(&urdfView.urdf()); printf("Model: %s\n", wantUrdf.c_str()); }
+            else if(urdfView.loadURDF(wantUrdf, err, droidModelColors(wantUrdf, prefs.modelsDir))) { urdfPath = wantUrdf; animator.setModel(&urdfView.urdf()); printf("Model: %s\n", wantUrdf.c_str()); }
             else { urdfFailed = wantUrdf; fprintf(stderr, "%s\n", err.c_str()); }
         }
         bool useUrdf = !urdfPath.empty() && urdfView.isURDF();
@@ -998,10 +1013,13 @@ int main(int argc, char** argv) {
                 base.speed = in.leftY; base.pitch = in.leftY * 8; base.heading = previewHeading;
                 if(in.haveIMU) { channels["head.pitch"] = -fmaxf(-25, fminf(25, in.pitch)) * 0.01745f; channels["head.heading"] = -fmaxf(-60, fminf(60, in.heading)) * 0.01745f; }
             }
+            for(auto& kv: opt.channels) channels[kv.first] = kv.second;
             animator.update(dt, channels, base);
             std::map<std::string, float> joints = animator.joints();
             joints["base_x"] = joints["base_y"] = 0;   // the model stays on its spot on the stage
-            urdfView.drawURDF(c.dl, c.P(640, 380), 800 * s, cam, joints, -0.126f);
+            // framed like D-O (0.45 m tall, ground 0.126 m below the stage's centre): taller droids drawn smaller
+            const float refH = 0.45f, k = urdfView.urdfHeight() > 0.05f ? refH / urdfView.urdfHeight() : 1.0f;
+            urdfView.drawURDF(c.dl, c.P(640, 380), 800 * s * k, cam, joints, -0.126f / k);
         } else droid.draw(c.dl, c.P(640, 380), 800 * s, cam, pose);
         if(!droid.loaded() && !useUrdf) {
             c.textCentered(640, 290, 36, ui::TEXT, "No droid model");

@@ -34,7 +34,7 @@ A droid model is a URDF file plus its mesh files. Why URDF rather than a format 
 
 - **CAD exporters exist** (Onshape-to-robot, Fusion 360 and SolidWorks exporters, Blender/Phobos): builders get from their CAD to a model without writing it by hand.
 - **It carries what sim-to-real needs:** mass, centre of mass and inertia per link. The file that animates the droid in Monaco Deck is also the starting point for the Simulator's physics parameters.
-- **It has primitive geometry** (box, cylinder, sphere): a simple droid needs no mesh files at all -- the simple built-in D-O becomes a URDF of primitives, the CAD D-O a URDF with the builder's meshes (which stay out of the public repository, as today).
+- **It has primitive geometry** (box, cylinder, sphere): a simple droid needs no mesh files at all. The models that come with the apps (D-O, BB-8, R2-D2) are simple shapes; a builder's CAD D-O is a URDF with the builder's meshes and the same structure (which stay out of the public repository).
 
 Supported subset: `link` (`visual` with `origin`, `geometry` -- `mesh` (STL, OBJ), `box`, `cylinder`, `sphere` -- and `material` colour; `inertial`), `joint` of type `fixed`, `revolute`, `continuous` and `prismatic` (`parent`, `child`, `origin` xyz/rpy, `axis`, `limit`). Coordinates as URDF defines them (x forward, y left, z up, metres, radians); DroidView converts to its own frame.
 
