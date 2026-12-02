@@ -1,4 +1,4 @@
-# BBRemotes Transmitter
+# Monaco Deck
 
 Drive Monaco droids from a PC or a handheld (ROG Ally, Steam Deck) with a gamepad. One executable: the gamepad is read with SDL3, the UI is Dear ImGui (vendored in `third_party/imgui`, MIT), and BBRemotes runs in its own thread that sends at 25 Hz, independent of the UI.
 
@@ -6,7 +6,7 @@ Drive Monaco droids from a PC or a handheld (ROG Ally, Steam Deck) with a gamepa
 
 **Droid view:** the center shows a 3D model of the droid, loaded from an OBJ (with its .mtl colours) or STL file. Pick it in the settings, tab "Display": from the models folder (listed there, gamepad-friendly) or with "Choose a file...". The choice is saved. Models are scaled to droid size and centred; "Z up" and "Turn 90 degrees" fix the orientation (the front should face the viewer's right at the start). Models from files are unarticulated for now -- they turn as a whole with the steering. Articulated models need the simulation's joint data (head pivot etc.), which will come with the simulation engine. Drag to orbit the camera, double-click to reset. A small software renderer (`src/DroidView.cpp`) draws it through ImGui -- no extra GPU API; up to 400,000 triangles.
 
-The models folder is `~/Library/Application Support/Bavarian Builders/BBRTransmitter/models` on macOS and `~/.local/share/Bavarian Builders/BBRTransmitter/models` on Linux.
+The models folder is `~/Library/Application Support/Bavarian Builders/MonacoDeck/models` on macOS and `~/.local/share/Bavarian Builders/MonacoDeck/models` on Linux.
 
 **D-O:** its CAD model is not part of this repository. Convert it from the simulation with `python3 tools/export_obj.py <path>/DODroid/sim/do-model.js "<models folder>/D-O.obj"`. Builds with `src/models/DOModel.inc` present (made by `tools/embed_model.py`, ignored by git) compile D-O in, with moving head and wheels, as "D-O (built in)".
 
@@ -21,13 +21,13 @@ The models folder is `~/Library/Application Support/Bavarian Builders/BBRTransmi
 ## Run
 
 ```
-./bbr_transmitter                       # as chosen in the settings (default: UDP on the LAN)
-./bbr_transmitter --loopback            # UDP on this computer only, e.g. with monaco_rx for testing
-./bbr_transmitter --sat /dev/cu.usbmodem2101   # ESP-NOW droids through a SatBridge (also in the settings)
-./bbr_transmitter --windowed            # in a window (default: full screen, except on macOS)
+./monaco_deck                       # as chosen in the settings (default: UDP on the LAN)
+./monaco_deck --loopback            # UDP on this computer only, e.g. with monaco_rx for testing
+./monaco_deck --sat /dev/cu.usbmodem2101   # ESP-NOW droids through a SatBridge (also in the settings)
+./monaco_deck --windowed            # in a window (default: full screen, except on macOS)
 ```
 
-**Network or SatBridge:** over the network (UDP), the droid must be on the same Wi-Fi as the handheld. A **SatBridge** -- a small ESP32 board (e.g. Seeed XIAO ESP32-S3/C3) running `examples/SatBridge`, plugged into the handheld's USB -- brings ESP-NOW to it instead: the range of the Monaco remotes, no network needed, and it reaches every ESP-NOW droid. Choose in the settings, tab "Connection" (saved). A Monaco remote can be the bridge too (with a NewRemote firmware that has bridge mode): under "Bridge", pick its radio and channel, and the app switches it into bridge mode (`rss satbridge <radio> [<channel>]`) when it connects. **Bluetooth** (Monaco over BLE) is the third choice there, or `--ble`: no network and no extra hardware, but shorter range than ESP-NOW. The pairing is kept per transport, so after a restart the droid is still paired.
+**Network or SatBridge:** over the network (UDP), the droid must be on the same Wi-Fi as the handheld. A **SatBridge** -- a small ESP32 board (e.g. Seeed XIAO ESP32-S3/C3) running `examples/SatBridge`, plugged into the handheld's USB -- brings ESP-NOW to it instead: the range of the Monaco remotes, no network needed, and it reaches every ESP-NOW droid. Choose in the settings, tab "Connection" (saved). A Monaco remote can be the bridge too (with a Monaco Remotes firmware that has bridge mode): under "Bridge", pick its radio and channel, and the app switches it into bridge mode (`rss satbridge <radio> [<channel>]`) when it connects. **Bluetooth** (Monaco over BLE) is the third choice there, or `--ble`: no network and no extra hardware, but shorter range than ESP-NOW. The pairing is kept per transport, so after a restart the droid is still paired.
 
 Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5); `--model <file>` shows that model (without saving the choice), `--settings connection|mappings|parameters|display` opens the settings window on that tab. `--config-test` (headless, with `--pair`) changes a mapping and some parameters on the droid, checks the read-back and restores them -- `make check` runs it against `monaco_rx`, whose example parameters cover every type.
 
@@ -40,18 +40,18 @@ distrobox create --name bbr --image registry.fedoraproject.org/fedora-toolbox:42
 distrobox enter bbr
 sudo dnf install -y SDL3-devel systemd-devel gcc-c++ make git python3
 git clone https://github.com/bjoerngiesler/BBRemotes.git ~/BBRemotes
-cd ~/BBRemotes/apps/Transmitter
+cd ~/BBRemotes/apps/MonacoDeck
 make && make check
-./bbr_transmitter                    # try it in Desktop Mode first
+./monaco_deck                    # try it in Desktop Mode first
 ```
 
-Copy model files (e.g. `D-O.obj` and `D-O.mtl`) into `~/.local/share/Bavarian Builders/BBRTransmitter/models/`.
+Copy model files (e.g. `D-O.obj` and `D-O.mtl`) into `~/.local/share/Bavarian Builders/MonacoDeck/models/`.
 
 For Game Mode, make a start script, e.g. `~/bbr-transmitter.sh`, and make it executable (`chmod +x`):
 
 ```
 #!/bin/sh
-exec distrobox enter bbr -- "$HOME/BBRemotes/apps/Transmitter/bbr_transmitter"
+exec distrobox enter bbr -- "$HOME/BBRemotes/apps/MonacoDeck/monaco_deck"
 ```
 
 Then in Steam (Desktop Mode): Games > Add a Non-Steam Game > Browse > the script. In Game Mode, set its controller layout to plain "Gamepad" so Steam Input doesn't turn a stick into a mouse. If "Search for droids" finds nothing on the LAN, check the firewall (`sudo firewall-cmd --list-all`): the transmitter uses UDP port 7701 (multicast group 239.255.66.82) and ports from 7711 up.
@@ -99,7 +99,7 @@ While it is open, the gamepad steers the menu and the droid gets neutral values.
 ```
 cd ../../examples/MonacoHostTools && make
 ./monaco_rx MyDroid                            # terminal 1: a receiver on this computer
-../../apps/Transmitter/bbr_transmitter --loopback   # terminal 2: View/C -> Connection -> search -> pair MyDroid
+../../apps/MonacoDeck/monaco_deck --loopback   # terminal 2: View/C -> Connection -> search -> pair MyDroid
 ```
 
 Or watch it in the remote viewer: `./monaco_simbridge --loopback`, open `viewer.html`, and pair the transmitter (`--loopback`) with "SimBridge" -- it shows up as the left remote.

@@ -7,7 +7,7 @@
   Parameter "telemetry.rateHz" (1..50, default 10) sets the telemetry rate; a paired configurator (e.g. a
   remote) can read, set and save it. The groups "drive", "lights", "wifi" and "status" hold example
   parameters of every type (float, bool, int, string, secret string, read-only) that only get printed when
-  changed -- test material for configurators like the Transmitter app. So are the inputs "headPitch" and
+  changed -- test material for configurators like Monaco Deck. So are the inputs "headPitch" and
   "sound" (default mixes from axes 2 and 11). Saved parameters go to the files monaco_rx_<name>_<group>.par in
   the working directory and are loaded at start; pairing and mixes to monaco_rx_<name>_<transport>_state.bin.
 

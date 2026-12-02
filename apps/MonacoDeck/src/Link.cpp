@@ -7,7 +7,7 @@
 
 using namespace bb::rmt;
 
-// Monaco transmitter axes (fixed 0..18) and where the gamepad goes. Same axis numbers as NewRemote's left
+// Monaco transmitter axes (fixed 0..18) and where the gamepad goes. Same axis numbers as Monaco Remotes' left
 // remote, so droids set up for it (e.g. D-O's default mixes) work unchanged.
 enum Axis : AxisID {
     AX_JOY_H = 0, AX_JOY_V = 1, AX_ROT_R = 2, AX_ROT_P = 3, AX_ROT_H = 4,

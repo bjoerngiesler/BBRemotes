@@ -7,7 +7,7 @@
     BBR <input>=<value> ...   after every control packet: all inputs, as computed by the mixes.
                               Values in [-1, 1] (buttons [0, 1]). The simulations read these.
     AX <L|R> <axis>=<value> ... before that: the raw axes of the packet as received, labelled with
-                              NewRemote's axis names, in [-1, 1] (UNIT_UNITY_CENTERED; buttons -1/1).
+                              Monaco Remotes' axis names, in [-1, 1] (UNIT_UNITY_CENTERED; buttons -1/1).
                               L = primary (left) remote, R = secondary (right). For working on mappings.
     BBR timeout               no data for 0.5 s.
 
@@ -55,7 +55,7 @@ static const InputDef INPUTS[] = {
 static const int NUM_INPUTS = sizeof(INPUTS) / sizeof(INPUTS[0]);
 static float inputValues[NUM_INPUTS];
 
-// NewRemote's axis names (Input::setupAxesFromTransmitter), for the AX lines.
+// Monaco Remotes' axis names (Input::setupAxesFromTransmitter), for the AX lines.
 static const char* const AXIS_NAMES[SECONDARY_ADD] = {
     "JoyH", "JoyV", "RotR", "RotP", "RotH", "AccX", "AccY", "AccZ", "Pot1", "Pot2",
     "Batt", "Btn1", "Btn2", "Btn3", "Btn4", "BtnJoy", "BtnL", "BtnR", "BtnConf"

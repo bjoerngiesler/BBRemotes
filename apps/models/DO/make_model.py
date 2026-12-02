@@ -198,7 +198,7 @@ def joint(name, jtype, parent, child, sources, xyz="0 0 0", axis="0 0 1", limit=
 
 DEG = math.pi / 180
 urdf = '''<?xml version="1.0"?>
-<!-- Mock D-O for the BBRemotes Transmitter and Simulator: solid shapes, no CAD geometry. Written by make_model.py.
+<!-- Mock D-O for the Monaco Deck and Simulator: solid shapes, no CAD geometry. Written by make_model.py.
      bbr:source says where a joint's value comes from, tried in order until one has data:
        telemetry="<group>.<channel>"      an extended telemetry channel
        state="speed|pitch|roll|heading"   base telemetry (the state packet; degrees and m/s as sent)

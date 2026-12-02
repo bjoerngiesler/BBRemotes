@@ -31,7 +31,7 @@
 using namespace bb::rmt;
 
 #if SIMBRIDGE_BLE
-MBLEProtocol protocol;   // Monaco over Bluetooth LE, e.g. for the Transmitter app on a handheld
+MBLEProtocol protocol;   // Monaco over Bluetooth LE, e.g. for Monaco Deck on a handheld
 #else
 MESPProtocol protocol;
 #endif

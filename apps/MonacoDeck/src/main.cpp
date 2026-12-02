@@ -1,17 +1,18 @@
 /*
-  BBRemotes Transmitter -- drive Monaco droids from a PC or handheld (ROG Ally, Steam Deck) with a gamepad.
+  Monaco Deck -- drive Monaco droids from a PC or handheld (ROG Ally, Steam Deck) with a gamepad.
 
   One executable: the gamepad is read with SDL3, the UI is Dear ImGui, and BBRemotes runs in its own thread
   (Link) that sends at 25 Hz. Transports: UDP (droid or SimBridge on Wi-Fi) or a SatBridge on a serial port
   (ESP-NOW droids).
 
-    bbr_transmitter [--sat <serial device> [--sat-bridge <radio> [--sat-channel <n>]] | --ble] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
-    bbr_transmitter --headless [--pair <droid name>] [--seconds <n>] [--script <file>] [transport options]   (tests, no window)
+    monaco_deck [--sat <serial device> [--sat-bridge <radio> [--sat-channel <n>]] | --ble] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
+    monaco_deck --headless [--pair <droid name>] [--seconds <n>] [--script <file>] [transport options]   (tests, no window)
     --script (also in window mode, instead of the gamepad, from pairing on): instead of the demo signal, timed inputs from a file (for tests on real droids: everything neutral
     unless the script sets it), and a log of base telemetry and all channels; see runScript().
     Window mode also takes --pair <droid> (pair at start), --demo (test signal instead of the gamepad),
     --screenshot <file.bmp> (save the window after --screenshot-after seconds, default 5), --seconds <n> and
-    --model <file.obj|file.stl> and --settings connection|mappings|parameters|model (open the settings window on that tab).
+    --model <file.obj|file.stl>, --settings connection|mappings|parameters|model (open the settings window on that tab)
+    and --about (open the info popup). --version prints the build.
 
   Controls: left stick drives, right stick moves the head, A/B/X/Y, L1/R1, left stick click, Start and the
   triggers go to the Monaco button and pot axes. View/Back (or C, or clicking the droid name) opens the connect
@@ -25,6 +26,7 @@
 #include "ModelAnimator.h"
 #include "ModelFiles.h"
 #include "SettingsUI.h"
+#include "About.h"
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
@@ -55,6 +57,7 @@ struct AppOptions {
     std::string pairWith;
     float seconds = 0;
     bool demo = false;
+    bool about = false;       // --about: open the info popup at start (screenshots)
     std::string script;       // headless: timed inputs from this file instead of the demo signal
     bool configTest = false;  // headless: change a mapping and parameters on the paired droid, check, restore
     std::string screenshot;
@@ -88,6 +91,8 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--model" && next(v)) o.model = v;
         else if(a == "--config-test") o.configTest = true;
         else if(a == "--script" && next(v)) o.script = v;
+        else if(a == "--about") o.about = true;
+        else if(a == "--version") { printf("Monaco Deck %s\n", about::version()); exit(0); }
         else if(a == "--settings" && next(v)) o.settingsTab = v;
         else { fprintf(stderr, "Unknown option %s\n", a.c_str()); return false; }
     }
@@ -370,7 +375,7 @@ static int runHeadless(const AppOptions& o) {
     unsigned long wait = o.link.satCommand.empty() ? 3000 : 35000;
     while(!link.status().ready && link.status().error.empty() && millis() - start < wait) delay(10);
     if(!link.status().ready) { fprintf(stderr, "Link failed: %s\n", link.status().error.c_str()); link.stop(); return 1; }
-    printf("Transmitter ready on %s\n", link.status().transport.c_str());
+    printf("Monaco Deck ready on %s\n", link.status().transport.c_str());
 
     if(!o.pairWith.empty()) {
         bool paired = false;
@@ -667,6 +672,21 @@ static ImFont* loadFont(ImGuiIO& io) {
 // Main
 // ------------------------------------------------------------------------------------------------
 
+// The app was called "Transmitter" until 2026-12: move its settings, pairing and models over once, from the
+// sibling folder BBRTransmitter into the (still empty) MonacoDeck folder SDL_GetPrefPath() just created.
+static void migratePrefDir(const std::string& prefDir) {
+    namespace fs = std::filesystem;
+    std::error_code ec;
+    if(prefDir.empty()) return;
+    fs::path dir = fs::path(prefDir).parent_path();   // prefDir ends with a separator
+    fs::path old = dir.parent_path() / "BBRTransmitter";
+    if(!fs::is_directory(old, ec) || fs::is_empty(old, ec)) return;
+    if(!fs::is_empty(dir, ec)) return;                 // already in use: leave both alone
+    for(auto& e: fs::directory_iterator(old, ec)) fs::rename(e.path(), dir / e.path().filename(), ec);
+    fs::remove(old, ec);
+    printf("Moved the settings from %s to %s\n", old.string().c_str(), dir.string().c_str());
+}
+
 int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IOLBF, 0); // line by line, also into a file: logs survive a crash
     AppOptions opt;
@@ -683,7 +703,8 @@ int main(int argc, char** argv) {
     if(scale <= 0) scale = 1;
     // Saved settings: display mode and droid model (--fullscreen/--windowed and --model override them)
     std::string prefDir;
-    if(char* pp = SDL_GetPrefPath("Bavarian Builders", "BBRTransmitter")) { prefDir = pp; SDL_free(pp); }
+    if(char* pp = SDL_GetPrefPath("Bavarian Builders", "MonacoDeck")) { prefDir = pp; SDL_free(pp); }
+    migratePrefDir(prefDir);
     AppPrefs prefs;
     prefs.modelsDir = prefDir + "models";
     std::error_code ec;
@@ -696,7 +717,7 @@ int main(int argc, char** argv) {
     if(opt.fullscreen >= 0) prefs.fullscreen = opt.fullscreen == 1;
     // Borderless full screen at the desktop resolution: covers panels, docks and the title bar
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (prefs.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
-    SDL_Window* window = SDL_CreateWindow("BBRemotes Transmitter", 1280, 720, flags);
+    SDL_Window* window = SDL_CreateWindow("Monaco Deck", 1280, 720, flags);
     if(window == nullptr) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
     SDL_SetWindowFullscreenMode(window, nullptr);   // nullptr = desktop mode, no video mode switch
     SDL_SetWindowFullscreen(window, prefs.fullscreen);
@@ -778,7 +799,7 @@ int main(int argc, char** argv) {
     std::string shownModel = prefs.path + (prefs.zUp ? "|z" : "|y") + std::to_string(prefs.turns);
 
     SDL_Gamepad* pad = nullptr;
-    bool panelOpen = !opt.settingsTab.empty(), done = false;
+    bool panelOpen = !opt.settingsTab.empty(), done = false, aboutOpen = opt.about;
     if(panelOpen) SettingsUI::selectTab(opt.settingsTab);
     unsigned long appStart = millis();
     // --script: scripted input instead of the gamepad, started once paired (the gamepad is ignored meanwhile)
@@ -855,33 +876,48 @@ int main(int argc, char** argv) {
         // Top bar
         c.line(0, 96, 1280, 96, ui::BORDER, 1);
         c.ring(40, 48, 16, ui::ACCENT, 3); c.circle(40, 48, 6, ui::ACCENT);
-        c.text(68, 31, 30, ui::TEXT, "BBRemotes");
+        c.text(68, 31, 30, ui::TEXT, "Monaco Deck");
+        const float pillX = fmaxf(236, 68 + c.textWidth(30, "Monaco Deck") + 24);
         std::string droidLabel = st.paired ? st.pairedName : "No droid";
         std::string droidSub = !prefs.connected ? "not connected" : st.paired ? "paired" : (st.ready ? "press View to connect" : "starting...");
         float pillW = fmaxf(c.textWidth(26, droidLabel.c_str()), c.textWidth(20, droidSub.c_str())) + 110;
-        c.rect(236, 12, pillW, 72, IM_COL32(22, 28, 37, 255), 36);
-        c.frame(236, 12, pillW, 72, ui::TRACK, 36);
-        c.circle(272, 48, 26, IM_COL32(34, 42, 54, 255));
-        c.circle(272, 53, 10, ui::SHELL); c.circle(272, 53, 3.5f, ui::ACCENT);
-        c.text(312, 17, 26, ui::TEXT, droidLabel.c_str());
-        c.text(312, 50, 20, ui::MUTED, droidSub.c_str());
+        c.rect(pillX, 12, pillW, 72, IM_COL32(22, 28, 37, 255), 36);
+        c.frame(pillX, 12, pillW, 72, ui::TRACK, 36);
+        c.circle(pillX + 36, 48, 26, IM_COL32(34, 42, 54, 255));
+        c.circle(pillX + 36, 53, 10, ui::SHELL); c.circle(pillX + 36, 53, 3.5f, ui::ACCENT);
+        c.text(pillX + 76, 17, 26, ui::TEXT, droidLabel.c_str());
+        c.text(pillX + 76, 50, 20, ui::MUTED, droidSub.c_str());
         // the pill opens the connect panel when clicked or tapped
-        ImGui::SetNextWindowPos(c.P(236, 12)); ImGui::SetNextWindowSize(ImVec2(pillW * s, 72 * s));
+        ImGui::SetNextWindowPos(c.P(pillX, 12)); ImGui::SetNextWindowSize(ImVec2(pillW * s, 72 * s));
         ImGui::Begin("##pill", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
         ImGui::SetCursorPos(ImVec2(0, 0));
         if(ImGui::InvisibleButton("droid", ImVec2(pillW * s, 72 * s))) panelOpen = !panelOpen;
         ImGui::End();
 
+        // info button (circled i) at the right end: the About popup
+        {
+            const float ix = 1280 - 24 - 26, iy = 48, ir = 26;
+            c.circle(ix, iy, ir, IM_COL32(22, 28, 37, 255));
+            c.ring(ix, iy, ir, ui::TRACK, 2);
+            c.circle(ix, iy - 11, 3.5f, ui::MUTED);
+            c.rect(ix - 3, iy - 3, 6, 18, ui::MUTED, 2);
+            ImGui::SetNextWindowPos(c.P(ix - ir - 6, iy - ir - 6)); ImGui::SetNextWindowSize(ImVec2((2 * ir + 12) * s, (2 * ir + 12) * s));
+            ImGui::Begin("##info", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+            ImGui::SetCursorPos(ImVec2(0, 0));
+            if(ImGui::InvisibleButton("info", ImVec2((2 * ir + 12) * s, (2 * ir + 12) * s))) aboutOpen = true;
+            ImGui::End();
+        }
+        const float rightEdge = 1280 - 24 - 52 - 20;   // the link and input lines end left of the info button
         std::string linkText = st.error.empty() ? st.transport : st.error;
         bool live = st.haveTelemetry && st.telemetryAgeMs < 1000;
-        float rightW = 1280 - 24 - (236 + pillW + 24);   // what's left of the top bar for the link and input lines
+        float rightW = rightEdge - (pillX + pillW + 24);   // what's left of the top bar for the link and input lines
         float ls = fitSize(c, 22, rightW - 24, linkText.c_str());
-        c.circle(1280 - 24 - c.textWidth(ls, linkText.c_str()) - 18, 33, 7, !st.error.empty() ? ui::WARN : live ? ui::OK : ui::MUTED);
-        c.text(1280 - 24 - c.textWidth(ls, linkText.c_str()), 22, ls, ui::MUTED, linkText.c_str());
+        c.circle(rightEdge - c.textWidth(ls, linkText.c_str()) - 18, 33, 7, !st.error.empty() ? ui::WARN : live ? ui::OK : ui::MUTED);
+        c.text(rightEdge - c.textWidth(ls, linkText.c_str()), 22, ls, ui::MUTED, linkText.c_str());
         std::string scriptText = "Script: " + (scriptRunning ? script.lastSet() : std::string("waiting for pairing"));
         const char* inputText = scripted ? scriptText.c_str() : opt.demo ? "Demo signal" : pad ? SDL_GetGamepadName(pad) : "Keyboard (no gamepad)";
         float is = fitSize(c, 20, rightW, inputText);
-        c.text(1280 - 24 - c.textWidth(is, inputText), 54, is, IM_COL32(110, 122, 140, 255), inputText);
+        c.text(rightEdge - c.textWidth(is, inputText), 54, is, IM_COL32(110, 122, 140, 255), inputText);
 
         // Stick cards
         char v1[32], v2[32], v3[32], v4[32];
@@ -1010,6 +1046,7 @@ int main(int argc, char** argv) {
 
         // Settings window (connection, mappings, parameters)
         if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s, prefs);
+        about::draw(&aboutOpen, renderer, font, s);
         if(prefs.openDialog) {
             prefs.openDialog = false;
             static const SDL_DialogFileFilter filters[] = {{"3D models", "obj;stl;OBJ;STL"}};

@@ -40,7 +40,7 @@ public:
     virtual void printInfo() override;
 
     /**
-     * For a Monaco remote as the bridge (NewRemote): sends `command` (e.g. "rss satbridge ble 3") until the remote
+     * For a Monaco remote as the bridge (Monaco Remotes): sends `command` (e.g. "rss satbridge ble 3") until the remote
      * confirms bridge mode, or says it already is in it -- once a second, so a remote that is still booting (e.g.
      * just powered through this USB port) gets it too, but no more once the remote has taken it (echoed it, or
      * says it is setting up the radio: an XBee takes several seconds, and commands arriving meanwhile only queue

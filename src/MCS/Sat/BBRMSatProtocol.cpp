@@ -89,7 +89,7 @@ bool MSatProtocol::startRemoteBridge(Stream* serial, const std::string& command,
             if(c != '\n' && c != '\r') { if(line.size() < 300) line += c; continue; }
             if(line.empty()) continue;
             if(log != nullptr) log(line);
-            // NewRemote: "Sat Bridge mode: ..." when it starts, "SatBridge: ..." every 5 s while it runs
+            // Monaco Remotes: "Sat Bridge mode: ..." when it starts, "SatBridge: ..." every 5 s while it runs
             bool confirmed = line.find("Sat Bridge mode") != std::string::npos || line.find("SatBridge:") != std::string::npos;
             if(line.find("satbridge") != std::string::npos || line.find("Setting up") != std::string::npos) received = true;
             line.clear();

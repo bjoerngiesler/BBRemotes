@@ -1,9 +1,9 @@
-# Testing the BBRemotes Transmitter
+# Testing the Monaco Deck
 
-The Transmitter turns a Steam Deck or ROG Ally into a droid remote. Without a droid, a Mac (or Linux PC) stands in for it: `monaco_simbridge` receives what the Transmitter sends and passes it to a browser page, either the remote viewer or a droid simulation.
+Monaco Deck turns a Steam Deck or ROG Ally into a droid remote. Without a droid, a Mac (or Linux PC) stands in for it: `monaco_simbridge` receives what Monaco Deck sends and passes it to a browser page, either the remote viewer or a droid simulation.
 
 ```
-Transmitter (Steam Deck / ROG Ally)  --Wi-Fi, Bluetooth or XBee-->  monaco_simbridge (Mac)  -->  viewer.html or a simulation (browser)
+Monaco Deck (Steam Deck / ROG Ally)  --Wi-Fi, Bluetooth or XBee-->  monaco_simbridge (Mac)  -->  viewer.html or a simulation (browser)
 ```
 
 ## The tests
@@ -12,12 +12,12 @@ Please go through these in order. Each one builds on the one before.
 
 | # | Path | What you see |
 |---|------|--------------|
-| 1 | Transmitter --Wi-Fi--> SimBridge --> **viewer** | sticks, buttons and packet rate in the browser |
-| 2 | Transmitter --Wi-Fi--> SimBridge --> **D-O simulation** | D-O drives |
-| 3 | Transmitter --USB-C--> Monaco remote --**Bluetooth**--> SimBridge --> viewer or simulation | as in 1 or 2 |
-| 4 | Transmitter --USB-C--> Monaco remote --**XBee**--> Monaco remote --USB--> SimBridge --> viewer or simulation | as in 1 or 2 |
-| 5 | Optional: Transmitter --Bluetooth (the handheld's own)--> SimBridge | as in 1 or 2 |
-| 6 | Optional: Transmitter --USB--> SatBridge board --ESP-NOW--> SatBridge board --USB--> SimBridge | as in 1 or 2 |
+| 1 | Monaco Deck --Wi-Fi--> SimBridge --> **viewer** | sticks, buttons and packet rate in the browser |
+| 2 | Monaco Deck --Wi-Fi--> SimBridge --> **D-O simulation** | D-O drives |
+| 3 | Monaco Deck --USB-C--> Monaco remote --**Bluetooth**--> SimBridge --> viewer or simulation | as in 1 or 2 |
+| 4 | Monaco Deck --USB-C--> Monaco remote --**XBee**--> Monaco remote --USB--> SimBridge --> viewer or simulation | as in 1 or 2 |
+| 5 | Optional: Monaco Deck --Bluetooth (the handheld's own)--> SimBridge | as in 1 or 2 |
+| 6 | Optional: Monaco Deck --USB--> SatBridge board --ESP-NOW--> SatBridge board --USB--> SimBridge | as in 1 or 2 |
 
 For each test, please note: did it work, the packet rate the viewer shows (it should be about 25/s), how the driving feels (smooth, laggy, stuttering), and anything odd. See "Please send back" at the end.
 
@@ -27,23 +27,23 @@ For each test, please note: did it work, the packet rate the viewer shows (it sh
 - A **Mac** with the Xcode command line tools (`xcode-select --install` in Terminal) and git.
 - For Wi-Fi: both devices on the **same Wi-Fi network**. Guest networks often block traffic between devices.
 - For Bluetooth: Bluetooth switched on on the Mac.
-- For tests 3 and 4: **two Monaco remotes** (left and right) with a NewRemote firmware that has **bridge mode**, both the same version (ask for it along with this guide), and a USB-C cable for each. The Steam Deck has only one USB-C port, so a USB-C hub (or dock) is handy if it needs charging at the same time.
+- For tests 3 and 4: **two Monaco remotes** (left and right) with a Monaco Remotes firmware that has **bridge mode**, both the same version (ask for it along with this guide), and a USB-C cable for each. The Steam Deck has only one USB-C port, so a USB-C hub (or dock) is handy if it needs charging at the same time.
 - The **D-O simulation** (`DO-Drive-Simulation.html`), sent separately.
 
 ## Setup
 
-### Transmitter on the handheld
+### Monaco Deck on the handheld
 
 1. Switch to **Desktop Mode**.
 2. Download `bbremotes-linux-x86_64.tar.gz` (you will get a link, or):
    - a released version from https://github.com/bjoerngiesler/BBRemotes/releases;
    - or the newest build: https://github.com/bjoerngiesler/BBRemotes/actions, click the newest "Build" run, then "bbremotes-linux-x86_64" under Artifacts. This needs a GitHub login and comes as a zip around the tar.gz.
 3. Extract it: in the file manager, right-click it and choose "Extract".
-4. Start `bbr_transmitter` from the extracted folder by double-clicking it.
-   - To see what it prints, open a terminal (Konsole) in the folder and run `./bbr_transmitter --windowed`.
-   - If it doesn't start, make it executable first: `chmod +x bbr_transmitter`.
+4. Start `monaco_deck` from the extracted folder by double-clicking it.
+   - To see what it prints, open a terminal (Konsole) in the folder and run `./monaco_deck --windowed`.
+   - If it doesn't start, make it executable first: `chmod +x monaco_deck`.
 5. For Game Mode:
-   - In Steam, choose Games > Add a Non-Steam Game > Browse and select `bbr_transmitter`.
+   - In Steam, choose Games > Add a Non-Steam Game > Browse and select `monaco_deck`.
    - Then set its controller layout to plain **"Gamepad"**, so Steam Input doesn't turn a stick into a mouse.
 
 The app starts in full screen. F11 switches to a window, if a keyboard is attached. `VERSION.txt` in the folder says which build you have.
@@ -64,7 +64,7 @@ make
 - `Ctrl-C` stops it. Only one `monaco_simbridge` can run at a time.
 - Later updates: `git pull` and `make`.
 
-### The Transmitter's Connection tab
+### Monaco Deck's Connection tab
 
 Press **View** (the button left of the screen on the Deck) to open the settings, tab **Connection**. At the top you choose how to reach the droid: **Network (Wi-Fi)**, **Bluetooth** or **SatBridge (USB radio)**.
 
@@ -81,49 +81,49 @@ Driving:
 ## Test 1: Wi-Fi to the viewer
 
 1. On the Mac: `./monaco_simbridge`
-2. In the same folder: `open viewer.html`. It connects to `monaco_simbridge` by itself and shows everything the Transmitter sends:
+2. In the same folder: `open viewer.html`. It connects to `monaco_simbridge` by itself and shows everything Monaco Deck sends:
    - the left remote's sticks, buttons and triggers;
    - the droid's inputs after mixing;
    - the packet rate.
-3. In the Transmitter: Connection, **Network (Wi-Fi)**, Search for droids, pair with **"SimBridge"**.
+3. In Monaco Deck: Connection, **Network (Wi-Fi)**, Search for droids, pair with **"SimBridge"**.
 4. Move the sticks, press buttons, pull the triggers. The viewer follows.
-5. Also try: quit the Transmitter and start it again. It should reconnect without pairing.
+5. Also try: quit Monaco Deck and start it again. It should reconnect without pairing.
 
 ## Test 2: Wi-Fi to the D-O simulation
 
 1. Keep `monaco_simbridge` from test 1 running (or start it again).
 2. Open `DO-Drive-Simulation.html` in the browser and click **"Network remote"**.
-3. Drive D-O with the Transmitter. The viewer can stay open at the same time.
+3. Drive D-O with Monaco Deck. The viewer can stay open at the same time.
 4. Also try the settings tab **Mappings**: which stick moves what, with a curve per input. "Apply to droid" sends a change to SimBridge, and D-O should then react accordingly.
 
 ## Test 3: Bluetooth through a Monaco remote
 
-The remote on the handheld's USB-C port acts as a bridge: it takes what the Transmitter sends over USB and passes it on over its own radio, here Bluetooth.
+The remote on the handheld's USB-C port acts as a bridge: it takes what Monaco Deck sends over USB and passes it on over its own radio, here Bluetooth.
 
 ```
-Transmitter --USB-C--> Monaco remote (bridge, Bluetooth) --Bluetooth--> monaco_simbridge --ble (Mac)
+Monaco Deck --USB-C--> Monaco remote (bridge, Bluetooth) --Bluetooth--> monaco_simbridge --ble (Mac)
 ```
 
 1. Serial port permission on the handheld, once: see "Serial port permission" below.
 2. On the Mac: `./monaco_simbridge --ble`
 3. Plug a Monaco remote into the handheld (USB-C).
-4. In the Transmitter: Connection, Disconnect, **SatBridge (USB radio)**, pick the remote's port from the list (Refresh if it's missing), under "Bridge" choose **"Monaco remote, Bluetooth LE"**, then **Connect**. The status line says "Starting the bridge..." and then "SatBridge ...".
+4. In Monaco Deck: Connection, Disconnect, **SatBridge (USB radio)**, pick the remote's port from the list (Refresh if it's missing), under "Bridge" choose **"Monaco remote, Bluetooth LE"**, then **Connect**. The status line says "Starting the bridge..." and then "SatBridge ...".
 5. Search for droids, pair with **"SimBridg"** (names are cut to 8 characters over Bluetooth), and drive.
 
-**Bridge mode lasts until the remote is switched off.** A remote in bridge mode ignores a request for another radio or channel and keeps the one it started with. So before switching the radio or channel (for example from test 3 to test 4): Disconnect in the Transmitter, switch the remote off and on (or unplug it, if USB powers it), then Connect with the new settings.
+**Bridge mode lasts until the remote is switched off.** A remote in bridge mode ignores a request for another radio or channel and keeps the one it started with. So before switching the radio or channel (for example from test 3 to test 4): Disconnect in Monaco Deck, switch the remote off and on (or unplug it, if USB powers it), then Connect with the new settings.
 
 ## Test 4: XBee through two Monaco remotes
 
 Like test 3, but over XBee, with the second remote as the bridge on the Mac's side:
 
 ```
-Transmitter --USB-C--> remote 1 (bridge, XBee) --XBee--> remote 2 (bridge, XBee) --USB--> monaco_simbridge --sat (Mac)
+Monaco Deck --USB-C--> remote 1 (bridge, XBee) --XBee--> remote 2 (bridge, XBee) --USB--> monaco_simbridge --sat (Mac)
 ```
 
 1. Plug remote 2 into the Mac. `ls /dev/cu.usbmodem*` shows its name.
 2. On the Mac: `./monaco_simbridge --sat /dev/cu.usbmodem... --sat-bridge xbee --sat-channel 26`. It switches the remote into bridge mode and prints a status line from it every 5 seconds, e.g. "SatBridge: Monaco over XBee ch 26, 1072 to serial, ...". The "to serial" count goes up while packets arrive over XBee.
 3. Plug remote 1 into the handheld (switch it off and on first if it was the bridge in test 3).
-4. In the Transmitter: Connection, Disconnect, SatBridge (USB radio), the remote's port, "Bridge" **"Monaco remote, XBee"**, **Channel 26**, Connect.
+4. In Monaco Deck: Connection, Disconnect, SatBridge (USB radio), the remote's port, "Bridge" **"Monaco remote, XBee"**, **Channel 26**, Connect.
 5. Search for droids, pair with **"SimBridge"**, and drive.
 
 **Both sides must use the same channel.** With channel 0, each remote uses its own stored channel, and those may differ: then nothing gets through, and "to serial" on the Mac stays the same. That's why both commands above set 26.
@@ -133,23 +133,23 @@ Transmitter --USB-C--> remote 1 (bridge, XBee) --XBee--> remote 2 (bridge, XBee)
 No remote needed, but a shorter range than the remotes' radios.
 
 1. On the Mac: `./monaco_simbridge --ble`
-2. In the Transmitter: Connection, Disconnect, **Bluetooth**, Connect. Search, pair with "SimBridg", drive.
+2. In Monaco Deck: Connection, Disconnect, **Bluetooth**, Connect. Search, pair with "SimBridg", drive.
 
 ## Optional test 6: SatBridge boards (ESP-NOW)
 
 A SatBridge board is a small ESP32 board, a Seeed XIAO ESP32-S3 or C3 with `examples/SatBridge` from the BBRemotes repository, flashed with PlatformIO (`pio run -t upload` in that folder). It does what a remote does in bridge mode, on ESP-NOW. Two boards (or a board and a Monaco remote with `--sat-bridge espnow`) stand in for an ESP-NOW droid:
 
 ```
-Transmitter --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --sat (Mac)
+Monaco Deck --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --sat (Mac)
 ```
 
 1. On the Mac, with bridge 2 plugged in: `./monaco_simbridge --sat /dev/cu.usbmodem...`
-2. In the Transmitter: Connection, Disconnect, SatBridge (USB radio), bridge 1's port, "Bridge" **"SatBridge board"**, Connect.
+2. In Monaco Deck: Connection, Disconnect, SatBridge (USB radio), bridge 1's port, "Bridge" **"SatBridge board"**, Connect.
 3. Search, pair, drive.
 
 ## Serial port permission
 
-For tests 3, 4 and 6: the USB serial port of a remote or bridge belongs to a group that the user isn't in by default. If the Transmitter says "Could not open ...: Permission denied", fix that once, then log out and in again (on the Steam Deck: restart):
+For tests 3, 4 and 6: the USB serial port of a remote or bridge belongs to a group that the user isn't in by default. If Monaco Deck says "Could not open ...: Permission denied", fix that once, then log out and in again (on the Steam Deck: restart):
 
 - Steam Deck (SteamOS), group `uucp`: `sudo usermod -aG uucp deck`. If `sudo` asks for a password nobody has set: set one with `passwd` first.
 - ROG Ally (Bazzite), group `dialout`:
@@ -174,6 +174,6 @@ For tests 3, 4 and 6: the USB serial port of a remote or bridge belongs to a gro
 
 - For each test: worked or not, the packet rate, how driving felt, anything odd;
 - the Terminal output of `monaco_simbridge`;
-- the Transmitter's output: start it with `./bbr_transmitter --windowed > transmitter.log 2>&1` and send `transmitter.log`;
-- `VERSION.txt` from the Transmitter's folder;
+- Monaco Deck's output: start it with `./monaco_deck --windowed > transmitter.log 2>&1` and send `transmitter.log`;
+- `VERSION.txt` from Monaco Deck's folder;
 - a description of what you did and what happened.

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """Builds a D-O model folder from CAD STLs (the builder's own -- they stay out of this repository):
 
-    python3 make_from_cad.py <folder with the STLs> <output folder, e.g. ~/Library/Application Support/Bavarian Builders/BBRTransmitter/models/DO>
+    python3 make_from_cad.py <folder with the STLs> <output folder, e.g. ~/Library/Application Support/Bavarian Builders/MonacoDeck/models/DO>
 
 Needs numpy, and fast-simplification for good results (pip install fast-simplification). Expects chassis.stl, tyre.stl (one tyre; mirrored for the other side), neck.stl, headbox.stl,
 head.stl, antenna.stl in millimetres, z up, forward = -y, the droid's left = +x (as exported from the CAD).
-Writes simplified meshes in the links' frames (quadric edge collapse -- the Transmitter's renderer sorts every
+Writes simplified meshes in the links' frames (quadric edge collapse -- Monaco Deck's renderer sorts every
 triangle each frame), the head cut into white body and green nose, and model.urdf.
 
 Kinematics (ROS REP-103 in the URDF: x forward, y left, z up, metres, radians):

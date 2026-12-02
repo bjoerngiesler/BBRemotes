@@ -1,10 +1,10 @@
-# BBRemotes Transmitter -- builds on macOS and Linux (SDL3 required: brew install sdl3 / dnf install SDL3-devel).
-#   make            build bbr_transmitter
+# Monaco Deck -- builds on macOS and Linux (SDL3 required: brew install sdl3 / dnf install SDL3-devel).
+#   make            build monaco_deck
 #   make STATIC=1   release build for Linux: SDL3 and the C++ runtime linked in
 #   make check      headless test: transmitter -> monaco_rx over loopback, including changing a mapping and
 #                   parameters (needs ../../examples/MonacoHostTools)
 #   make clean
-APP      := bbr_transmitter
+APP      := monaco_deck
 LIB      := ../../src
 HOST     := ../../host
 IMGUI    := third_party/imgui
@@ -21,13 +21,13 @@ LDFLAGS    += -static-libstdc++ -static-libgcc
 endif
 
 # 32-bit draw list indices: the droid model alone has more vertices than 16 bits can address
-CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 '-DImDrawIdx=unsigned int' -I$(HOST)/include -I$(LIB) -I$(IMGUI) -I$(IMGUI)/backends -Isrc $(SDL_CFLAGS)
+CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 '-DImDrawIdx=unsigned int' -I$(HOST)/include -I$(LIB) -I$(IMGUI) -I$(IMGUI)/backends -Isrc -I$(BUILD)/gen $(SDL_CFLAGS)
 LDFLAGS  += $(SDL_LIBS) -lpthread
 
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 IMGUISRC := $(IMGUI)/imgui.cpp $(IMGUI)/imgui_draw.cpp $(IMGUI)/imgui_tables.cpp $(IMGUI)/imgui_widgets.cpp \
             $(IMGUI)/backends/imgui_impl_sdl3.cpp $(IMGUI)/backends/imgui_impl_sdlrenderer3.cpp
-APPSRC   := src/main.cpp src/Link.cpp src/DroidView.cpp src/UrdfModel.cpp src/ModelAnimator.cpp src/TelemetryPlayback.cpp src/SettingsUI.cpp
+APPSRC   := src/main.cpp src/Link.cpp src/DroidView.cpp src/UrdfModel.cpp src/ModelAnimator.cpp src/TelemetryPlayback.cpp src/SettingsUI.cpp src/About.cpp
 OBJ      := $(patsubst ../../%.cpp,$(BUILD)/bbr/%.o,$(LIBSRC)) $(patsubst %.cpp,$(BUILD)/%.o,$(IMGUISRC) $(APPSRC))
 # Bluetooth LE backend: CoreBluetooth on macOS (with the Info.plist it needs), BlueZ on Linux (needs libsystemd:
 # dnf install systemd-devel / apt install libsystemd-dev), else none. "make BLE=0": without BLE
@@ -61,6 +61,22 @@ $(BUILD)/src/%.o: src/%.cpp Makefile
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
+# Generated headers: the logos (assets/*.png as byte arrays) and the version. version.h is replaced only when
+# the version changes, so About.cpp is compiled again exactly then.
+GEN_VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
+$(BUILD)/gen/logos.h: assets/bavarian_builders_logo.png assets/ddc_logo.png Makefile
+	@mkdir -p $(dir $@)
+	@( echo "static const unsigned char logo_bb[] = {"; xxd -i < assets/bavarian_builders_logo.png; echo "};"; \
+	   echo "static const unsigned logo_bb_len = sizeof(logo_bb);"; \
+	   echo "static const unsigned char logo_ddc[] = {"; xxd -i < assets/ddc_logo.png; echo "};"; \
+	   echo "static const unsigned logo_ddc_len = sizeof(logo_ddc);" ) > $@
+$(BUILD)/gen/version.h: FORCE
+	@mkdir -p $(dir $@)
+	@printf '#define MONACO_VERSION "%s"\n#define MONACO_BUILD_DATE "%s"\n' "$(GEN_VERSION)" "$$(date -u +%Y-%m-%d)" > $(BUILD)/gen/version.new
+	@cmp -s $(BUILD)/gen/version.new $@ || cp $(BUILD)/gen/version.new $@
+$(BUILD)/src/About.o: $(BUILD)/gen/logos.h $(BUILD)/gen/version.h
+$(BUILD)/src/main.o: $(BUILD)/gen/version.h
+
 $(APP): $(OBJ)
 	$(CXX) $^ $(LDFLAGS) -o $@
 
@@ -76,4 +92,5 @@ clean:
 
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
 
-.PHONY: all check clean
+.PHONY: all check clean FORCE
+FORCE:

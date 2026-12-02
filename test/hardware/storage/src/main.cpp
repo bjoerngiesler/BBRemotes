@@ -1,6 +1,6 @@
 // Hardware test for BBRemotes per-block storage on ESP32 with real NVS. Run via test/hardware/run.py.
 // Phase 1 stores 16 protocols and restarts; phase 2 verifies after the real reboot.
-// Uses its own NVS namespace "bbrtest" -- never touches NewRemote's "rss".
+// Uses its own NVS namespace "bbrtest" -- never touches Monaco Remotes' "rss".
 #include <LibBBRemotes.h>
 #include <nvs_flash.h>
 #include <nvs.h>
@@ -12,7 +12,7 @@ static const char* NS = "bbrtest";
 static int checks = 0, failures = 0;
 #define CHECK(c) do { checks++; if(c) Serial.printf("  ok    %s\n", #c); else { failures++; Serial.printf("  FAIL  %s  (line %d)\n", #c, __LINE__); } } while(0)
 
-// ---- Same mapping as NewRemote's RemoteSubsys::memoryRead/memoryWrite (minus its 1 s delay) ----
+// ---- Same mapping as Monaco Remotes' RemoteSubsys::memoryRead/memoryWrite (minus its 1 s delay) ----
 static void storageKey(uint8_t index, char key[NVS_KEY_NAME_MAX_SIZE]) {
     if(index == PF::STORAGE_DIRECTORY_INDEX) snprintf(key, NVS_KEY_NAME_MAX_SIZE, "proto_dir");
     else snprintf(key, NVS_KEY_NAME_MAX_SIZE, "proto_%u", (unsigned int)index);
