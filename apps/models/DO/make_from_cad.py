@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Builds a D-O model folder from CAD STLs (the builder's own -- they stay out of this repository):
 
-    python3 make_from_cad.py <folder with the STLs> <output folder, e.g. ~/Library/Application Support/Bavarian Builders/MonacoDeck/models/DO>
+    python3 make_from_cad.py [--simplify] <folder with the STLs> <output folder, e.g. ~/Library/Application Support/Bavarian Builders/MonacoDeck/models/DO>
 
-Needs numpy, and fast-simplification for good results (pip install fast-simplification). Expects chassis.stl, tyre.stl (one tyre; mirrored for the other side), neck.stl, headbox.stl,
+Needs numpy. The meshes stay at full CAD resolution (about 320,000 triangles for D-O; Monaco Deck draws up to
+400,000); --simplify reduces them to about 120,000 for slow machines (needs fast-simplification:
+pip install fast-simplification). Expects chassis.stl, tyre.stl (one tyre; mirrored for the other side), neck.stl, headbox.stl,
 head.stl, antenna.stl in millimetres, z up, forward = -y, the droid's left = +x (as exported from the CAD).
-Writes simplified meshes in the links' frames (quadric edge collapse -- Monaco Deck's renderer sorts every
-triangle each frame), the head cut into white body and green nose, and model.urdf.
+Writes the meshes in the links' frames, the head cut into white body and green nose, and model.urdf.
 
 Kinematics (ROS REP-103 in the URDF: x forward, y left, z up, metres, radians):
     base joints as in the mock model (base_x, base_y, base_yaw, base_roll, base_pitch = chassis / IMU)
@@ -30,8 +31,8 @@ NECK_UPPER = (CX, -54.8, 157.0)  # the neck's upper horizontal axis (headbox piv
 HEAD_PIVOT = (CX, -57.1, 185.0)  # the head's 3 DOF rotation centre, in the servo stack
 NOSE_Y = -160.0                  # head triangles forward of this (y below) are the green nose
 # antenna.stl is the top left one of the three on the back plate; the top right one is its mirror image, the third
-# sits at the bottom in the middle, parallel to the others (from the side and back views)
-ANTENNA_LOW = (20.5, -76.3)      # the bottom one: this much further back (y) and lower (z) than the top ones
+# sits at the bottom in the middle and points down as steeply as the top ones point up (mirrored about its base)
+ANTENNA_LOW = (20.5, -76.3)      # the bottom one's base: this much further back (y) and lower (z) than the top ones
 
 def load(path):
     d = np.fromfile(path, dtype=np.uint8)
@@ -51,10 +52,12 @@ def weld(tris, tol=1e-6):
     _, first, inv = np.unique(np.round(v / tol).astype(np.int64), axis=0, return_index=True, return_inverse=True)
     return v[first], inv.reshape(-1, 3)
 
+SIMPLIFY = False                 # --simplify
+
 def simplify(tris, target):
     """Down to about `target` triangles by quadric edge collapse (fast-simplification), which keeps the surfaces
     smooth -- vertex clustering crumples them, and flat shading shows every crease. Falls back to clustering."""
-    if len(tris) <= target: return tris
+    if not SIMPLIFY or len(tris) <= target: return tris
     try:
         import fast_simplification
     except ImportError:
@@ -106,13 +109,16 @@ def write_stl(path, tris):
     rec["n"] = n
     rec["v"] = tris.reshape(-1, 9)
     with open(path, "wb") as f:
-        f.write(b"BBRemotes D-O model (simplified)".ljust(80, b" "))
+        f.write(b"BBRemotes D-O model".ljust(80, b" "))
         f.write(struct.pack("<I", len(tris)))
         f.write(rec.tobytes())
 
 def main():
-    if len(sys.argv) != 3: sys.exit(__doc__)
-    src, out = sys.argv[1], os.path.expanduser(sys.argv[2])
+    global SIMPLIFY
+    args = sys.argv[1:]
+    if args and args[0] == "--simplify": SIMPLIFY = True; args = args[1:]
+    if len(args) != 2: sys.exit(__doc__)
+    src, out = args[0], os.path.expanduser(args[1])
     os.makedirs(out, exist_ok=True)
     S = lambda n: load(os.path.join(src, n))
     meshes = {}
@@ -130,6 +136,9 @@ def main():
     ant = S("antenna.stl")
     right = ant.copy(); right[..., 0] = 2 * CX - right[..., 0]
     low = ant.copy(); low[..., 0] += CX - (ant[..., 0].min() + ant[..., 0].max()) / 2
+    v = ant.reshape(-1, 3)
+    baseZ = v[v[:, 1] < v[:, 1].min() + 5, 2].mean()            # the base: its front end (forward = -y)
+    low[..., 2] = 2 * baseZ - low[..., 2]                          # mirrored: points down, not up
     low[..., 1] += ANTENNA_LOW[0]; low[..., 2] += ANTENNA_LOW[1]
     meshes["antenna"] = simplify(to_urdf(np.concatenate([ant, right, low]), HEAD_PIVOT), 4500)
     total = 0

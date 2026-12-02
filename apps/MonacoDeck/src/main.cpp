@@ -174,6 +174,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
         std::string k = line.substr(0, eq), v = line.substr(eq + 1);
         if(k == "model") m.path = v;
         else if(k == "modelZUp") m.zUp = v == "1";
+        else if(k == "modelBuiltin") m.builtin = v == "1";
         else if(k == "modelTurns") m.turns = atoi(v.c_str()) & 3;
         else if(k == "fullscreen") m.fullscreen = v == "1";
         else if(k == "transport") m.transport = v == "sat" ? AppPrefs::SATBRIDGE : v == "ble" ? AppPrefs::BLUETOOTH : AppPrefs::NETWORK;
@@ -195,7 +196,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
 
 static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
-    f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
+    f << "model=" << m.path << "\nmodelBuiltin=" << (m.builtin ? 1 : 0) << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
       << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : "udp") << "\nsatDevice=" << m.satDevice
       << "\nsatRadio=" << m.satRadio << "\nsatChannel=" << m.satChannel << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
     for(int i = 0; i < 2; i++) {
@@ -945,6 +946,17 @@ int main(int argc, char** argv) {
         // Droid stage: the 3D model follows the commands -- head with the right stick, wheels and body lean
         // with the left stick. (Telemetry from the droid could drive it instead, later.)
         float dt = fminf(0.1f, (millis() - lastFrameMs) / 1000.0f);
+        {   // MONACO_FPS=1: frame rate and the slowest frame every 5 s on stdout (e.g. to check a large model on a handheld)
+            static const bool fpsLog = getenv("MONACO_FPS") != nullptr;
+            static unsigned long windowStart = millis(), worst = 0; static int frames = 0;
+            if(fpsLog) {
+                frames++; worst = std::max(worst, millis() - lastFrameMs);
+                if(millis() - windowStart >= 5000) {
+                    printf("fps %.1f, slowest frame %lu ms\n", frames * 1000.0f / (millis() - windowStart), worst);
+                    fflush(stdout); windowStart = millis(); frames = 0; worst = 0;
+                }
+            }
+        }
         lastFrameMs = millis();
         auto ease = [dt](float& v, float target) { v += (target - v) * fminf(1.0f, dt * 8); };
         ease(pose.headPitch, in.haveIMU ? fmaxf(-25, fminf(25, in.pitch)) : 0);
@@ -956,7 +968,7 @@ int main(int argc, char** argv) {
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(105 * s, 16 * s), IM_COL32(6, 8, 11, 170));
         // which URDF model: the droid's, else D-O -- unless a model file was chosen in the settings
         std::string wantUrdf;
-        if(prefs.path.empty()) wantUrdf = findDroidModel(st.modelKnown && !st.modelName.empty() ? st.modelName : "DO", prefs.modelsDir);
+        if(prefs.path.empty() && !prefs.builtin) wantUrdf = findDroidModel(st.modelKnown && !st.modelName.empty() ? st.modelName : "DO", prefs.modelsDir);
         if(wantUrdf != urdfPath && wantUrdf != urdfFailed) {
             std::string err;
             if(wantUrdf.empty()) urdfPath.clear();

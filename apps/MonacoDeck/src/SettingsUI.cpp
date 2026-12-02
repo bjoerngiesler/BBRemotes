@@ -1,5 +1,6 @@
 #include "SettingsUI.h"
 #include "DroidView.h"
+#include "ModelFiles.h"
 
 #include <SDL3/SDL.h>
 
@@ -470,7 +471,7 @@ void parametersTab(Link& link, const LinkStatus& st, float scale, AppPrefs& pref
     ImGui::EndDisabled();
 }
 
-void displayTab(AppPrefs& prefs, float scale) {
+void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     if(ImGui::Checkbox("Full screen", &prefs.fullscreen)) prefs.changed = true;
     ImGui::SameLine();
     ImGui::TextColored(MUTED, "(also F11 or Alt+Enter)");
@@ -529,12 +530,21 @@ void displayTab(AppPrefs& prefs, float scale) {
     }
     ImGui::TextColored(MUTED, "Shown now:");
     ImGui::SameLine();
-    ImGui::Text("%s", prefs.status.c_str());
+    ImGui::Text("%s", prefs.modelInUse.empty() ? prefs.status.c_str() : prefs.modelInUse.c_str());
     ImGui::Spacing();
 
     ImGui::BeginChild("models", ImVec2(ImGui::GetContentRegionAvail().x * 0.5f, ImGui::GetFontSize() * 10), ImGuiChildFlags_Borders);
-    if(DroidView::haveBuiltinDO() && ImGui::Selectable("D-O (built in, moving head and wheels)", prefs.path.empty())) {
-        prefs.path.clear(); prefs.changed = true;
+    // the droid's own model (a URDF folder named as the droid reports, D-O without a droid), then the simple one
+    // compiled in, then the single files
+    std::string droidModel = st.modelKnown && !st.modelName.empty() ? st.modelName : "DO";
+    std::string urdf = findDroidModel(droidModel, prefs.modelsDir);
+    if(!urdf.empty()) {
+        bool own = !prefs.modelsDir.empty() && urdf.compare(0, prefs.modelsDir.size(), prefs.modelsDir) == 0;
+        std::string label = droidModel + (own ? " (from your models folder" : " (comes with the app") + ", all joints move)";
+        if(ImGui::Selectable(label.c_str(), prefs.path.empty() && !prefs.builtin)) { prefs.path.clear(); prefs.builtin = false; prefs.changed = true; }
+    }
+    if(DroidView::haveBuiltinDO() && ImGui::Selectable("D-O (built in, simple; moving head and wheels)", prefs.path.empty() && (prefs.builtin || urdf.empty()))) {
+        prefs.path.clear(); prefs.builtin = true; prefs.changed = true;
     }
     for(const std::string& f: files) {
         std::string name = std::filesystem::path(f).filename().string();
@@ -614,7 +624,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
         if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Telemetry", nullptr, tabFlags("telemetry"))) { telemetryTab(link, st, scale, prefs); ImGui::EndTabItem(); }
-        if(ImGui::BeginTabItem("Display", nullptr, tabFlags("display"))) { displayTab(prefs, scale); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Display", nullptr, tabFlags("display"))) { displayTab(st, prefs, scale); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
     }
     touchScroll();

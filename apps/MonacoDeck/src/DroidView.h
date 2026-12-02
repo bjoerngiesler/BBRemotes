@@ -96,7 +96,9 @@ private:
     bool articulated_ = false;       // parts named head/wheelL/... move with the pose (built-in D-O only)
     float headPivot_[3] = {0, 0, 0};
     std::vector<float> scratch_;     // transformed vertices: world xyz
+    std::vector<float> scratchN_;    // their normals, rotated with the part (smooth shading)
     std::vector<Tri> tris_;
+    std::vector<uint64_t> order_, orderTmp_;   // depth sort: (key << 32 | triangle index), radix sorted
     const std::vector<SceneTri>* scene_ = nullptr;
     float sceneOff_[3] = {0, 0, 0};
     bool urdfMode_ = false;

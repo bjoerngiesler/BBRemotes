@@ -656,6 +656,13 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
         }
         auto W = [&](uint32_t i) { return V3{scratch_[3 * i], scratch_[3 * i + 1], scratch_[3 * i + 2]}; };
         bool smooth = p.n.size() == p.v.size();
+        if(smooth) {   // once per vertex, not per triangle corner
+            scratchN_.resize(nV * 3);
+            for(size_t i = 0; i < nV; i++) {
+                V3 nv = full * V3{p.n[3 * i], p.n[3 * i + 1], p.n[3 * i + 2]};
+                scratchN_[3 * i] = nv.x; scratchN_[3 * i + 1] = nv.y; scratchN_[3 * i + 2] = nv.z;
+            }
+        }
         const float CREASE = 0.766f;   // cos 40 deg: where the surface bends more, the corner keeps the face's normal
         auto colour = [&](float shade) { return IM_COL32((int)(255 * p.r * shade), (int)(255 * p.g * shade), (int)(255 * p.b * shade), 255); };
         for(size_t t = 0; t + 2 < p.idx.size(); t += 3) {
@@ -671,7 +678,7 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
                 // per corner: the vertex normal (rotated with the part), unless the surface bends sharply there
                 for(int k = 0; k < 3; k++) {
                     uint32_t i = p.idx[t + k];
-                    V3 nv = full * V3{p.n[3 * i], p.n[3 * i + 1], p.n[3 * i + 2]};
+                    V3 nv = {scratchN_[3 * i], scratchN_[3 * i + 1], scratchN_[3 * i + 2]};
                     if(dot(nv, nf) < CREASE) continue;
                     sh[k] = 0.38f + 0.62f * std::max(0.0f, dot(nv * flip, light));
                 }
@@ -708,7 +715,22 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
             tris_.push_back(tri);
         }
     }
-    std::sort(tris_.begin(), tris_.end(), [](const Tri& x, const Tri& y) { return x.depth > y.depth; });
+    // Back to front. A radix sort over (depth key, index): linear time -- std::sort of the triangles themselves
+    // took most of the frame for a full-resolution CAD model (300,000+ triangles). Depths are positive, so their
+    // float bits sort like the values; inverted, the farthest comes first.
+    const size_t n = tris_.size();
+    order_.resize(n); orderTmp_.resize(n);
+    for(size_t i = 0; i < n; i++) {
+        uint32_t bits; memcpy(&bits, &tris_[i].depth, 4);
+        order_[i] = (uint64_t)~bits << 32 | (uint32_t)i;
+    }
+    for(int shift = 32; shift < 64; shift += 8) {   // 4 passes of 8 bits over the key half
+        size_t count[257] = {0};
+        for(size_t i = 0; i < n; i++) count[((order_[i] >> shift) & 0xff) + 1]++;
+        for(int k = 0; k < 256; k++) count[k + 1] += count[k];
+        for(size_t i = 0; i < n; i++) orderTmp_[count[(order_[i] >> shift) & 0xff]++] = order_[i];
+        order_.swap(orderTmp_);
+    }
 
     // Anti-aliased fill would add a fringe to every one of these small triangles: off for the model.
     ImDrawListFlags saved = dl->Flags;
@@ -717,7 +739,8 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
     if(!tris_.empty()) {
         ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
         dl->PrimReserve(int(tris_.size() * 3), int(tris_.size() * 3));
-        for(const Tri& t: tris_) {
+        for(uint64_t o: order_) {
+            const Tri& t = tris_[(uint32_t)o];
             ImDrawIdx i0 = (ImDrawIdx)dl->_VtxCurrentIdx;
             dl->PrimWriteIdx(i0); dl->PrimWriteIdx(i0 + 1); dl->PrimWriteIdx(i0 + 2);
             dl->PrimWriteVtx(t.a, uv, t.ca); dl->PrimWriteVtx(t.b, uv, t.cb); dl->PrimWriteVtx(t.c, uv, t.cc);
