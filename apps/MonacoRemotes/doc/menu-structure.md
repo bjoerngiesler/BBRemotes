@@ -1,31 +1,40 @@
-* Remote Config...
-    * HEADER: Config
-    * LED Brightness... (not implemented yet)
-    * Joystick Deadband...
-    * Send Repeats...
-* Mapping/Mixing...
-    * HEADER: Map/Mix
-    * <Receiver 1..n>
+Icons in [brackets]. Coloured parts of an icon are drawn in colour on the normal background, and in the text colour
+on the selected (inverted) entry.
+
+* <Droid setup>... [droid]                HEADER: the setup's name. "New droid..." [plus] instead, if no droid is paired
+    * Mixing... [mix]                     straight to the droid's inputs (picks the droid first if there are several)
         * <Input 1..n>
             * Axis Mix
-    * Button Mode...
-        * <Button 1..n> set as immediate, on/off toggle, incremental rotation, shown by icon
-* Variables...
-    * HEADER: Variables
-    * <Receiver 1..n>
-        * <Group 1..n>
-            * <Variable 1..n>
-* Node Network...
-    * HEADER: Network
-    * <Node 1..n> sorted: receivers first, transmitters second, configurators last, no duplicates
-        * Unpair...
-    * Pair remote...
-    * Pair droid...
-    * Channel...
-* Protocols...
-    * HEADER: <Current name>/<type>
-    * Info...
-    * Load...
-    * Save...
-    * New...
-    * Delete...
+    * Parameters... [x=]                  Monaco droids only
+        * <Group 1..n> [x=]
+            * <Parameter 1..n>
+    * Channel... [antenna]                if the transport can change channels; "All" if the droid shares the remotes' link
+    * Info... [i]                         setup, transport, channel, all paired nodes (R/T/C)
+    * Rename... [pencil]                  not for a droid on the remotes' link ("default")
+    * Unpair... [broken link]
+* Droids... [two droids]
+    * <Setup 1..n> [transport badge]      current one in green; select = switch to it
+    * New droid... [plus]
+        * <Transport> [transport badge]   XBee, ESP-NOW, UDP, Droid Depot, Sphero
+            * <Droid 1..n> [droid]        pair; then a name dialog (default: the droid's name, -2, -3 ... if taken)
+    * Copy... [two sheets]                name dialog; the copy becomes the current setup
+    * Delete... [bin]
+        * <Setup 1..n> [transport badge]  all setups, current one in green; deleting it switches to "default"
+* Remotes... [two remotes]
+    * Button Mode... [four buttons]
+        * Left remote... / Right remote... [remotes, one highlighted]
+            * <Button 1..n>               immediate, on/off toggle, incremental rotation / translation, shown by icon
+    * LED Brightness... [bulb]
+    * Joystick Deadband... [crosshair]
+    * Channel... [antenna]
+    * Parameters... [x=]                  the partner remote's, if one is paired
+    * Unpair <remote>... [broken link]    or "Pair remote..." [link] if none is paired
+
+Notes
+* A setup is a stored protocol: transport, paired droid, mixes. Pairing, unpairing and channel changes store it
+  right away, so there is no Save.
+* A droid on the remotes' own transport joins their link ("default"): only one such droid at a time. It is listed
+  under its droid's name; deleting it isn't possible (unpair it instead), and the partner remote is never shown as
+  its droid. See doc/ideas/Networks.md for the clean solution, parked.
+* Backing out of the droid search before pairing goes back to the setup that was current before.
+* Long data lists (parameter values, mix inputs) have no icons: an icon makes a row twice as high.

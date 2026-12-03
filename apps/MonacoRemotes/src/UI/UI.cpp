@@ -121,44 +121,437 @@ void UI::setMainWidget(Widget* widget) {
     setTopTitle(mainWidget_->name());
 }
 
-// Header for the Protocols menu: <current name>/<type>
-static String protocolsHeader(Protocol* p) {
-    if(p == nullptr) return "None";
-    String name = p->storageName().empty() ? String("-") : String(p->storageName().c_str());
-    return name + "/" + char(p->protocolType());
+// ---- Menu structure (doc/menu-structure.md): the current droid setup, the stored setups, the remotes.
+//
+// A "setup" is a stored protocol: a transport, the paired droid and its mixes. The droid of a setup is its paired
+// receiver; on the left remote the partner remote is paired as a transmitter, so this holds even when the droid
+// shares the interremote protocol ("default").
+
+static bool isMonaco(ProtocolType t) {
+    return t == MONACO_XBEE || t == MONACO_ESPNOW || t == MONACO_UDP || t == MONACO_BLE;
 }
 
-void UI::populateRemoteConfigMenu(Menu* menu) {
-    menu->clear();
-    menu->setName("Remote Config");
-    menu->addEntry("LED Brightness...", [this](Widget*) { showLEDBrightnessDialog(); });
-    menu->addEntry("Joystick Deadband...", [this](Widget*) { showJoyDeadbandDialog(); });
+static const char* transportName(ProtocolType t) {
+    switch(t) {
+    case MONACO_XBEE: return "XBee";
+    case MONACO_ESPNOW: return "ESP-NOW";
+    case MONACO_UDP: return "UDP";
+    case MONACO_BLE: return "BLE";
+    case SPHERO_BLE: return "Sphero";
+    case DROIDDEPOT_BLE: return "Droid Depot";
+    default: return "?";
+    }
 }
 
-// Variables (parameters) of other nodes: node -> group -> variable. Nodes are the paired nodes of the current
-// and the interremote protocol, without duplicates, receivers first.
-void UI::populateVariablesMenu(Menu* menu) {
-    menu->clear();
-    menu->setName("Variables");
+static std::vector<NodeDescription> receiversOf(Protocol* p) {
+    std::vector<NodeDescription> v;
+    if(p != nullptr) for(auto& n: p->pairedNodes()) if(n.isReceiver) v.push_back(n);
+    return v;
+}
 
-    std::vector<std::pair<Protocol*, NodeDescription>> nodes;
-    for(Protocol* p: {RemoteSubsys::inst.currentProtocol(), RemoteSubsys::inst.interremoteProtocol()}) {
-        if(p == nullptr) continue;
-        for(auto& n: p->pairedNodes()) {
-            bool dup = false;
-            for(auto& o: nodes) if(o.second.addr == n.addr) { dup = true; break; }
-            if(!dup) nodes.push_back({p, n});
+//! The droids of the current setup.
+static std::vector<NodeDescription> currentDroids() { return receiversOf(RemoteSubsys::inst.currentProtocol()); }
+
+//! The partner remote, if one is paired.
+static bool partnerRemote(NodeDescription& node) {
+    Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
+    if(inter == nullptr) return false;
+    for(auto& n: inter->pairedNodes()) if(n.isTransmitter) { node = n; return true; }
+    return false;
+}
+
+static bool isInterremoteName(const std::string& name) { return name == RemoteSubsys::INTERREMOTE_PROTOCOL_NAME; }
+
+//! What the menus call a stored setup: its name -- except "default" (the remotes' link), which is called after its
+//! droid.
+static String setupLabel(const std::string& name) {
+    if(!isInterremoteName(name)) return String(name.c_str());
+    auto droids = receiversOf(RemoteSubsys::inst.interremoteProtocol());
+    return droids.empty() ? String("Remotes") : String(std::string(droids[0].name).c_str());
+}
+
+static bool setupNameTaken(const std::string& name) {
+    if(isInterremoteName(name)) return true;
+    auto names = ProtocolFactory::storedProtocolNames();
+    return std::find(names.begin(), names.end(), name) != names.end();
+}
+
+//! `base` cut to the storage name length, with -2, -3, ... if it's taken.
+static std::string uniqueSetupName(std::string base) {
+    if(base.empty()) base = "Droid";
+    std::string name = base.substr(0, NAME_MAXLEN);
+    for(int i = 2; setupNameTaken(name) && i < 100; i++) {
+        std::string suffix = "-" + std::to_string(i);
+        name = base.substr(0, NAME_MAXLEN - suffix.size()) + suffix;
+    }
+    return name;
+}
+
+static std::string trimmed(const String& s) { String t = s; t.trim(); return std::string(t.c_str()); }
+
+//! Store the current setup under `name` and erase it under its old name. Storing also makes it the last used one.
+static bool renameCurrentSetup(const std::string& name) {
+    Protocol* cur = RemoteSubsys::inst.currentProtocol();
+    if(cur == nullptr || cur == RemoteSubsys::inst.interremoteProtocol()) return false;
+    std::string old = cur->storageName();
+    if(name == old) return true;
+    bool wasStored = !old.empty() && setupNameTaken(old);
+    if(!RemoteSubsys::inst.storeCurrent(name)) return false;
+    if(wasStored) ProtocolFactory::eraseProtocol(old);
+    return ProtocolFactory::commit();
+}
+
+//! The name dialog: `title`, prefilled with `value`; onOK gets the trimmed name, unless it's empty.
+void UI::showNameDialog(const String& title, const String& value, std::function<void(const std::string&)> onOK) {
+    valueDialog_->setTitle(title);
+    valueDialog_->setValue(value);
+    valueDialog_->setMaxLen(NAME_MAXLEN);
+    valueDialog_->setCancelCallback(nullptr);
+    valueDialog_->setOKCallback([this, onOK](Dialog* d) {
+        std::string name = trimmed(d->valueString());
+        if(name.empty()) { showMessage("Invalid name", 2000, Display::LIGHTRED1); return; }
+        onOK(name);
+    });
+    showDialog(valueDialog_.get());
+}
+
+// Main menu: the current droid (or "New droid..." if there is none), the stored setups, the remotes.
+void UI::populateMainMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("Main Menu");
+    Protocol* cur = RemoteSubsys::inst.currentProtocol();
+    if(cur != nullptr && !currentDroids().empty()) {
+        menu->addSubmenu(setupLabel(cur->storageName()) + "...", [this](Menu* m) { populateDroidMenu(m); }, nullptr, &Icons::DROID);
+    } else {
+        menu->addSubmenu("New droid...", [this](Menu* m) { populateNewDroidMenu(m); }, nullptr, &Icons::NEW);
+    }
+    menu->addSubmenu("Droids...", [this](Menu* m) { populateDroidsMenu(m); }, nullptr, &Icons::DROIDS);
+    menu->addSubmenu("Remotes...", [this](Menu* m) { populateRemotesMenu(m); }, nullptr, &Icons::REMOTES);
+}
+
+// The current setup's droid: mixing, parameters, channel, info, rename, unpair.
+void UI::populateDroidMenu(Menu* menu) {
+    menu->clear();
+    Protocol* cur = RemoteSubsys::inst.currentProtocol();
+    Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
+    if(cur == nullptr) return;
+    menu->setName(setupLabel(cur->storageName()));
+    auto droids = currentDroids();
+
+    // Mixing and Parameters: straight to the droid if there is one, else pick it first.
+    if(droids.size() == 1) {
+        NodeDescription n = droids[0];
+        menu->addSubmenu("Mixing...", [this, n](Menu* m) { populateMappingMenu(m, n); }, nullptr, &Icons::MIX);
+    } else {
+        menu->addSubmenu("Mixing...", [this, droids](Menu* m) {
+            m->clear();
+            m->setName("Mixing");
+            for(auto& n: droids) m->addSubmenu(String(n.name), [this, n](Menu* mm) { populateMappingMenu(mm, n); }, nullptr, &Icons::DROID);
+        }, nullptr, &Icons::MIX);
+    }
+    if(isMonaco(cur->protocolType())) {
+        if(droids.size() == 1) {
+            NodeDescription n = droids[0];
+            menu->addSubmenu("Parameters...", [this, cur, n](Menu* m) { populateNodeVariablesMenu(m, cur, n); }, nullptr, &Icons::VARIABLES);
+        } else {
+            menu->addSubmenu("Parameters...", [this, cur, droids](Menu* m) {
+                m->clear();
+                m->setName("Params");
+                for(auto& n: droids) m->addSubmenu(String(n.name), [this, cur, n](Menu* mm) { populateNodeVariablesMenu(mm, cur, n); }, nullptr, &Icons::DROID);
+            }, nullptr, &Icons::VARIABLES);
         }
     }
-    std::stable_sort(nodes.begin(), nodes.end(), [](const std::pair<Protocol*, NodeDescription>& a,
-                                                    const std::pair<Protocol*, NodeDescription>& b) {
-        return a.second.isReceiver && !b.second.isReceiver;
-    });
-    for(auto& pn: nodes) {
-        Protocol* proto = pn.first;
-        NodeDescription n = pn.second;
-        menu->addSubmenu(String(n.name), [proto, n](Menu* m) { UI::ui.populateNodeVariablesMenu(m, proto, n); });
+    if(cur->supportsChannelChange()) {
+        // A droid on the remotes' own link moves with them.
+        String link = (cur == inter) ? "All" : "Droid";
+        menu->addEntry("Channel...", [this, cur, link](Widget*) { showChannelDialog(cur, link); }, false, &Icons::CHANNEL);
     }
+    menu->addEntry("Info...", [this](Widget*) { showSetupInfo(); }, false, &Icons::INFO);
+    if(cur != inter) {
+        menu->addEntry("Rename...", [this, menu](Widget*) {
+            Protocol* c = RemoteSubsys::inst.currentProtocol();
+            showNameDialog("Rename to", String(c->storageName().c_str()), [this, menu](const std::string& name) {
+                if(name != RemoteSubsys::inst.currentProtocol()->storageName() && setupNameTaken(name)) {
+                    showMessage("Name taken", 2000, Display::LIGHTRED1);
+                } else if(!renameCurrentSetup(name)) {
+                    showMessage("Renaming failed", 2000, Display::LIGHTRED1);
+                } else {
+                    showMessage("Renamed", 1000, Display::LIGHTGREEN1);
+                }
+                menu->enter();   // new name in the title
+            });
+        }, false, &Icons::RENAME);
+    }
+    menu->addEntry("Unpair...", [this, menu, droids](Widget*) {
+        String what = droids.size() == 1 ? String(droids[0].name) : String("droids");
+        showConfirmDialog(String("Unpair ") + what + "?", "Yes", "No", [this, menu, droids](bool yes) {
+            if(!yes) return;
+            Protocol* c = RemoteSubsys::inst.currentProtocol();
+            bool ok = true;
+            for(auto& n: droids) if(!c->unpairFrom(n)) ok = false;   // stored by the unpairing callback
+            showMessage(ok ? "Unpaired" : "Unpairing failed", 2000, ok ? Display::LIGHTGREEN1 : Display::LIGHTRED1);
+            menu->back();   // the main menu offers "New droid..." now
+        });
+    }, false, &Icons::UNPAIR);
+}
+
+// Info: the setup, its transport and channel, and every node paired in it (R/T/C: receiver, transmitter,
+// configurator).
+void UI::showSetupInfo() {
+    Protocol* cur = RemoteSubsys::inst.currentProtocol();
+    if(cur == nullptr) return;
+    String s = setupLabel(cur->storageName()) + "\n" + transportName(cur->protocolType());
+    if(cur->supportsChannelChange()) s += String(" ch") + String(cur->currentChannel());
+    if(cur == RemoteSubsys::inst.interremoteProtocol()) s += "\n(remotes' link)";
+    s += "\n";
+    for(auto& n: cur->pairedNodes()) {
+        s += "\n";
+        s += n.isReceiver ? "R " : n.isTransmitter ? "T " : n.isConfigurator ? "C " : "? ";
+        s += String(n.name);
+    }
+    if(cur->pairedNodes().empty()) s += "\nNothing paired";
+    showMessage(s, 5000);
+}
+
+// Stored setups: select one to use it; New droid, Copy, Delete. "default" only shows up if a droid shares the
+// remotes' link. Icons: the transport; the current setup is green.
+void UI::addSetupEntries(Menu* menu, std::function<void(const std::string&)> action) {
+    Protocol* cur = RemoteSubsys::inst.currentProtocol();
+    std::string curName = cur != nullptr ? cur->storageName() : "";
+    std::vector<std::string> names = ProtocolFactory::storedProtocolNames();
+    bool interDroid = !receiversOf(RemoteSubsys::inst.interremoteProtocol()).empty();
+    for(auto& name: names) {
+        ProtocolType type = INVALID_PROTOCOL;
+        if(isInterremoteName(name)) {
+            if(!interDroid) continue;
+            type = RemoteSubsys::inst.interremoteProtocol()->protocolType();
+        } else {
+            ProtocolDescription d;
+            if(ProtocolFactory::describeStoredProtocol(name, d)) type = d.type;
+        }
+        std::string n = name;
+        auto entry = menu->addEntry(setupLabel(name), [action, n](Widget*) { action(n); }, false, Icons::transportIcon(type));
+        if(name == curName) menu->setEntryColor(entry, Display::LIGHTGREEN1);
+    }
+}
+
+void UI::populateDroidsMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("Droids");
+    showMessage("Please wait");
+    bb::Runloop::runloop.excuseOverrun();
+    addSetupEntries(menu, [this, menu](const std::string& name) {
+        Protocol* cur = RemoteSubsys::inst.currentProtocol();
+        if(cur != nullptr && cur->storageName() == name) { menu->back(); return; }
+        // A setup of the remotes' own transport can't be loaded beside them (one protocol per transport).
+        ProtocolDescription d;
+        Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
+        if(!isInterremoteName(name) && ProtocolFactory::describeStoredProtocol(name, d) && d.type == inter->protocolType()) {
+            showMessage(String("Uses the remotes' ") + transportName(d.type) + " link", 2000, Display::LIGHTRED1);
+            return;
+        }
+        showMessage(String("Loading ") + setupLabel(name) + "...");
+        if(!RemoteSubsys::inst.loadCurrent(name)) {
+            showMessage("Loading failed", 2000, Display::LIGHTRED1);
+            menu->enter();
+            return;
+        }
+        menu->back();   // the main menu, with the new droid on top
+    });
+    menu->addSubmenu("New droid...", [this](Menu* m) { populateNewDroidMenu(m); }, nullptr, &Icons::NEW);
+    Protocol* cur = RemoteSubsys::inst.currentProtocol();
+    if(cur != nullptr && cur != RemoteSubsys::inst.interremoteProtocol() && setupNameTaken(cur->storageName())) {
+        menu->addEntry("Copy...", [this, menu](Widget*) {
+            Protocol* c = RemoteSubsys::inst.currentProtocol();
+            showNameDialog("Copy as", String(uniqueSetupName(c->storageName()).c_str()), [this, menu](const std::string& name) {
+                if(setupNameTaken(name)) { showMessage("Name taken", 2000, Display::LIGHTRED1); return; }
+                // storeCurrent() renames the current setup: from now on, changes go to the copy.
+                if(!RemoteSubsys::inst.storeCurrent(name) || !ProtocolFactory::commit()) {
+                    showMessage("Copying failed", 2000, Display::LIGHTRED1);
+                } else {
+                    showMessage(String("Now using ") + name.c_str(), 2000, Display::LIGHTGREEN1);
+                }
+                menu->enter();
+            });
+        }, false, &Icons::COPY);
+    }
+    menu->addSubmenu("Delete...", [this](Menu* m) { populateDeleteMenu(m); }, nullptr, &Icons::DELETE);
+}
+
+// Every stored setup, the current one in green. Deleting the current one switches to "default" (the remotes'
+// link, with its droid if one is paired there).
+void UI::populateDeleteMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("Delete");
+    showMessage("Please wait");
+    bb::Runloop::runloop.excuseOverrun();
+    addSetupEntries(menu, [this, menu](const std::string& name) {
+        if(isInterremoteName(name)) {
+            // The remotes' link stays; its droid goes.
+            showMessage("Unpair it in its menu", 2000);
+            return;
+        }
+        showConfirmDialog(String("Delete ") + name.c_str() + "?", "Yes", "No", [this, menu, name](bool yes) {
+            if(!yes) return;
+            Protocol* cur = RemoteSubsys::inst.currentProtocol();
+            bool wasCurrent = cur != nullptr && cur->storageName() == name;
+            if(wasCurrent) {
+                cur->setStorageName("");   // so nothing stores it again under its old name
+                RemoteSubsys::inst.loadCurrent(RemoteSubsys::INTERREMOTE_PROTOCOL_NAME);
+            }
+            if(!ProtocolFactory::eraseProtocol(name) || !ProtocolFactory::commit()) {
+                showMessage("Deleting failed", 2000, Display::LIGHTRED1);
+            } else {
+                showMessage("Deleted", 1000, Display::LIGHTGREEN1);
+            }
+            menu->enter();
+        });
+    });
+}
+
+// New droid: pick the transport, then the droid. On the remotes' own transport the droid joins their link
+// ("default"); otherwise a new setup is made, named after the droid. Backing out before pairing goes back to the
+// setup that was current before.
+void UI::populateNewDroidMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("New droid");
+    static const ProtocolType TYPES[] = { MONACO_XBEE, MONACO_ESPNOW, MONACO_UDP, DROIDDEPOT_BLE, SPHERO_BLE };
+    for(ProtocolType t: TYPES) {
+        menu->addSubmenu(transportName(t), [this, t](Menu* m) { populateDiscoveredDroids(m, t); }, nullptr, Icons::transportIcon(t));
+    }
+}
+
+void UI::populateDiscoveredDroids(Menu* menu, ProtocolType type) {
+    menu->clear();
+    menu->setName(transportName(type));
+    menu->setBackCallback(nullptr);
+    Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
+    Protocol* cur = RemoteSubsys::inst.currentProtocol();
+    if(inter == nullptr) return;
+    std::string previous = (cur != nullptr && cur != inter) ? cur->storageName() : RemoteSubsys::INTERREMOTE_PROTOCOL_NAME;
+    bool previousStored = isInterremoteName(previous) || setupNameTaken(previous);
+
+    showMessage("Please wait");
+    bb::Runloop::runloop.excuseOverrun();
+    Protocol* p = nullptr;
+    bool switched = false;
+    if(type == inter->protocolType()) {
+        if(cur != inter) { RemoteSubsys::inst.loadCurrent(RemoteSubsys::INTERREMOTE_PROTOCOL_NAME); switched = true; }
+        p = inter;
+    } else {
+        p = RemoteSubsys::inst.createProtocol(type);
+        switched = true;
+    }
+    if(p == nullptr) {
+        showMessage(String("Can't start ") + transportName(type), 2000, Display::LIGHTRED1);
+        if(switched && previousStored) RemoteSubsys::inst.loadCurrent(previous);
+        return;
+    }
+    // Back without pairing: the previous setup again (a new one was never stored).
+    auto paired = std::make_shared<bool>(false);
+    if(switched && previousStored) {
+        // Copies first: entering the parent repopulates it, which destroys this menu and this callback.
+        menu->setBackCallback([menu, previous, paired]() {
+            Menu* m = menu;
+            std::string prev = previous;
+            if(!*paired) RemoteSubsys::inst.loadCurrent(prev);
+            if(m->parent() != nullptr) m->parent()->enter();
+            else UI::ui.showMain();
+        });
+    }
+
+    showMessage("Searching...");
+    bb::Runloop::runloop.excuseOverrun();
+    if(!p->discoverNodes()) { showMessage("Search failed", 2000, Display::LIGHTRED1); return; }
+    int num = 0;
+    for(unsigned i = 0; i < p->numDiscoveredNodes(); i++) {
+        const NodeDescription n = p->discoveredNode(i);
+        if(!n.isReceiver) continue;
+        num++;
+        if(p->isPaired(n.addr)) {
+            menu->addEntry(String("*") + n.name, [this](Widget*) { showMessage("Already paired", 2000); }, false, &Icons::DROID);
+            continue;
+        }
+        menu->addEntry(String(n.name), [this, menu, p, inter, n, paired](Widget*) {
+            showMessage("Pairing...");
+            bb::Runloop::runloop.excuseOverrun();
+            if(p != inter) p->setStorageName(uniqueSetupName(std::string(n.name)));   // the pairing stores it under this name
+            if(!p->pairWith(n)) { showMessage("Pairing failed", 2000, Display::LIGHTRED1); return; }
+            *paired = true;
+            menu->setBackCallback(nullptr);
+            if(p == inter) {
+                showMessage("Paired", 1500, Display::LIGHTGREEN1);
+                UI::ui.mainMenu_->enter();
+                return;
+            }
+            // Stored already; OK in the name dialog renames it.
+            showNameDialog("Name", String(p->storageName().c_str()), [this](const std::string& name) {
+                Protocol* c = RemoteSubsys::inst.currentProtocol();
+                if(name != c->storageName() && setupNameTaken(name)) showMessage(String("Name taken, kept ") + c->storageName().c_str(), 2000, Display::LIGHTRED1);
+                else if(!renameCurrentSetup(name)) showMessage("Storing failed", 2000, Display::LIGHTRED1);
+                UI::ui.mainMenu_->enter();
+            });
+        }, false, &Icons::DROID);
+    }
+    if(num == 0) menu->addEntry("None found", [](Widget*) {}, false, &Icons::INFO);
+}
+
+// The remotes: their buttons and shared settings, the link's channel, the partner remote's parameters, pairing.
+void UI::populateRemotesMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("Remotes");
+    Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
+    menu->addSubmenu("Button Mode...", [this](Menu* m) { populateButtonModeMenu(m); }, nullptr, &Icons::BUTTONS);
+    menu->addEntry("LED Brightness...", [this](Widget*) { showLEDBrightnessDialog(); }, false, &Icons::LED);
+    menu->addEntry("Joystick Deadband...", [this](Widget*) { showJoyDeadbandDialog(); }, false, &Icons::DEADBAND);
+    if(inter != nullptr && inter->supportsChannelChange()) {
+        String link = (inter == RemoteSubsys::inst.currentProtocol()) ? "All" : "Remotes";
+        menu->addEntry("Channel...", [this, inter, link](Widget*) { showChannelDialog(inter, link); }, false, &Icons::CHANNEL);
+    }
+    NodeDescription partner;
+    if(partnerRemote(partner)) {
+        if(isMonaco(inter->protocolType())) {
+            menu->addSubmenu("Parameters...", [this, inter, partner](Menu* m) { populateNodeVariablesMenu(m, inter, partner); }, nullptr, &Icons::VARIABLES);
+        }
+        menu->addEntry(String("Unpair ") + partner.name + "...", [this, menu, inter, partner](Widget*) {
+            showConfirmDialog(String("Unpair remote ") + partner.name + "?", "Yes", "No", [this, menu, inter, partner](bool yes) {
+                if(!yes) return;
+                bool ok = inter->unpairFrom(partner);   // stored by the unpairing callback
+                showMessage(ok ? "Unpaired" : "Unpairing failed", 2000, ok ? Display::LIGHTGREEN1 : Display::LIGHTRED1);
+                menu->enter();
+            });
+        }, false, &Icons::UNPAIR);
+    } else {
+        menu->addSubmenu("Pair remote...", [this](Menu* m) { populatePairRemoteMenu(m); }, nullptr, &Icons::PAIR);
+    }
+}
+
+void UI::populatePairRemoteMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("Pair remote");
+    Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
+    if(inter == nullptr) return;
+    showMessage("Searching...");
+    bb::Runloop::runloop.excuseOverrun();
+    if(!inter->discoverNodes()) { showMessage("Search failed", 2000, Display::LIGHTRED1); return; }
+    int num = 0;
+    for(unsigned i = 0; i < inter->numDiscoveredNodes(); i++) {
+        const NodeDescription n = inter->discoveredNode(i);
+        if(!n.isTransmitter) continue;
+        num++;
+        if(inter->isPaired(n.addr)) {
+            menu->addEntry(String("*") + n.name, [this](Widget*) { showMessage("Already paired", 2000); }, false, &Icons::REMOTES);
+            continue;
+        }
+        menu->addEntry(String(n.name), [this, menu, inter, n](Widget*) {
+            showMessage("Pairing...");
+            bb::Runloop::runloop.excuseOverrun();
+            if(inter->pairWith(n)) showMessage("Paired", 2000, Display::LIGHTGREEN1);   // stored by the pairing callback
+            else showMessage("Pairing failed", 2000, Display::LIGHTRED1);
+            menu->back();
+        }, false, &Icons::REMOTES);
+    }
+    if(num == 0) menu->addEntry("None found", [](Widget*) {}, false, &Icons::INFO);
 }
 
 // Retrieves the node's parameters over the network every time the menu is entered.
@@ -175,9 +568,9 @@ void UI::populateNodeVariablesMenu(Menu* menu, Protocol* proto, const NodeDescri
     for(uint8_t gi=0; gi<groups.size(); gi++) {
         menu->addSubmenu(String(groups[gi].name.c_str()), [proto, n, gi](Menu* m) {
             UI::ui.populateVariableGroupMenu(m, proto, n, gi);
-        });
+        }, nullptr, &Icons::VARIABLES);
     }
-    if(groups.empty()) menu->addEntry("No variables", [](Widget*) {});
+    if(groups.empty()) menu->addEntry("No parameters", [](Widget*) {}, false, &Icons::INFO);
 }
 
 static String remoteValueString(const RemoteParameter& p) {
@@ -235,82 +628,6 @@ void UI::editRemoteVariable(Menu* groupMenu, Protocol* proto, const NodeDescript
     showDialog(paramEditDialog_.get());
 }
 
-// Per node: Unpair... (from every protocol the node is paired in, after asking).
-void UI::populateNodeMenu(Menu* menu, const NodeDescription& n) {
-    menu->clear();
-    menu->setName(String(n.name));
-    menu->addEntry("Unpair...", [this, menu, n](Widget*) {
-        showConfirmDialog(String("Unpair ") + String(n.name) + "?", "Yes", "No", [this, menu, n](bool yes) {
-            if(!yes) return;
-            bool ok = false;
-            for(Protocol* p: {RemoteSubsys::inst.currentProtocol(), RemoteSubsys::inst.interremoteProtocol()}) {
-                if(p != nullptr && p->isPaired(n.addr) && p->unpairFrom(n)) ok = true;
-            }
-            if(!ok) { showMessage("Unpairing failed", 2000, Display::LIGHTRED1); return; }
-            if(RemoteSubsys::inst.store() == false || ProtocolFactory::commit() == false) {
-                showMessage("Storing failed", 2000, Display::LIGHTRED1);
-            } else {
-                showMessage("Unpaired", 2000, Display::LIGHTGREEN1);
-            }
-            menu->back();   // repopulates the network menu without this node
-        });
-    });
-}
-
-// All paired nodes of the current and the interremote protocol, without duplicates,
-// receivers first, then transmitters, then configurators.
-void UI::populateNetworkMenu(Menu* menu) {
-    menu->clear();
-    menu->setName("Network");
-
-    std::vector<NodeDescription> nodes;
-    for(Protocol* p: {RemoteSubsys::inst.currentProtocol(), RemoteSubsys::inst.interremoteProtocol()}) {
-        if(p == nullptr) continue;
-        for(auto& n: p->pairedNodes()) {
-            bool dup = false;
-            for(auto& o: nodes) if(o.addr == n.addr) { dup = true; break; }
-            if(!dup) nodes.push_back(n);
-        }
-    }
-    auto rank = [](const NodeDescription& n) { return n.isReceiver ? 0 : n.isTransmitter ? 1 : n.isConfigurator ? 2 : 3; };
-    std::stable_sort(nodes.begin(), nodes.end(), [rank](const NodeDescription& a, const NodeDescription& b) { return rank(a) < rank(b); });
-
-    for(auto& n: nodes) {
-        String kind = n.isReceiver ? "R" : n.isTransmitter ? "T" : n.isConfigurator ? "C" : "?";
-        menu->addSubmenu(kind + " " + String(n.name), [n](Menu* m) { UI::ui.populateNodeMenu(m, n); });
-    }
-
-    menu->addSubmenu("Pair remote...", [](Menu* m){ UI::ui.populatePairRemoteMenu(m); });
-    menu->addSubmenu("Pair droid...", [](Menu* m){ UI::ui.populatePairDroidMenu(m); });
-
-    // Channel...: the links that can change channels. One: straight to its dialog; two: pick the link first.
-    Protocol* cur = RemoteSubsys::inst.currentProtocol();
-    Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
-    std::vector<std::pair<Protocol*, String>> links;
-    if(cur != nullptr && cur == inter) links.push_back({cur, "All"});
-    else {
-        if(cur != nullptr) links.push_back({cur, "Droids"});
-        if(inter != nullptr) links.push_back({inter, "Remotes"});
-    }
-    std::vector<std::pair<Protocol*, String>> capable;
-    for(auto& l: links) if(l.first->supportsChannelChange()) capable.push_back(l);
-    if(capable.size() == 1) {
-        auto l = capable[0];
-        menu->addEntry("Channel...", [this, l](Widget*) { showChannelDialog(l.first, l.second); });
-    } else if(capable.size() > 1) {
-        menu->addSubmenu("Channel...", [this, capable](Menu* m) {
-            m->clear();
-            m->setName("Channel");
-            for(auto& l: capable) {
-                String entry = l.second + " ch" + String(l.first->currentChannel());
-                m->addEntry(entry, [this, l](Widget*) { showChannelDialog(l.first, l.second); });
-            }
-        });
-    } else {
-        menu->addEntry("Channel...", [this](Widget*) { showMessage("No channel change on these links", 2000); });
-    }
-}
-
 void UI::showChannelDialog(Protocol* proto, const String& linkName) {
     channelDialog_->setup(proto, linkName);
     showDialog(channelDialog_.get());
@@ -320,8 +637,8 @@ void UI::showChannelDialog(Protocol* proto, const String& linkName) {
 void UI::populateButtonModeMenu(Menu* menu) {
     menu->clear();
     menu->setName("Button Mode");
-    menu->addSubmenu("Left remote...", [this](Menu* m) { populateButtonList(m, false); });
-    menu->addSubmenu("Right remote...", [this](Menu* m) { populateButtonList(m, true); });
+    menu->addSubmenu("Left remote...", [this](Menu* m) { populateButtonList(m, false); }, nullptr, &Icons::REMOTE_LEFT);
+    menu->addSubmenu("Right remote...", [this](Menu* m) { populateButtonList(m, true); }, nullptr, &Icons::REMOTE_RIGHT);
 }
 
 // Function buttons; the icon shows each one's mode and whether it does incremental rotation or translation.
@@ -353,232 +670,6 @@ void UI::populateButtonList(Menu* menu, bool right) {
             showDialog(buttonModeDialog_.get());
         }, false, Icons::buttonIcon(toggle, fn == RemoteSubsys::FUNCTION_INC_ROT, fn == RemoteSubsys::FUNCTION_INC_POS));
     }
-}
-
-void UI::populateProtocolsMenu(Menu* menu) {
-    menu->clear();
-    Protocol* current = RemoteSubsys::inst.currentProtocol();
-    menu->setName(protocolsHeader(current));
-    if(current == nullptr) return;
-
-    menu->addEntry("Info...", [this](Widget*){
-        char buf[255];
-        unsigned int cpR = 0, cpT = 0, cpC = 0, ipR = 0, ipT = 0, ipC = 0;
-        Protocol *current, *inter;
-        current = RemoteSubsys::inst.currentProtocol();
-        inter = RemoteSubsys::inst.interremoteProtocol();
-        for(auto& n: current->pairedNodes()) {
-            if(n.isReceiver) cpR++;
-            if(n.isConfigurator) cpC++;
-            if(n.isTransmitter) cpT++;
-        }
-        ipR = ipC = ipT = 0;
-        for(auto& n: inter->pairedNodes()) {
-            if(n.isReceiver) ipR++;
-            if(n.isConfigurator) ipC++;
-            if(n.isTransmitter) ipT++;
-        }
-        memset(buf, 0, 255);
-        if(current == inter) {
-            snprintf(buf, 254, "Cur Proto:\n\"%s\"\nType: %c\nPaired: %d\n%dT, %dR ,%dC", 
-                current->storageName().c_str(), 
-                current->protocolType(),
-                current->pairedNodes().size(),
-                cpT, cpR, cpC);
-        } else {
-            snprintf(buf, 254, "Cur Proto:\n\"%s\"\nType: %c\nPaired: %d\n%dTX,%dRX,%dCF\n\nInt Proto:\n\"%s\"\nType:%c\nPaired:%d\n%dT, %dR, %dC", 
-                current->storageName().c_str(), 
-                current->protocolType(),
-                current->pairedNodes().size(),
-                cpT, cpR, cpC,
-                inter->storageName().c_str(), 
-                inter->protocolType(),
-                inter->pairedNodes().size(),
-                ipT, ipR, ipC);
-        }
-        showMessage(buf, 5000);
-    });
-
-    std::vector<std::string> names = ProtocolFactory::storedProtocolNames();
-    shared_ptr<Menu> loadMenu = menu->addSubmenu("Load...");
-    for(auto& n: names) {
-        if(n != current->storageName()) // can't load current
-            loadMenu->addEntry(String(n.c_str()), [menu,n,current](Widget*){
-                bb::printf("Load config %s\n", n.c_str());
-                UI::ui.showMessage(String("Loading ") + n.c_str() + "...");
-                if(RemoteSubsys::inst.loadCurrent(n) == false) {
-                    UI::ui.showMessage("Loading failed", 2000, Display::LIGHTRED1);
-                    return;
-                }
-                Protocol *c = RemoteSubsys::inst.currentProtocol();
-                menu->setName(protocolsHeader(c));
-            }, true);
-    }
-
-    menu->addEntry("Save...", [this, current](Widget*){bb::printf("Save config");
-        valueDialog_->setTitle("Save as...");
-        valueDialog_->setValue(current->storageName().c_str());
-        valueDialog_->setMaxLen(10);
-        valueDialog_->setCancelCallback([](Dialog* d){UI::ui.hideDialog();});
-        valueDialog_->setOKCallback([](Dialog* d){UI::ui.saveCurrentConfigAsCB(d);});
-        UI::ui.showDialog(valueDialog_.get());
-    });
-
-    shared_ptr<Menu> newMenu = menu->addSubmenu("New...");
-    newMenu->addEntry("Monaco/XBee", [menu](Widget* w){
-        bb::printf("New Monaco/XBee config\n"); 
-        Protocol *p = RemoteSubsys::inst.createProtocol(ProtocolType::MONACO_XBEE);
-        if(p != nullptr) {
-            UI::ui.showMessage("Created Monaco/XBee protocol", 2000, Display::LIGHTGREEN1);
-            menu->setName(protocolsHeader(p));
-        } else {
-            UI::ui.showMessage("Failed to create Monaco/XBee protocol", 2000, Display::LIGHTRED1);
-        }
-    }, true);
-    newMenu->addEntry("Monaco/ESPnow", [menu](Widget* w){
-        bb::printf("New Monaco/ESPnow config\n");
-        Protocol *p = RemoteSubsys::inst.createProtocol(ProtocolType::MONACO_ESPNOW);
-        if(p != nullptr) {
-            UI::ui.showMessage("Created Monaco/ESPNow protocol", 2000, Display::LIGHTGREEN1);
-            menu->setName(protocolsHeader(p));
-        } else {
-            UI::ui.showMessage("Failed to create Monaco/ESPNow protocol", 2000, Display::LIGHTRED1);
-        }
-    }, true);
-    newMenu->addEntry("Monaco/UDP", [menu](Widget* w){
-        bb::printf("New Monaco/UDP config\n");
-        Protocol *p = RemoteSubsys::inst.createProtocol(ProtocolType::MONACO_UDP);
-        if(p != nullptr) {
-            UI::ui.showMessage("Created Monaco/UDP protocol", 2000, Display::LIGHTGREEN1);
-            menu->setName(protocolsHeader(p));
-        } else {
-            UI::ui.showMessage("Failed to create Monaco/UDP protocol", 2000, Display::LIGHTRED1);
-        }
-    }, true);
-    newMenu->addEntry("DroidDepot", [menu](Widget* w){bb::printf("New DroidDepot config\n");
-        Protocol *p = RemoteSubsys::inst.createProtocol(ProtocolType::DROIDDEPOT_BLE);
-        if(p != nullptr) {
-            UI::ui.showMessage("Created DroidDepot protocol", 2000, Display::LIGHTGREEN1);
-            menu->setName(protocolsHeader(p));
-        } else {
-            UI::ui.showMessage("Failed to create DroidDepot protocol", 2000, Display::LIGHTRED1);
-        }
-    }, true);
-    newMenu->addEntry("Sphero", [menu](Widget* w){bb::printf("New Sphero config\n");
-        Protocol *p = RemoteSubsys::inst.createProtocol(ProtocolType::SPHERO_BLE);
-        if(p != nullptr) {
-            UI::ui.showMessage("Created Sphero protocol", 2000, Display::LIGHTGREEN1);
-            menu->setName(protocolsHeader(p));
-        } else {
-            UI::ui.showMessage("Failed to create Sphero protocol", 2000, Display::LIGHTRED1);
-        }
-    }, true);
-
-    shared_ptr<Menu> deleteMenu = menu->addSubmenu("Delete...");
-    for(auto& n: names) {
-        if(n != current->storageName() && n != RemoteSubsys::INTERREMOTE_PROTOCOL_NAME) // can't delete current or "default"
-            deleteMenu->addEntry(String(n.c_str()), [menu,n](Widget*){
-                bb::printf("Delete config %s", n.c_str());
-                if(ProtocolFactory::eraseProtocol(n.c_str()) == false) {
-                    UI::ui.showMessage("Delete failed", 2000, Display::LIGHTRED1);
-                    return;
-                }
-                if(ProtocolFactory::commit() == false) {
-                    UI::ui.showMessage("Delete failed", 2000, Display::LIGHTRED1);
-                    return;
-                }
-                    
-                UI::ui.showMessage("Deleted", 2000, Display::LIGHTGREEN1);
-            }, true);
-    }
-
-}
-
-  
-void UI::populatePairDroidMenu(Menu* menu) {
-    showMessage("Please wait");
-    
-    menu->clear();
-    Protocol* current = RemoteSubsys::inst.currentProtocol();
-    if(current == nullptr) {
-        menu->setName("Cur:None");
-        return;
-    }
-  
-    if(current->discoverNodes() == false) {
-      return;
-    }
-
-    int num;
-    for(num=0; num<current->numDiscoveredNodes(); num++) {
-        const NodeDescription& n = current->discoveredNode(num);
-        if(!n.isReceiver) continue;
-        if(current->isPaired(n.addr)) {
-            menu->addEntry(String("*")+n.name, [](Widget* w){ UI::ui.showMessage("Already paired", 2000); }, true);
-        } else {
-            menu->addEntry(String(n.name), [current,n](Widget* w) { 
-                UI::ui.showMessage("Pairing..."); 
-                if(current->pairWith(n) == true) {
-                    UI::ui.showMessage("Paired", 2000, Display::LIGHTGREEN1); 
-                    if(RemoteSubsys::inst.store() == false ||
-                        ProtocolFactory::commit() == false) {
-                        UI::ui.showMessage("Storing failed", 2000, Display::LIGHTRED1);
-                    }
-                }
-                else UI::ui.showMessage("Pairing failed", 2000, Display::LIGHTRED1);
-            }, true);
-        }
-    }
-    menu->setName(String(num) + " Droids");
-}
-  
-void UI::populatePairRemoteMenu(Menu* menu) {
-    menu->clear();
-    Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
-    if(inter == nullptr) {
-        menu->setName("NO INTERREMOTE");
-        return;
-    }
-  
-    if(inter->discoverNodes() == false) {
-      return;
-    }
-
-    int num;
-    for(num=0; num<inter->numDiscoveredNodes(); num++) {
-        const NodeDescription& n = inter->discoveredNode(num);
-        if(n.isTransmitter == false) continue;
-        if(inter->isPaired(n.addr)) {
-            menu->addEntry(String("*")+n.name, [](Widget* w){ UI::ui.showMessage("Already paired", 2000); });
-        } else {
-            menu->addEntry(String(n.name), [n,inter](Widget* w) { 
-                UI::ui.showMessage("Pairing..."); 
-                if(inter->pairWith(n) == true) {
-                    UI::ui.showMessage("Paired", 2000, Display::LIGHTGREEN1); 
-                    if(RemoteSubsys::inst.store() == false ||
-                        ProtocolFactory::commit() == false) {
-                        UI::ui.showMessage("Storing failed", 2000, Display::LIGHTRED1);
-                    }
-                }
-                else UI::ui.showMessage("Pairing failed", 2000, Display::LIGHTRED1);
-            }, true);
-        }
-    }
-    menu->setName(String(num) + " Remotes");
-}
-
-void UI::populateMappingMenu(Menu* menu) {
-    menu->clear();
-    menu->setName("Map/Mix");
-    Protocol* current = RemoteSubsys::inst.currentProtocol();
-    if(current == nullptr) return;
-
-    for(auto& n: current->pairedNodes()) {
-        if(n.isReceiver) {
-            std::shared_ptr<Menu> s = menu->addSubmenu(String(n.name), [n](Menu* m){ UI::ui.populateMappingMenu(m, n); });
-        }
-    }
-    menu->addSubmenu("Button Mode...", [](Menu* m){ UI::ui.populateButtonModeMenu(m); });
 }
 
 void UI::populateMappingMenu(Menu* menu, const NodeDescription& n) {
@@ -626,19 +717,13 @@ void UI::showMenu(const shared_ptr<Menu>& menu) {
 void UI::showMain() {
     mainVis_->showFirst();
     setMainWidget(mainVis_.get());
-    Input::inst.setConfirmShortPressCallback([this]{UI::ui.showMenu(mainMenu_);});
+    Input::inst.setConfirmShortPressCallback([this]{ mainMenu_->enter(); });
     Input::inst.setConfirmLongPressCallback([]{UI::ui.toggleLockFaceButtons();});
 }
 
 void UI::populateMenus() {
     mainMenu_ = make_shared<Menu>();
-    mainMenu_->setName("Main Menu");
-
-    mainMenu_->addSubmenu("Remote Config...", [this](Menu* m) { populateRemoteConfigMenu(m); }, nullptr, &Icons::REMOTE_CONFIG);
-    mainMenu_->addSubmenu("Mapping/Mixing...", [this](Menu* m) { populateMappingMenu(m); }, nullptr, &Icons::MIX);
-    mainMenu_->addSubmenu("Variables...", [this](Menu* m) { populateVariablesMenu(m); }, nullptr, &Icons::VARIABLES);
-    mainMenu_->addSubmenu("Node Network...", [this](Menu* m) { populateNetworkMenu(m); }, nullptr, &Icons::NETWORK);
-    mainMenu_->addSubmenu("Protocols...", [this](Menu* m) { populateProtocolsMenu(m); }, nullptr, &Icons::PROTOCOLS);
+    mainMenu_->setEnterCallback([this](Menu* m) { populateMainMenu(m); });   // rebuilt each time: the droid changes
 
 #if 0
     mainMenu_.setName("Main Menu");
@@ -775,21 +860,6 @@ void UI::setTopTitle(const String& title) {
     }
 }  
 
-void UI::saveCurrentConfigAsCB(Dialog* dialog) {
-    String name = dialog->valueString();
-    name.trim();
-    if(name.length() == 0) {
-        showMessage("Invalid name", 2000, Display::LIGHTRED1);
-        return;
-    }
-    bb::printf("Saving current config as \"%s\"\n", name.c_str());
-    RemoteSubsys::inst.storeCurrent(name.c_str());
-    if(ProtocolFactory::commit() == false) {
-        showMessage("Storing failed", 2000, Display::LIGHTRED1);
-    } else {
-        showMessage("Config saved", 2000, Display::LIGHTGREEN1);
-    }
-}
 
 
 void UI::setIncrRotButtonCB(Input::Button button, bool left) {

@@ -38,19 +38,21 @@ public:
 
     void setMainWidget(Widget* widget);
 
-    void populateRemoteConfigMenu(Menu* menu);
-    void populateNetworkMenu(Menu* menu);
-    void populateProtocolsMenu(Menu* menu);
+    void populateMainMenu(Menu* menu);
+    void populateDroidMenu(Menu* menu);
+    void populateDroidsMenu(Menu* menu);
+    void populateDeleteMenu(Menu* menu);
+    void populateNewDroidMenu(Menu* menu);
+    void populateDiscoveredDroids(Menu* menu, bb::rmt::ProtocolType type);
+    void populateRemotesMenu(Menu* menu);
+    void showSetupInfo();
+    void showNameDialog(const String& title, const String& value, std::function<void(const std::string&)> onOK);
     void populateButtonModeMenu(Menu* menu);
     void populateButtonList(Menu* menu, bool right);
-    void populateVariablesMenu(Menu* menu);
     void populateNodeVariablesMenu(Menu* menu, Protocol* proto, const NodeDescription& n);
     void populateVariableGroupMenu(Menu* menu, Protocol* proto, const NodeDescription& n, uint8_t group);
     void editRemoteVariable(Menu* groupMenu, Protocol* proto, const NodeDescription& n, uint8_t group, uint8_t index);
-    void populateNodeMenu(Menu* menu, const NodeDescription& n);
-    void populatePairDroidMenu(Menu* menu);
     void populatePairRemoteMenu(Menu* menu);
-    void populateMappingMenu(Menu* menu);
     void populateMappingMenu(Menu* menu, const NodeDescription& n);
 
     void showMenu(const shared_ptr<Menu>& menu);
@@ -65,7 +67,6 @@ public:
 
     // Other callbacks
     void setIncrRotButtonCB(Input::Button button, bool left);
-    void saveCurrentConfigAsCB(Dialog* dialog);
 
     void showMessage(const String& str, unsigned int delayms=0, uint8_t color=Display::WHITE);
     void showDialog(Widget* dialog);
@@ -103,6 +104,8 @@ public:
 
 protected:
     UI();
+    //! One entry per stored setup (icon: transport; the current one green), calling action with its name.
+    void addSetupEntries(Menu* menu, std::function<void(const std::string&)> action);
 
     shared_ptr<Menu> main_;
     //MenuItem config_;

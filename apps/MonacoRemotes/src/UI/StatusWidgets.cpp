@@ -83,12 +83,16 @@ Result BatteryWidget::draw() {
 Result ProtocolIconWidget::draw() {
     if(!needsFullRedraw_) return RES_OK;
     needsFullRedraw_ = needsContentsRedraw_ = false;
+    drawBadge(type_, x_, y_, width_, height_);
+    return RES_OK;
+}
 
+void ProtocolIconWidget::drawBadge(bb::rmt::ProtocolType type, int x, int y, int width, int height) {
     using namespace bb::rmt;
     const char* label = "--";
     uint8_t bg = Display::BLACK, fg = Display::GREY, frame = Display::GREY;
     const uint8_t MONACO_BG = Display::DARKBLUE;
-    switch(type_) {
+    switch(type) {
     case MONACO_ESPNOW:  label = "ESP"; bg = MONACO_BG; fg = Display::WHITE; frame = Display::LIGHTBLUE2; break;
     case MONACO_XBEE:    label = "XB";  bg = MONACO_BG; fg = Display::WHITE; frame = Display::LIGHTBLUE2; break;
     case MONACO_UDP:     label = "UDP"; bg = MONACO_BG; fg = Display::WHITE; frame = Display::LIGHTBLUE2; break;
@@ -100,10 +104,9 @@ Result ProtocolIconWidget::draw() {
     default: break;
     }
 
-    int x2 = x_ + width_ - 1, y2 = y_ + height_ - 1;
-    Display::display.rect(x_, y_, x2, y2, bg, true);
-    Display::display.rect(x_, y_, x2, y2, frame, false);
-    int tx = x_ + (width_ - int(strlen(label)) * Display::CHAR_WIDTH) / 2;
-    Display::display.text(tx, y_ + 1, fg, label);
-    return RES_OK;
+    int x2 = x + width - 1, y2 = y + height - 1;
+    Display::display.rect(x, y, x2, y2, bg, true);
+    Display::display.rect(x, y, x2, y2, frame, false);
+    int tx = x + (width - int(strlen(label)) * Display::CHAR_WIDTH) / 2;
+    Display::display.text(tx, y + (height - Display::CHAR_HEIGHT + 1) / 2, fg, label);
 }

@@ -48,6 +48,8 @@ class ProtocolIconWidget: public Widget {
 public:
     void setType(bb::rmt::ProtocolType type) { if(type != type_) { type_ = type; setNeedsFullRedraw(); } }
     virtual Result draw();
+    //! The badge for `type` (colours and label, e.g. "XB" on dark blue) in the given rectangle. Also the menu icons.
+    static void drawBadge(bb::rmt::ProtocolType type, int x, int y, int width, int height);
 
 protected:
     bb::rmt::ProtocolType type_ = bb::rmt::INVALID_PROTOCOL;

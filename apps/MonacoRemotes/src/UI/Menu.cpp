@@ -80,6 +80,12 @@ void Menu::addEntry(const shared_ptr<Button>& entry) {
   moveWidgets();
 }
 
+void Menu::setEntryColor(const std::shared_ptr<Button>& entry, uint8_t color) {
+  bool selected = cursor_ >= 0 && (unsigned)cursor_ < widgets_.size() && widgets_[cursor_] == entry;
+  if(selected) entry->setBackgroundColor(color);
+  else entry->setForegroundColor(color);
+}
+
 Widget* Menu::entry(unsigned int i) {
   if(i < widgets_.size()) return widgets_[i].get();
   return backEntry_.get();

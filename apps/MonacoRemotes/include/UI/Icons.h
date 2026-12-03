@@ -2,6 +2,7 @@
 #define ICONS_H
 
 #include "UI/Label.h"
+#include <BBRTypes.h>
 
 //! Icons for Labels and menu entries. All drawn with display primitives, see `Icon`.
 namespace Icons {
@@ -13,7 +14,7 @@ namespace Icons {
     extern const Icon NETWORK;
     //! Stack of three layers: protocol stack. 16x18.
     extern const Icon PROTOCOLS;
-    //! "x=" in a box: variables. 16x18.
+    //! "x=" in a box: a node's parameters. 16x18.
     extern const Icon VARIABLES;
     //! Bold arrow pointing left: the "Back" entry of every menu. 16x18.
     extern const Icon BACK;
@@ -22,6 +23,26 @@ namespace Icons {
     //! rotation arrow at the top, for the button that does incremental rotation.
     extern const Icon BTN_IMMEDIATE, BTN_TOGGLE, BTN_IMMEDIATE_ROT, BTN_TOGGLE_ROT, BTN_IMMEDIATE_POS, BTN_TOGGLE_POS;
     const Icon* buttonIcon(bool toggle, bool incrementalRot, bool incrementalPos = false);
+
+    // Menu icons, 16x18. Coloured parts are drawn in the icon's colour on a dark background, and in the
+    // foreground colour on a light one (the selected entry is drawn inverted), so they always contrast.
+    extern const Icon DROID;      //!< a droid: dome, body, eye -- the current droid setup
+    extern const Icon DROIDS;     //!< two droids: the stored droid setups
+    extern const Icon REMOTES;    //!< two remotes with joysticks
+    extern const Icon REMOTE_LEFT, REMOTE_RIGHT;   //!< the same, one of them in colour, the other dim
+    extern const Icon CHANNEL;    //!< antenna with radio waves
+    extern const Icon INFO;       //!< "i" in a circle
+    extern const Icon RENAME;     //!< pencil
+    extern const Icon PAIR;       //!< two chain links, joined
+    extern const Icon UNPAIR;     //!< two chain links, apart, struck through
+    extern const Icon NEW;        //!< plus
+    extern const Icon COPY;       //!< two overlapping sheets
+    extern const Icon DELETE;     //!< bin
+    extern const Icon BUTTONS;    //!< four face buttons
+    extern const Icon LED;        //!< light bulb
+    extern const Icon DEADBAND;   //!< joystick crosshair with the dead zone in the middle
+    //! Transport badge as in the bottom bar ("XB", "ESP", ...), 20x18.
+    const Icon* transportIcon(bb::rmt::ProtocolType type);
 };
 
 #endif // ICONS_H
