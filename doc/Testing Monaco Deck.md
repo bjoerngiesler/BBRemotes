@@ -64,14 +64,14 @@ make
 - `Ctrl-C` stops it. Only one `monaco_simbridge` can run at a time.
 - Later updates: `git pull` and `make`.
 
-### Monaco Deck's Connection tab
+### Monaco Deck's Droids tab
 
-Press **View** (the button left of the screen on the Deck) to open the settings, tab **Connection**. At the top you choose how to reach the droid: **Network (Wi-Fi)**, **Bluetooth** or **SatBridge (USB radio)**.
+Press **View** (the button left of the screen on the Deck) to open the settings, tab **Droids**. The Deck keeps a **setup** per droid: how to reach it, and the pairing.
 
-- The app connects at start with the last settings. While it is connected, these settings are locked: to change them, choose **Disconnect**, change them, then choose **Connect**.
-- Below that: **Search for droids**, then **Pair** next to the one you want. Close the settings with View.
-- Next time, both remember each other: start both, and they connect without pairing. The pairing is kept per transport.
-- If the tab says "Paired with SimBridge" but nothing moves (for example after switching from test 3 to test 4), choose **Unpair**, then search and pair again.
+- **New droid...** asks how to reach the droid: **Wi-Fi**, **Bluetooth**, **Satellite transceiver...** (a USB radio: then pick its port and protocol, and the channel for a Monaco remote), **Droid Depot** or **Sphero R2-D2**. The Deck then searches; choose **Pair** next to the one you want, and confirm the name. Close the settings with View.
+- The list below shows all setups: select one to switch to it. The app starts with the one used last.
+- Next time, both remember each other: start both, and they connect without pairing.
+- If the tab says "Paired with SimBridge" but nothing moves, choose **Unpair**, then **Search for droids** and pair again.
 
 Driving:
 - **Left stick:** driving.
@@ -85,7 +85,7 @@ Driving:
    - the left remote's sticks, buttons and triggers;
    - the droid's inputs after mixing;
    - the packet rate.
-3. In Monaco Deck: Connection, **Network (Wi-Fi)**, Search for droids, pair with **"SimBridge"**.
+3. In Monaco Deck: Droids, New droid..., **Wi-Fi**, pair with **"SimBridge"**.
 4. Move the sticks, press buttons, pull the triggers. The viewer follows.
 5. Also try: quit Monaco Deck and start it again. It should reconnect without pairing.
 
@@ -107,10 +107,10 @@ Monaco Deck --USB-C--> Monaco remote (bridge, Bluetooth) --Bluetooth--> monaco_s
 1. Serial port permission on the handheld, once: see "Serial port permission" below.
 2. On the Mac: `./monaco_simbridge --ble`
 3. Plug a Monaco remote into the handheld (USB-C).
-4. In Monaco Deck: Connection, Disconnect, **SatBridge (USB radio)**, pick the remote's port from the list (Refresh if it's missing), under "Bridge" choose **"Monaco remote, Bluetooth LE"**, then **Connect**. The status line says "Starting the bridge..." and then "SatBridge ...".
+4. In Monaco Deck: Droids, New droid..., **Satellite transceiver...**, pick the remote's port from the list (Refresh if it's missing), protocol **"Monaco remote with Bluetooth LE"**, then **Search for droids**. The status line says "Starting the bridge..." and then "SatBridge ...".
 5. Search for droids, pair with **"SimBridg"** (names are cut to 8 characters over Bluetooth), and drive.
 
-**Bridge mode lasts until the remote is switched off.** A remote in bridge mode ignores a request for another radio or channel and keeps the one it started with. So before switching the radio or channel (for example from test 3 to test 4): Disconnect in Monaco Deck, switch the remote off and on (or unplug it, if USB powers it), then Connect with the new settings.
+**Bridge mode lasts until the remote is switched off.** A remote in bridge mode ignores a request for another radio or channel and keeps the one it started with. So before switching the radio or channel (for example from test 3 to test 4): Disconnect in Monaco Deck, switch the remote off and on (or unplug it, if USB powers it), then pick or make the setup with the new radio or channel (a channel can also be changed in the setup in use).
 
 ## Test 4: XBee through two Monaco remotes
 
@@ -123,8 +123,8 @@ Monaco Deck --USB-C--> remote 1 (bridge, XBee) --XBee--> remote 2 (bridge, XBee)
 1. Plug remote 2 into the Mac. `ls /dev/cu.usbmodem*` shows its name.
 2. On the Mac: `./monaco_simbridge --sat /dev/cu.usbmodem... --sat-bridge xbee --sat-channel 26`. It switches the remote into bridge mode and prints a status line from it every 5 seconds, e.g. "SatBridge: Monaco over XBee ch 26, 1072 to serial, ...". The "to serial" count goes up while packets arrive over XBee.
 3. Plug remote 1 into the handheld (switch it off and on first if it was the bridge in test 3).
-4. In Monaco Deck: Connection, Disconnect, SatBridge (USB radio), the remote's port, "Bridge" **"Monaco remote, XBee"**, **Channel 26**, Connect.
-5. Search for droids, pair with **"SimBridge"**, and drive.
+4. In Monaco Deck: Droids, New droid..., Satellite transceiver..., the remote's port, protocol **"Monaco remote with XBee"**, **Channel 26**, Search for droids.
+5. Pair with **"SimBridge"**, and drive.
 
 **Both sides must use the same channel.** With channel 0, each remote uses its own stored channel, and those may differ: then nothing gets through, and "to serial" on the Mac stays the same. That's why both commands above set 26.
 
@@ -133,7 +133,7 @@ Monaco Deck --USB-C--> remote 1 (bridge, XBee) --XBee--> remote 2 (bridge, XBee)
 No remote needed, but a shorter range than the remotes' radios.
 
 1. On the Mac: `./monaco_simbridge --ble`
-2. In Monaco Deck: Connection, Disconnect, **Bluetooth**, Connect. Search, pair with "SimBridg", drive.
+2. In Monaco Deck: Droids, New droid..., **Bluetooth**. Pair with "SimBridg", drive.
 
 ## Optional test 6: SatBridge boards (ESP-NOW)
 
@@ -144,7 +144,7 @@ Monaco Deck --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --
 ```
 
 1. On the Mac, with bridge 2 plugged in: `./monaco_simbridge --sat /dev/cu.usbmodem...`
-2. In Monaco Deck: Connection, Disconnect, SatBridge (USB radio), bridge 1's port, "Bridge" **"SatBridge board"**, Connect.
+2. In Monaco Deck: Droids, New droid..., Satellite transceiver..., bridge 1's port, protocol **"SatBridge board"**, Search for droids.
 3. Search, pair, drive.
 
 ## Optional test 7: Droid Depot and Sphero droids (Linux only so far)
@@ -152,7 +152,7 @@ Monaco Deck --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --
 Monaco Deck talks to these droids directly over the handheld's Bluetooth, in their own protocols. The mapping is fixed: left stick drives (up/down speed, left/right turn), right stick left/right turns the dome, A/B/X/Y play sounds (Droid Depot) or animations (Sphero R2-D2).
 
 1. Lift the droid off the ground (wheels free) for the first try.
-2. Settings (View button), Connection: **Bluetooth**, Droid **Droid Depot droid** or **Sphero R2-D2**, Connect.
+2. Settings (View button), Droids, New droid...: **Droid Depot** or **Sphero R2-D2**.
 3. Search: a Droid Depot droid shows up as "DROID", Sphero's R2-D2 as "D2-xxxx". Pair. Pairing a Droid Depot droid takes a few seconds (start-up commands).
 4. Drive gently. If forward/back or left/right are swapped, note which.
 
