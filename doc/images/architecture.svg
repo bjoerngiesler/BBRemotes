@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="530" viewBox="0 0 960 530" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#57606A"/>
+    </marker>
+  </defs>
+  <rect x="1" y="1" width="958" height="528" rx="16" fill="#F6F8FA" stroke="#D0D7DE"/>
+
+  <!-- column headers -->
+  <g font-size="17" font-weight="700" fill="#1F2328" text-anchor="middle">
+    <text x="150" y="42">Transmitters</text>
+    <text x="480" y="42">Protocols and radios</text>
+    <text x="810" y="42">Receivers</text>
+  </g>
+
+  <!-- transmitters, top to bottom -->
+  <rect x="30" y="60" width="240" height="276" rx="12" fill="#E6F4DD" stroke="#74B852"/>
+  <g text-anchor="middle">
+    <rect x="50" y="78" width="200" height="72" rx="10" fill="#FFFFFF" stroke="#74B852" stroke-width="1.5"/>
+    <text x="150" y="108" font-size="16" font-weight="700" fill="#1F2328">Monaco Remotes</text>
+    <text x="150" y="130" font-size="13" fill="#57606A">hardware remote pair</text>
+    <rect x="50" y="162" width="200" height="72" rx="10" fill="#FFFFFF" stroke="#74B852" stroke-width="1.5"/>
+    <text x="150" y="192" font-size="16" font-weight="700" fill="#1F2328">Monaco Deck</text>
+    <text x="150" y="214" font-size="13" fill="#57606A">Steam Deck, ROG Ally, PC</text>
+    <rect x="50" y="246" width="200" height="72" rx="10" fill="#FFFFFF" stroke="#74B852" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="150" y="276" font-size="16" font-weight="700" fill="#1F2328">Your own transmitter</text>
+    <text x="150" y="298" font-size="13" fill="#57606A">Arduino, ESP32, PC</text>
+  </g>
+
+  <!-- Monaco protocol over its radios -->
+  <rect x="340" y="60" width="280" height="276" rx="12" fill="#FFFFFF" stroke="#57606A"/>
+  <text x="480" y="88" font-size="16" font-weight="700" fill="#1F2328" text-anchor="middle">Monaco protocol</text>
+  <g font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">
+    <rect x="360" y="104" width="240" height="36" rx="8" fill="#E8961C"/>
+    <text x="480" y="127">XBee</text>
+    <rect x="360" y="148" width="240" height="36" rx="8" fill="#5AAE3A"/>
+    <text x="480" y="171">ESP-NOW</text>
+    <rect x="360" y="192" width="240" height="36" rx="8" fill="#D9453A"/>
+    <text x="480" y="215">UDP / Wi-Fi</text>
+    <rect x="360" y="236" width="240" height="36" rx="8" fill="#3E84D6"/>
+    <text x="480" y="259">Bluetooth LE</text>
+    <rect x="360" y="280" width="240" height="36" rx="8" fill="#8E5BB5"/>
+    <text x="480" y="303">Satellite (USB radio bridge)</text>
+  </g>
+
+  <!-- receivers, "your own droid" last -->
+  <rect x="690" y="60" width="240" height="276" rx="12" fill="#E3EEFB" stroke="#3E84D6"/>
+  <g text-anchor="middle" font-size="15" font-weight="700" fill="#1F2328">
+    <rect x="710" y="76" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#3E84D6" stroke-width="1.5"/>
+    <text x="810" y="98">R2-D2</text>
+    <rect x="710" y="118" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#3E84D6" stroke-width="1.5"/>
+    <text x="810" y="140">BB-8</text>
+    <rect x="710" y="160" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#3E84D6" stroke-width="1.5"/>
+    <text x="810" y="182">D-O</text>
+    <rect x="710" y="202" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#3E84D6" stroke-width="1.5"/>
+    <text x="810" y="224">MSE-6</text>
+    <rect x="710" y="244" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#3E84D6" stroke-width="1.5"/>
+    <text x="810" y="266">Simulator</text>
+    <rect x="710" y="286" width="200" height="34" rx="8" fill="#FFFFFF" stroke="#3E84D6" stroke-width="1.5" stroke-dasharray="6 4"/>
+    <text x="810" y="308">Your own droid</text>
+  </g>
+
+  <!-- main flow -->
+  <g stroke="#57606A" stroke-width="2.5" fill="none" marker-end="url(#arrow)">
+    <line x1="272" y1="198" x2="336" y2="198"/>
+    <line x1="622" y1="198" x2="686" y2="198"/>
+  </g>
+
+  <!-- commercial droids: their own protocols, mixed on the transmitter -->
+  <rect x="340" y="380" width="280" height="56" rx="10" fill="#6E7781"/>
+  <text x="480" y="404" font-size="15" font-weight="700" fill="#FFFFFF" text-anchor="middle">Droid Depot and Sphero protocols</text>
+  <text x="480" y="424" font-size="13" fill="#EAEEF2" text-anchor="middle">Bluetooth LE</text>
+  <rect x="690" y="380" width="240" height="56" rx="10" fill="#FFFFFF" stroke="#6E7781" stroke-width="1.5"/>
+  <text x="810" y="404" font-size="15" font-weight="700" fill="#1F2328" text-anchor="middle">Commercial droids</text>
+  <text x="810" y="424" font-size="13" fill="#57606A" text-anchor="middle">Droid Depot, Sphero R2-D2</text>
+  <g stroke="#6E7781" stroke-width="2" fill="none" stroke-dasharray="5 4" marker-end="url(#arrow)">
+    <path d="M150,338 L150,408 L336,408"/>
+    <line x1="622" y1="408" x2="686" y2="408"/>
+  </g>
+  <text x="162" y="372" font-size="13" fill="#57606A">Remotes and Deck</text>
+
+  <text x="480" y="486" font-size="14" fill="#57606A" text-anchor="middle">Monaco droids mix on the droid, so every transmitter drives them with the same feel.</text>
+  <text x="480" y="508" font-size="14" fill="#57606A" text-anchor="middle">Commercial droids can't run BBRemotes: for them, the transmitter mixes.</text>
+</svg>

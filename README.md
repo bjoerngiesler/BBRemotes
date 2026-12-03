@@ -1,15 +1,223 @@
-# BBRemotes
-The Bavarian Droid Builders' Remote Control Library
+<p align="center">
+  <img src="apps/MonacoDeck/assets/bavarian_builders_logo.png" alt="Bavarian Builders" width="180">
+</p>
 
-## Overview
+<h1 align="center">BBRemotes</h1>
 
-While there isn't a lot of documentation here, please see [this presentation]( https://github.com/bjoerngiesler/BBRemotes/blob/main/Documentation/20251201%20Monaco%20Control%20System.pdf).		
+<p align="center">
+  <b>The Monaco Control System: all your droids, from the remote of your choice.</b><br>
+  A free and open-source remote control library for droid builders: one API and one protocol over XBee,
+  ESP-NOW, Wi-Fi and Bluetooth LE, with pairing, mixing, telemetry and live parameter tuning built in.
+</p>
 
-For an API reference, see [here](https://codedocs.xyz/bjoerngiesler/BBRemotes/index.html).
+<p align="center">
+  <a href="https://discord.gg/wEAYUV2dQq"><img src="https://img.shields.io/badge/Discord-Join%20the%20community-5865F2?logo=discord&logoColor=white&style=for-the-badge" alt="Join us on Discord"></a>
+  &nbsp;
+  <img src="https://img.shields.io/badge/Free%20%26%20Open%20Source-yes-2EA44F?style=for-the-badge" alt="Free and Open Source">
+</p>
 
-## Apps
+<p align="center">
+  Questions, ideas, a droid you want to connect? <b><a href="https://discord.gg/wEAYUV2dQq">Come and talk to us on Discord.</a></b>
+</p>
 
-- `apps/MonacoDeck` -- **Monaco Deck**: drive droids from a PC or handheld (Steam Deck, ROG Ally) with a gamepad. `make`; see its README.
-- `apps/MonacoRemotes` -- **Monaco Remotes**: the firmware of the Monaco remotes (Seeed XIAO ESP32-S3). `pio run -e remote`; needs the BBDroids checkout next to this one (`../Code/Arduino/LibBB`, `RemoteDisplay`).
-- `apps/Simulator` -- a simulated D-O that Monaco Deck (or a remote) can pair with and drive.
-- `apps/models` -- droid models (URDF) for Monaco Deck and the Simulator.
+<table>
+  <tr>
+    <td width="50%" align="center"><img src="doc/images/deck-handheld.jpg" alt="Monaco Deck on a handheld, driving a D-O"></td>
+    <td width="50%" align="center"><img src="doc/images/remotes-pair.jpg" alt="The Monaco remotes"></td>
+  </tr>
+  <tr>
+    <td align="center"><b>Monaco Deck</b><br><sub>on a Steam Deck, ROG Ally or PC</sub></td>
+    <td align="center"><b>Monaco Remotes</b><br><sub>a concealable hardware pair (CAD renders)</sub></td>
+  </tr>
+</table>
+
+---
+
+## Why BBRemotes?
+
+Every droid builder ends up writing the same remote control code: read a joystick, squeeze it into a radio
+packet, parse it on the droid, scale it, and hope that a lost packet doesn't send the droid into a wall. Then the
+next droid uses a different radio and it starts all over again, and the remote that drove the last droid can't
+drive this one.
+
+BBRemotes separates the parts that every droid shares from the parts that make each droid special:
+
+- **The droid says what it can do.** It declares named *inputs* such as `speed`, `turn` or `dome`. It doesn't
+  care which remote, stick or radio feeds them.
+- **The remote says what it has.** It declares *axes*: sticks, buttons, pots, its own orientation.
+- **The library connects the two.** It handles discovery, pairing, packets, mixing axes into inputs, failsafes,
+  telemetry and configuration, over whatever radio the droid has.
+
+The result: any Monaco transmitter drives any Monaco droid. That includes the hardware remotes, a Steam Deck and
+a simulator, and you can switch the radio without touching the droid's control code.
+
+## Axes, inputs and mixes
+
+<p align="center">
+  <img src="doc/images/mixing.svg" alt="Axes on the transmitter, mixes on the droid, inputs of the droid" width="90%">
+</p>
+
+- An **axis** is one control on the transmitter: a stick direction, a knob, a button, the remote's tilt.
+  Each axis has a fixed resolution, from 10 bits for a stick down to 1 bit for a button.
+- An **input** is one thing the droid can be told to do: drive the left motor, turn the dome, play a sound. In
+  code, it is a `float` variable the library keeps up to date, or a callback it calls.
+- A **mix** connects them: up to two axes, each shaped by a 5-point curve, added or multiplied into one input.
+  Above, the stick's two axes become a differential drive: the left motor gets up plus right, the right motor
+  up minus right (the inverted curve in red).
+
+Mixes live **on the droid**. Every transmitter drives it with the same feel, and the remotes and the Deck can
+edit the droid's mixes over the air, with a live preview of the curve.
+
+## How it fits together
+
+<p align="center">
+  <img src="doc/images/architecture.svg" alt="Transmitters, the Monaco protocol over its radios, and receivers" width="95%">
+</p>
+
+## The Monaco Remotes
+
+A pair of small handheld remotes that hide in your hands, so the droid looks like it moves by itself. Each has a
+gimbal stick, buttons and an IMU; the left one adds a display with a rotary encoder, the right one two pots. They
+run on Seeed XIAO ESP32-S3 boards and speak every Monaco transport.
+
+- **One menu for all your droids:** a stored *setup* per droid (transport, pairing, mixes). Switch between them,
+  pair a new droid from the remote, copy or delete setups.
+- **Tuning on the go:** edit the droid's mixes and change its parameters right on the remote's display.
+- **Satellite mode:** plugged into a PC by USB, a remote becomes the PC's radio, so Monaco Deck can reach droids
+  on XBee or ESP-NOW.
+- Firmware: [`apps/MonacoRemotes`](apps/MonacoRemotes), menu: [menu structure](apps/MonacoRemotes/doc/menu-structure.md).
+- The Monaco Remotes are available for purchase as kits. <a href="https://discord.gg/wEAYUV2dQq">Join our Discord</a> to learn more!
+
+<!-- TODO: real photos of the remotes, ideally in hand and next to a droid -->
+
+## Monaco Deck
+
+A full Monaco transmitter for handheld gaming PCs and desktops. It treats the handheld as a remote **pair**: the
+left half acts as the left remote and the right half as the right one, gyro included. The droid can't tell the
+difference.
+
+- Runs on **Steam Deck and ROG Ally** (Bazzite, Game Mode), Linux and macOS. One executable, built with SDL3 and
+  Dear ImGui.
+- Reaches droids over **Wi-Fi, Bluetooth LE, or a satellite transceiver** on USB (a SatBridge board or a Monaco
+  remote: ESP-NOW, XBee, ...). It also drives **Droid Depot** and **Sphero R2-D2** droids directly.
+- Keeps a **setup per droid**, like the remotes: pick a droid from the list and drive.
+- Shows a **3D model of your droid**, animated live from the droid's telemetry (URDF models, your own CAD
+  meshes welcome).
+- **Configures the droid while you drive:** mappings with live curves, typed parameters, a telemetry browser
+  with up to 100 Hz streams.
+
+<p align="center">
+  <img src="doc/images/deck-mappings.png" alt="Monaco Deck: editing a droid's input mapping" width="70%">
+  <br>
+  <sub>Editing a droid's mapping: the 5-point curve, with the live stick position in blue.</sub>
+</p>
+
+Build and run: [`apps/MonacoDeck`](apps/MonacoDeck).
+
+## Simulator
+
+<p align="center">
+  <img src="doc/images/simulator.png" alt="BBRemotes Simulator: a simulated D-O on the obstacle course" width="90%">
+</p>
+
+A simulated twin of your real droid: a Monaco receiver with the droid's inputs, mixes, parameters and telemetry. Behind it run a 1 ms physics simulation and a replica of the droid's firmware control loop. Drive it from the remotes or the Deck, try mixes and controller gains without risking hardware, or run the obstacle course: slalom, ramps and a seesaw. Droids currently supported by the simulator are D-O and BB-8, and more are coming.
+
+It is also the first building block of **sim2real**: driving the simulation and the real droid with the same
+inputs, so that the simulation can be fitted to the droid and controllers tuned in simulation.
+See [`apps/Simulator`](apps/Simulator).
+
+## Features
+
+**The Monaco protocol**
+- **Extremely lightweight:** a packet is 18 bytes on the air, header and checksum included, and runs happily
+  on small microcontrollers.
+- **Low latency:** every control packet carries the complete state of a remote, so there is nothing to
+  reassemble or retransmit. A lost packet is simply superseded by the next one.
+- **38 live axes per transmitter pair:** 19 per remote (5 × 10 bit, 5 × 8 bit, 1 × 5 bit, 8 × 1 bit), from a
+  primary and a secondary remote, or the two sides of a handheld.
+- **Safe by design:** only paired nodes may control or configure a droid, all packets are checksummed, and a communication watchdog tells
+  the droid when packets stop, so it can stop its motors.
+- One protocol over **XBee**, **ESP-NOW**, **UDP** (Wi-Fi, LAN and loopback), **Bluetooth LE**, and
+  **Satellite**: through a USB radio bridge, which is a SatBridge board or a Monaco remote in bridge mode.
+
+**Control**
+- Discovery and pairing, from the remote or the Deck
+- Up to two axes mixed into each input with **5-point curves**, added or multiplied
+- Inputs as `float` references that update silently, or as callbacks that trigger actions
+- Pairing and mixes **persist** on every node (ESP32 NVS, files on hosts)
+- Commercial droids over Bluetooth LE: **Droid Depot** and **Sphero R2-D2**, mixed on the transmitter
+
+**Configuration and telemetry**
+- **Remote parameters**: droids publish typed parameter groups (bounded numbers, booleans, text, secrets,
+  read-only values). Remotes and the Deck read and change them, and save them on the droid.
+- **Base telemetry**: speed, attitude and battery, sent back to the remote
+- **Extended telemetry**: droids describe their channels (group, name, unit, scale), and a configurator
+  subscribes to a stream at up to 100 Hz
+- **Model query**: the droid names its type and URDF model, so tools can show and animate the right droid
+
+**Platforms**
+- **ESP32** (Arduino core 3, NimBLE), Arduino **SAMD** and **mbed Nano** boards
+- **macOS and Linux**
+- **Windows** coming soon
+
+**Tools**
+- [`examples/MonacoHostTools`](examples/MonacoHostTools): command-line receiver, transmitter and a bridge to
+  the browser simulation and remote viewer
+- [`examples/MCSReceiver`](examples/MCSReceiver), [`examples/MCSTransmitter`](examples/MCSTransmitter):
+  minimal Arduino starting points
+- [`examples/SatBridge`](examples/SatBridge): firmware for an ESP32 board as a USB radio bridge
+- [`apps/models`](apps/models): URDF droid models (D-O, BB-8, R2-D2) with telemetry bindings
+
+## A minimal droid
+
+```cpp
+#include <LibBBRemotes.h>
+using namespace bb::rmt;
+
+MESPProtocol protocol;              // Monaco over ESP-NOW; XBee, UDP or BLE work the same way
+float speed = 0, turn = 0;          // the droid's inputs: the library keeps them up to date
+
+void setup() {
+  protocol.init("MyDroid");                               // the name remotes see when they search
+  Receiver* rx = protocol.createReceiver();
+  rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);      // default mapping; remotes can change it
+  rx->addInput(INPUT_NAME_TURN_RATE, turn, AXIS_JOY_H);
+  useNVSStorage(protocol);                                // keep pairing and mixes across restarts
+  protocol.restore();
+  protocol.setCommTimeoutWatchdog(0.5, [](Protocol*, float) { speed = turn = 0; });
+}
+
+void loop() {
+  protocol.step();                                        // drive with speed and turn
+}
+```
+
+Pair it from a Monaco remote or from Monaco Deck, and drive. The full example is in
+[`examples/MCSReceiver`](examples/MCSReceiver).
+
+## Repository
+
+| Path | What |
+|---|---|
+| [`src`](src) | The library (PlatformIO / Arduino: `LibBBRemotes.h`) |
+| [`host`](host) | Arduino compatibility layer and BLE backends for macOS and Linux |
+| [`apps/MonacoRemotes`](apps/MonacoRemotes) | Firmware of the Monaco remotes |
+| [`apps/MonacoDeck`](apps/MonacoDeck) | Monaco Deck, the handheld and PC transmitter |
+| [`apps/Simulator`](apps/Simulator) | The simulated D-O |
+| [`apps/models`](apps/models) | Droid models (URDF) |
+| [`examples`](examples) | Starting points and host tools |
+| [`doc`](doc) | Background: the [Monaco Control System presentation](doc/20251201%20Monaco%20Control%20System.pdf), protocol notes, testing guide |
+
+## Free and Open Source
+
+BBRemotes is **Free and Open Source Software**, released under the **TODO: license** license. The library, the
+remote firmware, Monaco Deck and the simulator are all here: use them, study them, change them, and build your
+own remotes and droids on them. Improvements and new droids are very welcome as pull requests.
+
+## Community and status
+
+BBRemotes is a hobby project of the Bavarian R2 Builders and under active development; the protocol can still
+change between versions. Droids running with it today: **R2-D2, BB-8, D-O and MSE-6**, plus the simulator.
+
+Questions, bug reports, or a droid of your own to connect? Join us on
+**[Discord](https://discord.gg/wEAYUV2dQq)**.

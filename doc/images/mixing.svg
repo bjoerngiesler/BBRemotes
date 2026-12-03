@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="440" viewBox="0 0 960 440" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif">
+  <rect x="1" y="1" width="958" height="438" rx="16" fill="#F6F8FA" stroke="#D0D7DE"/>
+
+  <!-- headers -->
+  <g text-anchor="middle">
+    <text x="140" y="36" font-size="17" font-weight="700" fill="#1F2328">Axes</text>
+    <text x="140" y="56" font-size="13" fill="#57606A">what the transmitter has</text>
+    <text x="480" y="36" font-size="17" font-weight="700" fill="#1F2328">Mixes</text>
+    <text x="480" y="56" font-size="13" fill="#57606A">on the droid, editable from the remote</text>
+    <text x="825" y="36" font-size="17" font-weight="700" fill="#1F2328">Inputs</text>
+    <text x="825" y="56" font-size="13" fill="#57606A">what the droid needs</text>
+  </g>
+
+  <!-- axes -->
+  <g font-size="15" fill="#FFFFFF">
+    <rect x="40" y="100" width="200" height="40" rx="8" fill="#24292F"/>
+    <text x="56" y="125" font-weight="700">JoyV</text><text x="224" y="125" text-anchor="end" fill="#AFB8C1">stick, 10 bit</text>
+    <rect x="40" y="200" width="200" height="40" rx="8" fill="#24292F"/>
+    <text x="56" y="225" font-weight="700">JoyH</text><text x="224" y="225" text-anchor="end" fill="#AFB8C1">stick, 10 bit</text>
+    <rect x="40" y="304" width="200" height="40" rx="8" fill="#24292F"/>
+    <text x="56" y="329" font-weight="700">Pot1</text><text x="224" y="329" text-anchor="end" fill="#AFB8C1">knob, 8 bit</text>
+    <rect x="40" y="368" width="200" height="40" rx="8" fill="#24292F"/>
+    <text x="56" y="393" font-weight="700">Btn1</text><text x="224" y="393" text-anchor="end" fill="#AFB8C1">button, 1 bit</text>
+  </g>
+
+  <!-- mix boxes -->
+  <g fill="#EAEEF2" stroke="#8C959F">
+    <rect x="340" y="66" width="280" height="104" rx="10"/>
+    <rect x="340" y="180" width="280" height="104" rx="10"/>
+    <rect x="340" y="298" width="280" height="52" rx="10"/>
+    <rect x="340" y="362" width="280" height="52" rx="10"/>
+  </g>
+  <g font-size="13" fill="#57606A" text-anchor="end">
+    <text x="608" y="88">2 axes, added</text>
+    <text x="608" y="202">2 axes, added</text>
+  </g>
+
+  <!-- wires: axes to curves -->
+  <g stroke="#57606A" stroke-width="1.8" fill="none">
+    <path d="M240,120 C300,120 310,96 370,96"/>
+    <path d="M240,120 C300,120 310,210 370,210"/>
+    <path d="M240,220 C300,220 310,142 370,142"/>
+    <path d="M240,220 C300,220 310,256 370,256"/>
+    <line x1="240" y1="324" x2="372" y2="324"/>
+    <line x1="240" y1="388" x2="372" y2="388"/>
+  </g>
+
+  <!-- curve plots (5-point curves) -->
+  <g fill="#FFFFFF" stroke="#8C959F">
+    <rect x="370" y="76" width="40" height="40"/>
+    <rect x="370" y="122" width="40" height="40"/>
+    <rect x="370" y="190" width="40" height="40"/>
+    <rect x="370" y="236" width="40" height="40"/>
+    <rect x="372" y="306" width="36" height="36"/>
+    <rect x="372" y="370" width="36" height="36"/>
+  </g>
+  <g fill="none" stroke-width="2.2">
+    <polyline points="370,116 380,104 390,96 400,88 410,76" stroke="#0969DA"/>
+    <polyline points="370,162 410,122" stroke="#0969DA"/>
+    <polyline points="370,230 380,218 390,210 400,202 410,190" stroke="#0969DA"/>
+    <polyline points="370,236 410,276" stroke="#CF222E"/>
+    <polyline points="372,342 408,306" stroke="#0969DA"/>
+    <polyline points="372,400 390,400 390,376 408,376" stroke="#0969DA"/>
+  </g>
+  <g fill="#0969DA">
+    <circle cx="370" cy="116" r="2.5"/><circle cx="380" cy="104" r="2.5"/><circle cx="390" cy="96" r="2.5"/><circle cx="400" cy="88" r="2.5"/><circle cx="410" cy="76" r="2.5"/>
+  </g>
+
+  <!-- summing points and outputs -->
+  <g stroke="#57606A" stroke-width="1.8" fill="none">
+    <line x1="410" y1="96" x2="449" y2="115"/>
+    <line x1="410" y1="142" x2="449" y2="123"/>
+    <line x1="410" y1="210" x2="449" y2="229"/>
+    <line x1="410" y1="256" x2="449" y2="237"/>
+    <line x1="472" y1="119" x2="720" y2="119"/>
+    <line x1="472" y1="233" x2="720" y2="233"/>
+    <line x1="408" y1="324" x2="720" y2="324"/>
+    <line x1="408" y1="388" x2="720" y2="388"/>
+  </g>
+  <g fill="#FFFFFF" stroke="#57606A" stroke-width="1.8">
+    <circle cx="460" cy="119" r="12"/>
+    <circle cx="460" cy="233" r="12"/>
+  </g>
+  <g font-size="18" font-weight="700" fill="#57606A" text-anchor="middle">
+    <text x="460" y="125">+</text>
+    <text x="460" y="239">+</text>
+  </g>
+
+  <!-- inputs -->
+  <g fill="#FFFFFF" stroke="#0969DA" stroke-width="1.5">
+    <rect x="720" y="99" width="210" height="40" rx="8"/>
+    <rect x="720" y="213" width="210" height="40" rx="8"/>
+    <rect x="720" y="304" width="210" height="40" rx="8"/>
+    <rect x="720" y="368" width="210" height="40" rx="8"/>
+  </g>
+  <g font-size="15" fill="#1F2328">
+    <text x="736" y="124" font-weight="700">leftMotor</text><text x="914" y="124" text-anchor="end" fill="#57606A" font-family="Menlo, Consolas, monospace" font-size="13">float&amp;</text>
+    <text x="736" y="238" font-weight="700">rightMotor</text><text x="914" y="238" text-anchor="end" fill="#57606A" font-family="Menlo, Consolas, monospace" font-size="13">float&amp;</text>
+    <text x="736" y="329" font-weight="700">dome</text><text x="914" y="329" text-anchor="end" fill="#57606A" font-family="Menlo, Consolas, monospace" font-size="13">float&amp;</text>
+    <text x="736" y="393" font-weight="700">sound</text><text x="914" y="393" text-anchor="end" fill="#57606A" font-family="Menlo, Consolas, monospace" font-size="13">play(value)</text>
+  </g>
+</svg>
