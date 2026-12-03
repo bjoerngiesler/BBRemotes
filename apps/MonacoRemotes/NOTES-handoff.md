@@ -1,12 +1,10 @@
-# Monaco Remotes handoff notes (updated 2026-11-30; moved from BBDroids NewRemote 2026-12-02)
+# Monaco Remotes handoff notes (updated 2026-12-03; moved from BBDroids NewRemote 2026-12-02)
 
 Open items only. Delete this file once they are resolved.
 
 ## Display link: no flow control for most commands
 
 Only `Display::text()` (and the logo command) wait for the display's acknowledgement; rect/line/circle etc. are sent without waiting. Big bursts (full redraws) can therefore lose commands. Mitigated by waiting in `text()` (stale acks are dropped first). If parts of the screen still go missing, let filled `Display::rect()` wait for its ack too.
-
-(The receive problem from 2026-11-27 is solved: Arduino core 3.3.x connects only TX when `setPins()` is called before the first `begin()`. The UARTs are now started with their pins in `begin()` in `main.cpp`. Diagnostic firmware: `pio run -e uartdiag -t upload`.)
 
 ## Later: running XBee and ESP-NOW in the same remote
 
@@ -34,7 +32,7 @@ To do:
   - coordinating the transmit times of the two radios;
   - staying with one radio per link.
 - **Wi-Fi/UDP in the same remote** probably has the same effect (13 % XBee loss with UDP active, measured 2026-11-29).
-- **XBee MAC acknowledgements** (BBRemotes `TASK-xbee-acks.md`) will hide part of this loss through retries. Measure with and without them.
+- **XBee MAC acknowledgements** (done: c9b148b; telemetry goes without them since d377a12) hide part of this loss through retries. Not measured yet: the loss with and without them while ESP-NOW sends.
 
 ## Incremental translation: second hardware test pending
 
@@ -52,10 +50,11 @@ Test: put the remote on the table for 2–3 s first, then 10 gestures of 30 cm e
   - Head heading and head roll are also reversed relative to the D-O head; fixed only in SimBridge's mixes so far.
   - Gimbal lock comes from sending Euler angles. Preferred fix: quaternions on the remote, Euler angles on the wire, singularity-compensated.
 - **Wi-Fi and ESP-NOW:** once Monaco/UDP has brought Wi-Fi up, the radio channel is fixed until reboot, so an ESP-NOW protocol in the same session may not reach droids on another channel.
-- **BB-8 isn't on BBRemotes yet:** it uses the old XBee `ControlPacket` code. Its axis signs differ from D-O's, see `BB8Droid/sim/README.md`.
+- **BB-8 isn't on BBRemotes yet** (BBDroids `BB8Droid` uses the old XBee `ControlPacket` code; MSE-6 likewise). Planned right after BBRemotes 1.0. Its axis signs differ from D-O's, see `BB8Droid/sim/README.md`.
 
 ## Where things are
 
-- BBRemotes (library): this repository's root (`../..`), symlinked via `platformio.ini`. LibBB and the display assets (`RemoteDisplay`) are still in the BBDroids checkout next to it (`../../../Code/Arduino`). Host build and UDP examples in `examples/HostUDP`, SimBridge in `examples/SimBridge`.
-- Sims: BBDroids `Code/Arduino/DODroid/sim`, `Code/Arduino/BB8Droid/sim`. Both have "Connect remote" (Web Serial to SimBridge) and "Network remote" (WebSocket to `udp_simbridge`).
-- Goal: a sim2real loop. Drive the sim from a network remote, then the sim and the real droid together, then fit sim parameters and tune controllers in sim.
+- BBRemotes (library): this repository's root (`../..`), symlinked via `platformio.ini`. LibBB and the display assets (`RemoteDisplay`) are still in the BBDroids checkout next to it (`../../../Code/Arduino`).
+- Host tools (command-line receiver, transmitter, `monaco_simbridge`): `examples/MonacoHostTools`. SimBridge firmware: `examples/SimBridge`.
+- Simulator: `apps/Simulator` (simulated D-O, a Monaco receiver; BB-8 to follow). The browser sims in BBDroids (`Code/Arduino/DODroid/sim`, `Code/Arduino/BB8Droid/sim`) are being retired.
+- Goal: a sim2real loop. Drive the sim from a remote, then the sim and the real droid together, then fit sim parameters and tune controllers in sim.
