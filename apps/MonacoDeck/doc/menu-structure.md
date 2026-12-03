@@ -15,7 +15,7 @@ Monaco Deck's settings window (View/Back, or a click on the droid pill), the cou
             * Satellite transceiver...    USB port, protocol: SatBridge board (radio as flashed), Monaco remote with
                                           ESP-NOW / XBee / Bluetooth LE / UDP; channel for a remote; Search for droids
             * Droid Depot                 over BLE (Linux only so far)
-            * Sphero R2-D2 / BB-8         over BLE (Linux only so far)
+            * Sphero                      R2-D2, R2-Q5, BB-8, BB-9E over BLE (Linux only so far)
                 * <Droid 1..n> [Pair]     search starts by itself; then a name dialog (default: the droid's name,
                                           -2, -3 ... if taken)
         * <Setup 1..n>                    transport badge; the one in use in accent colour; select = switch to it

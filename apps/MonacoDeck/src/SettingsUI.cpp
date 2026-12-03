@@ -439,7 +439,7 @@ void newTransport(AppPrefs& prefs, float scale) {
         {DroidSetup::BLUETOOTH, "Bluetooth", "a Monaco droid over Bluetooth LE"},
         {DroidSetup::SATELLITE, "Satellite transceiver...", "ESP-NOW, XBee, ... through a USB radio"},
         {DroidSetup::DROIDDEPOT, "Droid Depot", "over Bluetooth LE (Linux only so far)"},
-        {DroidSetup::SPHERO, "Sphero R2-D2 / BB-8", "over Bluetooth LE (Linux only so far)"},
+        {DroidSetup::SPHERO, "Sphero", "R2-D2, R2-Q5, BB-8, BB-9E over Bluetooth LE (Linux only so far)"},
     };
     const float w = ImGui::GetContentRegionAvail().x * 0.4f;
     for(auto& c: CHOICES) {
@@ -484,9 +484,9 @@ void newSatellite(AppPrefs& prefs, float scale) {
 
 void newSearch(Link& link, const LinkStatus& st, AppPrefs& prefs) {
     if(!prefs.drafting) { D.step = LIST; return; }
-    // paired: name the new setup (default: the droid's name)
+    // paired: name the new setup (default: the droid's name; for a Sphero droid with the model, "R2-D2 (D2-A1A4)")
     if(D.pairRequested && st.paired && !st.pairedName.empty()) {
-        askName(DroidsUI::NAME_NEW, Setups::uniqueName(prefs.setups, st.pairedName));
+        askName(DroidsUI::NAME_NEW, Setups::uniqueName(prefs.setups, st.suggestedName.empty() ? st.pairedName : st.suggestedName));
         return;
     }
     ImGui::Text("New droid: %s", Setups::transportName(prefs.draft).c_str());

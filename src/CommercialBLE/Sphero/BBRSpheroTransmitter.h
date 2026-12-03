@@ -27,8 +27,11 @@ public:
     static void setDefaultMixes(MixManager& mgr, SpheroProtocol::Model model);
 
 protected:
-    bool transmitR2D2(const MixManager& mgr);
-    bool transmitBB8(const MixManager& mgr);
+    bool transmitR2(const MixManager& mgr);         // R2-D2, R2-Q5
+    bool transmitBallV1(const MixManager& mgr);     // BB-8
+    bool transmitBallV2(const MixManager& mgr);     // BB-9E
+    //! Ball class: speed [-1, 1] and the heading to roll towards, [0, 360), from the mixes
+    void ballSpeedHeading(const MixManager& mgr, float& speed, uint16_t& heading);
 
     bool sleep(bool onoff);
 
@@ -39,9 +42,9 @@ protected:
     float turnAngle_, domeAngle_;
     static constexpr float MAX_DOME_ANGLE = 160.0f;   // what open-source Sphero libraries allow for R2-D2's head
 
-    float heading_;          // BB-8: the heading it rolls towards, degrees, [0, 360)
-    unsigned long lastMs_;   // BB-8: last transmit, to integrate the turn rate
-    static constexpr float MAX_TURN_RATE = 180.0f;    // BB-8: degrees per second at full Turn Rate
+    float heading_;          // ball class: the heading it rolls towards, degrees, [0, 360)
+    unsigned long lastMs_;   // ball class: last transmit, to integrate the turn rate
+    static constexpr float MAX_TURN_RATE = 180.0f;    // ball class: degrees per second at full Turn Rate
 };
 }; // rmt
 }; // bb

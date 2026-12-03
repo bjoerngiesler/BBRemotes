@@ -59,6 +59,7 @@ struct LinkStatus {
     std::vector<DiscoveredNode> discovered;
     bool paired = false;
     std::string pairedName;
+    std::string suggestedName;       // for a new setup: the paired name, or e.g. "R2-D2 (D2-A1A4)" for a Sphero droid
     bool haveTelemetry = false;
     bb::rmt::Telemetry telemetry;
     unsigned long telemetryAgeMs = 0;
@@ -76,6 +77,8 @@ struct LinkStatus {
     bool modelKnown = false;         // the droid answered the model query
     uint8_t droidType = 0;           // bb::rmt::DroidType
     std::string modelName;           // e.g. "DO": apps/models/DO/model.urdf
+    std::string modelColors;         // recolours the model by material, as a colors.txt ("name = #rrggbb" lines):
+                                     // e.g. a Sphero R2-Q5 on the R2 model
     bool channelsLoaded = false;
     std::vector<bb::rmt::RemoteTelemetryChannel> channels;
     std::vector<float> channelValues;   // per channel (same order), from the newest frame

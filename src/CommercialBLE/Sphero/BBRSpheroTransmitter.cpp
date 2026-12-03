@@ -44,7 +44,7 @@ SpheroTransmitter::SpheroTransmitter(SpheroProtocol *proto): TransmitterBase<Sph
 }
 
 void SpheroTransmitter::setDefaultMixes(MixManager& mgr, SpheroProtocol::Model model) {
-    if(model == SpheroProtocol::MODEL_BB8) {
+    if(SpheroProtocol::isBall(model)) {
         mgr.setMix(SpheroProtocol::INPUT_TURN_RATE,   AxisMix(AXIS_JOY_H, INTERP_LIN_CENTERED));
         mgr.setMix(SpheroProtocol::INPUT_SPEED,       AxisMix(AXIS_JOY_V, INTERP_LIN_CENTERED));
         return;
@@ -62,39 +62,54 @@ void SpheroTransmitter::setDefaultMixes(MixManager& mgr, SpheroProtocol::Model m
 bool SpheroTransmitter::transmit() {
     const MixManager& mgr = protocol_->mixManager();
     if(protocol_->pairedNodes().size() == 0) return false;
-    if(protocol_->connectedModel() == SpheroProtocol::MODEL_BB8) return transmitBB8(mgr);
-    return transmitR2D2(mgr);
+    SpheroProtocol::Model model = protocol_->connectedModel();
+    if(!SpheroProtocol::isBall(model)) return transmitR2(mgr);
+    if(SpheroProtocol::isAPIv1(model)) return transmitBallV1(mgr);
+    return transmitBallV2(mgr);
 }
 
-static const SpheroProtocol::CommandV1 CMD_V1_ROLL = {0x02, 0x30};   // 4 bytes: speed, heading (16 bit, big endian), state (1 = go)
-
-// BB-8 only rolls at a speed towards a heading (clockwise degrees from where it was when it woke up). It turns on
-// the spot at speed 0. Turn Angle sets the heading ([-1, 1] is +-180 degrees); Turn Rate turns it. Reverse rolls
-// towards the opposite heading.
-bool SpheroTransmitter::transmitBB8(const MixManager& mgr) {
+// A ball droid only rolls at a speed towards a heading (clockwise degrees from where it was when it woke up). It
+// turns on the spot at speed 0. Turn Angle sets the heading ([-1, 1] is +-180 degrees); Turn Rate turns it.
+void SpheroTransmitter::ballSpeedHeading(const MixManager& mgr, float& speed, uint16_t& heading) {
     unsigned long now = millis();
     float dt = lastMs_ == 0 ? 0 : (now - lastMs_) / 1000.0f;
     if(dt > 0.1f) dt = 0.1f;   // after a pause, don't jump
     lastMs_ = now;
 
     AxisMix mix;
-    float speed = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_SPEED));   // [-1, 1]
+    speed = constrain(computeMix(mgr.mixForInput(SpheroProtocol::INPUT_SPEED)), -1.0f, 1.0f);
     if((mix = mgr.mixForInput(SpheroProtocol::INPUT_TURN_ANGLE)).isValid()) {
         heading_ = computeMix(mix) * 180.0f;
     } else if((mix = mgr.mixForInput(SpheroProtocol::INPUT_TURN_RATE)).isValid()) {
-        heading_ += computeMix(mix) * MAX_TURN_RATE * dt;   // positive turns right, as on R2-D2
+        heading_ += computeMix(mix) * MAX_TURN_RATE * dt;   // positive turns right, as on the R2 class
     }
     heading_ = fmodf(heading_, 360.0f);
     if(heading_ < 0) heading_ += 360.0f;
+    heading = uint16_t(heading_) % 360;
+}
 
-    float heading = heading_;
-    if(speed < 0) heading = fmodf(heading + 180.0f, 360.0f);
-    uint16_t h = uint16_t(heading) % 360;
-    uint8_t rollBuf[4] = {uint8_t(constrain(fabs(speed), 0.0f, 1.0f) * 255.0f), uint8_t(h >> 8), uint8_t(h & 0xff), 0x01};
+static const SpheroProtocol::CommandV1 CMD_V1_ROLL = {0x02, 0x30};   // 4 bytes: speed, heading (16 bit, big endian), state (1 = go)
+
+// BB-8: API v1 has no reverse, so reverse rolls towards the opposite heading.
+bool SpheroTransmitter::transmitBallV1(const MixManager& mgr) {
+    float speed;
+    uint16_t h;
+    ballSpeedHeading(mgr, speed, h);
+    if(speed < 0) h = (h + 180) % 360;
+    uint8_t rollBuf[4] = {uint8_t(fabs(speed) * 255.0f), uint8_t(h >> 8), uint8_t(h & 0xff), 0x01};
     return protocol_->transmitCommandV1(CMD_V1_ROLL, rollBuf, 4);
 }
 
-bool SpheroTransmitter::transmitR2D2(const MixManager& mgr) {
+// BB-9E: drive with heading, as R2-D2's Turn Angle mode, with its reverse flag.
+bool SpheroTransmitter::transmitBallV2(const MixManager& mgr) {
+    float speed;
+    uint16_t h;
+    ballSpeedHeading(mgr, speed, h);
+    uint8_t moveBuf[4] = {uint8_t(fabs(speed) * 255.0f), uint8_t(h >> 8), uint8_t(h & 0xff), uint8_t(speed < 0 ? 1 : 0)};
+    return protocol_->transmitCommand(CMD_MOVE, moveBuf, 4);
+}
+
+bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
     float dome = 0;
     const NodeDescription& descr = protocol_->pairedNodes()[0];
     const NodeAddr& addr = descr.addr;

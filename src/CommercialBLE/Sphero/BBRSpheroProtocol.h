@@ -12,25 +12,42 @@ namespace bb {
 namespace rmt {
 
 /**
- * Sphero BLE Protocol: one protocol for Sphero's droids, which speak two different protocols. Which droid it is
- * comes from its advertised name:
+ * Sphero BLE Protocol: one protocol for Sphero's Star Wars droids. Which droid it is comes from its advertised
+ * name. Two things depend on it, independently:
  *
- * - R2-D2 ("D2-xxxx"): Sphero's newer protocol (API v2). Speed, turn (absolute heading or raw motors), dome
- *   angle, animations.
- * - BB-8 ("BB-xxxx"): Sphero's original protocol (API v1), as on the Sphero ball. Speed and turn (absolute heading
- *   or a turn rate integrated into one): BB-8 only rolls in a direction. Its body lights up blue when connected,
- *   the back LED shows where its rear is.
+ * - The class -- what the droid can do, so its inputs and default mixes:
+ *   R2 class (R2-D2, R2-Q5): speed, turn (absolute heading or raw motors), dome angle, animations.
+ *   Ball class (BB-8, BB-9E): speed and turn (absolute heading, or a turn rate integrated into one): a ball droid
+ *   only rolls towards a heading. It turns on the spot at speed 0.
+ * - The protocol on the wire: Sphero's newer API v2 (R2-D2, R2-Q5, BB-9E), or the original API v1 (BB-8, as on
+ *   the Sphero ball).
  *
- * The inputs and default mixes depend on the droid; the input IDs are the same where both have the input.
+ * | Name      | Droid  | Class | API |
+ * |-----------|--------|-------|-----|
+ * | "D2-xxxx" | R2-D2  | R2    | v2  |
+ * | "Q5-xxxx" | R2-Q5  | R2    | v2  |
+ * | "GB-xxxx" | BB-9E  | Ball  | v2  |
+ * | "BB-xxxx" | BB-8   | Ball  | v1  |
+ *
+ * The input IDs are the same in both classes where both have the input.
  */
 class SpheroProtocol: public BLEProtocol {
 public:
     enum Model {
-        MODEL_R2D2,   //!< API v2, "D2-xxxx"
-        MODEL_BB8     //!< API v1, "BB-xxxx"
+        MODEL_R2D2,   //!< "D2-xxxx"
+        MODEL_R2Q5,   //!< "Q5-xxxx"
+        MODEL_BB9E,   //!< "GB-xxxx"
+        MODEL_BB8,    //!< "BB-xxxx"
+        MODEL_UNKNOWN
     };
-    //! The droid model from an advertised name. Unknown names: R2-D2.
+    //! The droid model from an advertised name.
     static Model modelForName(const std::string& name);
+    //! "R2-D2", "R2-Q5", "BB-9E", "BB-8"; "" for MODEL_UNKNOWN
+    static const char* modelDisplayName(Model m);
+    //! A ball droid (BB-8, BB-9E), as opposed to an R2 class one (R2-D2, R2-Q5)
+    static bool isBall(Model m) { return m == MODEL_BB8 || m == MODEL_BB9E; }
+    //! Speaks Sphero's original API v1 (BB-8), as opposed to API v2 (the others)
+    static bool isAPIv1(Model m) { return m == MODEL_BB8; }
     //! The model of a paired or discovered droid. Unknown addresses: R2-D2.
     Model model(const NodeAddr& addr);
     //! The model of the droid we're connected to (or connected to last).
@@ -86,12 +103,12 @@ public:
         INPUT_EMOTE_3     = 8,
         INPUT_EMOTE_4     = 9
     };
-    static const uint8_t NUM_INPUTS = 10;   // R2-D2's; BB-8 has the first three
+    static const uint8_t NUM_INPUTS = 10;   // the R2 class's; the ball class has the first three
 
 protected:
     virtual bool connect(const NodeAddr& addr) override;
-    bool connectR2D2();
-    bool connectBB8();
+    bool connectAPIv2();
+    bool connectAPIv1();
     bool initialWrites();
     const std::vector<std::string>& inputNames(const NodeAddr& addr);
 

@@ -45,8 +45,9 @@ public:
     bool loaded() const { return !parts_.empty(); }
 
     //! Loads a URDF model (see UrdfModel.h) with its meshes. Returns false with a message; the previous model stays.
-    //! Colours by material name come from colors.txt in the model's folder, then from `colorsFile` (if given).
-    bool loadURDF(const std::string& path, std::string& error, const std::string& colorsFile = "");
+    //! Colours by material name come from colors.txt in the model's folder, then from `colorsFile` (if given), then
+    //! from `colors` (the same format as text, e.g. the droid variant's: a Sphero R2-Q5 on the R2 model).
+    bool loadURDF(const std::string& path, std::string& error, const std::string& colorsFile = "", const std::string& colors = "");
     bool isURDF() const { return urdfMode_; }
     //! The URDF model's height above its ground (z = 0) with all joints at zero, metres
     float urdfHeight() const { return urdfHeight_; }

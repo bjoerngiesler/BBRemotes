@@ -848,7 +848,7 @@ int main(int argc, char** argv) {
     // The animated (URDF) model: the one the droid names, else D-O; a model file chosen in the settings wins
     DroidView urdfView;
     ModelAnimator animator;
-    std::string urdfPath, urdfFailed;
+    std::string urdfPath, urdfFailed, urdfColors;   // urdfColors: the droid's palette the model was loaded with
     float previewHeading = 0;
     DroidView::Camera cam, camDefault;
     if(!std::isnan(opt.camAzimuth)) cam.azimuth = opt.camAzimuth;
@@ -1036,10 +1036,12 @@ int main(int argc, char** argv) {
             wantUrdf = findDroidModel(st.modelKnown && !st.modelName.empty() ? st.modelName : "DO", prefs.modelsDir);
             if(wantUrdf.empty()) wantUrdf = findDroidModel("DO", prefs.modelsDir);
         }
-        if(wantUrdf != urdfPath && wantUrdf != urdfFailed) {
+        // the droid's colours only for its own model, not for one chosen in the settings
+        std::string wantColors = prefs.path.empty() ? st.modelColors : "";
+        if((wantUrdf != urdfPath || wantColors != urdfColors) && wantUrdf != urdfFailed) {
             std::string err;
             if(wantUrdf.empty()) urdfPath.clear();
-            else if(urdfView.loadURDF(wantUrdf, err, droidModelColors(wantUrdf, prefs.modelsDir))) { urdfPath = wantUrdf; animator.setModel(&urdfView.urdf()); printf("Model: %s\n", wantUrdf.c_str()); }
+            else if(urdfView.loadURDF(wantUrdf, err, droidModelColors(wantUrdf, prefs.modelsDir), wantColors)) { urdfPath = wantUrdf; urdfColors = wantColors; animator.setModel(&urdfView.urdf()); printf("Model: %s\n", wantUrdf.c_str()); }
             else { urdfFailed = wantUrdf; fprintf(stderr, "%s\n", err.c_str()); }
         }
         bool useUrdf = !urdfPath.empty() && urdfView.isURDF();

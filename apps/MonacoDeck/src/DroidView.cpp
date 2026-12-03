@@ -249,8 +249,7 @@ bool readStl(const std::string& path, std::vector<V3>& verts, std::vector<LoadPa
 
 //! Colours by material name: lines "name = r g b" (0..1) or "name = #rrggbb"; lines starting with # are comments.
 //! Later files override earlier ones.
-void readPalette(const std::string& path, std::map<std::string, V3>& palette) {
-    std::ifstream f(path);
+void readPalette(std::istream& f, std::map<std::string, V3>& palette) {
     std::string line;
     while(std::getline(f, line)) {
         size_t s = line.find_first_not_of(" \t");
@@ -268,6 +267,11 @@ void readPalette(const std::string& path, std::map<std::string, V3>& palette) {
         } else if(sscanf(val.c_str() + vs, "%f %f %f", &c.x, &c.y, &c.z) != 3) continue;
         palette[name] = c;
     }
+}
+
+void readPalette(const std::string& path, std::map<std::string, V3>& palette) {
+    std::ifstream f(path);
+    readPalette(f, palette);
 }
 
 } // namespace
@@ -443,13 +447,15 @@ static void forwardKinematics(const UrdfModel& urdf_, const std::map<std::string
     }
 }
 
-bool DroidView::loadURDF(const std::string& path, std::string& error, const std::string& colorsFile) {
+bool DroidView::loadURDF(const std::string& path, std::string& error, const std::string& colorsFile, const std::string& colors) {
     UrdfModel m;
     if(!m.load(path, error)) return false;
-    // colours by material name: the model's own colors.txt, then the builder's (e.g. their droid's paint)
+    // colours by material name: the model's own colors.txt, then the builder's (e.g. their droid's paint), then
+    // the droid's (a variant that shares the model)
     std::map<std::string, V3> palette;
     readPalette(m.folder + "colors.txt", palette);
     if(!colorsFile.empty()) readPalette(colorsFile, palette);
+    if(!colors.empty()) { std::istringstream cs(colors); readPalette(cs, palette); }
     auto colour = [&](Part& p, const std::string& material, float r, float g, float b) {
         auto it = material.empty() ? palette.end() : palette.find(material);
         if(it != palette.end()) { p.r = it->second.x; p.g = it->second.y; p.b = it->second.z; }

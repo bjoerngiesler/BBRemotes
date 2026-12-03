@@ -68,7 +68,7 @@ make
 
 Press **View** (the button left of the screen on the Deck) to open the settings, tab **Droids**. The Deck keeps a **setup** per droid: how to reach it, and the pairing.
 
-- **New droid...** asks how to reach the droid: **Wi-Fi**, **Bluetooth**, **Satellite transceiver...** (a USB radio: then pick its port and protocol, and the channel for a Monaco remote), **Droid Depot** or **Sphero R2-D2 / BB-8**. The Deck then searches; choose **Pair** next to the one you want, and confirm the name. Close the settings with View.
+- **New droid...** asks how to reach the droid: **Wi-Fi**, **Bluetooth**, **Satellite transceiver...** (a USB radio: then pick its port and protocol, and the channel for a Monaco remote), **Droid Depot** or **Sphero**. The Deck then searches; choose **Pair** next to the one you want, and confirm the name. Close the settings with View.
 - The list below shows all setups: select one to switch to it. The app starts with the one used last.
 - Next time, both remember each other: start both, and they connect without pairing.
 - If the tab says "Paired with SimBridge" but nothing moves, choose **Unpair**, then **Search for droids** and pair again.
@@ -149,11 +149,11 @@ Monaco Deck --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --
 
 ## Optional test 7: Droid Depot and Sphero droids (Linux only so far)
 
-Monaco Deck talks to these droids directly over the handheld's Bluetooth, in their own protocols. The mapping is fixed: left stick drives (up/down speed, left/right turn), right stick left/right turns the dome, A/B/X/Y play sounds (Droid Depot) or animations (Sphero R2-D2). Sphero's BB-8 has no dome and no animations: the left stick only; it turns on the spot when you steer without speed, and pulling back makes it turn round and roll the other way.
+Monaco Deck talks to these droids directly over the handheld's Bluetooth, in their own protocols. The mapping is fixed: left stick drives (up/down speed, left/right turn), right stick left/right turns the dome, A/B/X/Y play sounds (Droid Depot) or animations (Sphero R2-D2 and R2-Q5). Sphero's BB-8 and BB-9E have no dome and no animations: the left stick only; they turn on the spot when you steer without speed. Pulling back makes BB-8 turn round and roll the other way; BB-9E rolls backwards.
 
 1. Lift the droid off the ground (wheels free) for the first try.
-2. Settings (View button), Droids, New droid...: **Droid Depot** or **Sphero R2-D2 / BB-8**. Sphero droids go to sleep after a while and don't show up asleep: wake one by putting it on its charger and taking it off again (or tapping it).
-3. Search: a Droid Depot droid shows up as "DROID", Sphero's R2-D2 as "D2-xxxx", BB-8 as "BB-xxxx". Pair. A BB-8 lights up blue when it is connected; its small back light shows where its rear is: put it down with the back light towards you, as "forward" is where it faced when it woke up. Pairing a Droid Depot droid takes a few seconds (start-up commands).
+2. Settings (View button), Droids, New droid...: **Droid Depot** or **Sphero**. Sphero droids go to sleep after a while and don't show up asleep: wake one by putting it on its charger and taking it off again (or tapping it).
+3. Search: a Droid Depot droid shows up as "DROID", Sphero's droids by their model and four characters: R2-D2 "D2-xxxx", R2-Q5 "Q5-xxxx", BB-8 "BB-xxxx", BB-9E "GB-xxxx". Pair. A BB-8 lights up blue when it is connected; its small back light shows where its rear is: put it down with the back light towards you, as "forward" is where it faced when it woke up (also for BB-9E). The name the Deck proposes for the setup says which droid it is, e.g. "R2-D2 (D2-A1A4)", and the view shows the droid's model in its colours: R2-Q5 black and gold on the R2 model, BB-9E black and silver on the BB-8 model. Pairing a Droid Depot droid takes a few seconds (start-up commands).
 4. Drive gently. If forward/back or left/right are swapped, note which.
 
 From a terminal, to see the log: `./monaco_deck --droiddepot` (or `--sphero`). The pairing is kept; next time the Deck reconnects by itself when the droid is on.

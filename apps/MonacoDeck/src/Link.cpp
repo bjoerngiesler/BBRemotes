@@ -369,7 +369,7 @@ bool Link::setupCommercial() {
     {
         std::lock_guard<std::mutex> l(mutex_);
         status_.transport = sphero ? "Sphero (Bluetooth LE)" : "Droid Depot (Bluetooth LE)";
-        // no model query: a Sphero droid is R2-D2 or BB-8 (refreshPairedStatus() tells by the name); a Droid
+        // no model query: a Sphero droid is R2 class or a ball (refreshPairedStatus() tells by the name); a Droid
         // Depot droid, the app's default
         status_.modelKnown = true;
         status_.droidType = DROID_TYPE_DIFFERENTIAL;
@@ -393,7 +393,7 @@ void Link::setCommercialMixes(const NodeAddr& addr) {
     // Droid Depot turns the other way round from the stick, Sphero doesn't (tested, as on Monaco Remotes)
     set(INPUT_NAME_TURN_RATE, AXIS_JOY_H, options_.commercial == DROIDDEPOT_BLE ? INTERP_LIN_CENTERED_INV : INTERP_LIN_CENTERED);
     // Sphero's dome only takes positions: the right stick sets the angle (and it springs back to the front).
-    // Inputs a droid doesn't have (BB-8: dome, emotes) are skipped.
+    // Inputs a droid doesn't have (BB-8, BB-9E: dome, emotes) are skipped.
     if(options_.commercial == SPHERO_BLE) set(INPUT_NAME_DOME_ANGLE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
     else set(INPUT_NAME_DOME_RATE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
     const char* fourth = options_.commercial == DROIDDEPOT_BLE ? "Accessory" : INPUT_NAME_EMOTE_3;
@@ -431,13 +431,22 @@ void Link::refreshPairedStatus() {
     const auto& nodes = proto_->pairedNodes();
     status_.paired = !nodes.empty();
     status_.pairedName = nodes.empty() ? "" : std::string(nodes[0].name);
+    status_.suggestedName = status_.pairedName;
     if(nodes.size() > 1) status_.pairedName += " +" + std::to_string(nodes.size() - 1);
-    // Sphero: R2-D2 or BB-8, by the name of the droid the transmitter drives (the first paired one)
+    // Sphero: R2 class (R2-D2, R2-Q5) or ball (BB-8, BB-9E), by the name of the droid the transmitter drives (the
+    // first paired one). The models that come with the app: R2 and BB8.
     if(protocol_ == nullptr && options_.commercial == SPHERO_BLE && !nodes.empty()) {
-        const bool bb8 = SpheroProtocol::modelForName(std::string(nodes[0].name)) == SpheroProtocol::MODEL_BB8;
+        const SpheroProtocol::Model m = SpheroProtocol::modelForName(std::string(nodes[0].name));
+        const bool ball = SpheroProtocol::isBall(m);
         status_.modelKnown = true;
-        status_.droidType = bb8 ? DROID_TYPE_BALANCING_2AXIS : DROID_TYPE_DIFFERENTIAL;
-        status_.modelName = bb8 ? "BB8" : "R2";
+        status_.droidType = ball ? DROID_TYPE_BALANCING_2AXIS : DROID_TYPE_DIFFERENTIAL;
+        status_.modelName = ball ? "BB8" : "R2";
+        // R2-D2 and BB-8 are what the models show; R2-Q5 is black and gold, BB-9E black and silver
+        // (materials: R2 white, blue, silver, grey, black; BB8 white, orange, grey, black)
+        status_.modelColors = m == SpheroProtocol::MODEL_R2Q5 ? "white = #1d1e21\nblue = #b8913a\nsilver = #2b2c30\ngrey = #b8913a\n"
+                            : m == SpheroProtocol::MODEL_BB9E ? "white = #1d1e21\norange = #b4b8bf\ngrey = #6b6f75\n"
+                            : "";
+        status_.suggestedName = std::string(SpheroProtocol::modelDisplayName(m)) + " (" + std::string(nodes[0].name) + ")";
     }
 }
 
@@ -493,6 +502,7 @@ void Link::run() {
                     status_.modelKnown = okModel;
                     status_.droidType = okModel ? type : protocol_->discoveredDroidType(droid.addr);
                     status_.modelName = okModel ? model : "";
+                    status_.modelColors.clear();
                     status_.channelsLoaded = okChannels;
                     status_.channels = channels;
                     status_.channelValues.assign(channels.size(), 0.0f);
@@ -564,6 +574,7 @@ void Link::run() {
                 status_.configVersion++;
                 status_.modelKnown = status_.channelsLoaded = status_.streamRunning = false;
                 status_.modelName.clear();
+                status_.modelColors.clear();
                 status_.channels.clear();
                 status_.channelValues.clear();
                 modelRequested_ = false;

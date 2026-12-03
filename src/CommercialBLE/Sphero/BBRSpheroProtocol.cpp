@@ -14,7 +14,7 @@ static const char* INITIAL_CHR_UUID = "00020005-574f-4f20-5370-6865726f2121";
 static const char* CONTROL_SVC_UUID = "00010001-574f-4f20-5370-6865726f2121";
 static const char* CONTROL_CHR_UUID = "00010002-574f-4f20-5370-6865726f2121";
 
-// BB-8 (API v1): commands go to the robot control service; the BLE service unlocks it ("anti-DoS"), sets the
+// API v1 (BB-8): commands go to the robot control service; the BLE service unlocks it ("anti-DoS"), sets the
 // transmit power and wakes the droid up
 static const char* V1_CONTROL_SVC_UUID = "22bb746f-2ba0-7554-2d6f-726568705327";
 static const char* V1_COMMAND_CHR_UUID = "22bb746f-2ba1-7554-2d6f-726568705327";
@@ -30,10 +30,11 @@ static const uint8_t ESC_ESC = 0x23;
 static const uint8_t ESC_SOP = 0x05;
 static const uint8_t ESC_EOP = 0x50;
 
-// In the order of SpheroProtocol::Inputs. BB-8's are the first three of R2-D2's, so the IDs are the same.
-static const std::vector<std::string> inputNamesR2D2_ = {INPUT_NAME_SPEED, INPUT_NAME_TURN_ANGLE, INPUT_NAME_TURN_RATE, INPUT_NAME_DOME_ANGLE, INPUT_NAME_DOME_RATE, 
+// In the order of SpheroProtocol::Inputs. The ball class's are the first three of the R2 class's, so the IDs are
+// the same.
+static const std::vector<std::string> inputNamesR2_ = {INPUT_NAME_SPEED, INPUT_NAME_TURN_ANGLE, INPUT_NAME_TURN_RATE, INPUT_NAME_DOME_ANGLE, INPUT_NAME_DOME_RATE, 
                                                          INPUT_NAME_EMOTE_0, INPUT_NAME_EMOTE_1, INPUT_NAME_EMOTE_2, INPUT_NAME_EMOTE_3, INPUT_NAME_EMOTE_4};
-static const std::vector<std::string> inputNamesBB8_ = {INPUT_NAME_SPEED, INPUT_NAME_TURN_ANGLE, INPUT_NAME_TURN_RATE};
+static const std::vector<std::string> inputNamesBall_ = {INPUT_NAME_SPEED, INPUT_NAME_TURN_ANGLE, INPUT_NAME_TURN_RATE};
 
 SpheroProtocol::SpheroProtocol() {
     seqnum_ = 0;
@@ -43,18 +44,32 @@ SpheroProtocol::SpheroProtocol() {
 }
 
 SpheroProtocol::Model SpheroProtocol::modelForName(const std::string& name) {
+    if(name.rfind("D2-", 0) == 0) return MODEL_R2D2;
+    if(name.rfind("Q5-", 0) == 0) return MODEL_R2Q5;
+    if(name.rfind("GB-", 0) == 0) return MODEL_BB9E;
     if(name.rfind("BB-", 0) == 0) return MODEL_BB8;
-    return MODEL_R2D2;
+    return MODEL_UNKNOWN;
+}
+
+const char* SpheroProtocol::modelDisplayName(Model m) {
+    switch(m) {
+    case MODEL_R2D2: return "R2-D2";
+    case MODEL_R2Q5: return "R2-Q5";
+    case MODEL_BB9E: return "BB-9E";
+    case MODEL_BB8:  return "BB-8";
+    default:         return "";
+    }
 }
 
 SpheroProtocol::Model SpheroProtocol::model(const NodeAddr& addr) {
-    for(auto& n: pairedNodes_) if(n.addr == addr) return modelForName(std::string(n.name));
-    for(auto& n: discoveredNodes_) if(n.addr == addr) return modelForName(std::string(n.name));
-    return MODEL_R2D2;
+    Model m = MODEL_UNKNOWN;
+    for(auto& n: pairedNodes_) if(n.addr == addr) m = modelForName(std::string(n.name));
+    if(m == MODEL_UNKNOWN) for(auto& n: discoveredNodes_) if(n.addr == addr) m = modelForName(std::string(n.name));
+    return m == MODEL_UNKNOWN ? MODEL_R2D2 : m;
 }
 
 const std::vector<std::string>& SpheroProtocol::inputNames(const NodeAddr& addr) {
-    return model(addr) == MODEL_BB8 ? inputNamesBB8_ : inputNamesR2D2_;
+    return isBall(model(addr)) ? inputNamesBall_ : inputNamesR2_;
 }
 
 uint8_t SpheroProtocol::numTransmitterTypes() { return 1; }
@@ -65,8 +80,7 @@ Transmitter* SpheroProtocol::createTransmitter(uint8_t transmitterType) {
 }
 
 bool SpheroProtocol::isAcceptableForDiscovery(const std::string& name) {
-    return name.rfind("D2-", 0) == 0    // R2-D2 ("D2-xxxx")
-        || name.rfind("BB-", 0) == 0;   // BB-8 ("BB-xxxx")
+    return modelForName(name) != MODEL_UNKNOWN;
 }
 
 bool SpheroProtocol::syncInputs(const NodeDescription& descr) {
@@ -100,7 +114,7 @@ static const SpheroProtocol::CommandV1 CMD_V1_RGB_LED  = {0x02, 0x20};   // 4 by
 static const SpheroProtocol::CommandV1 CMD_V1_BACK_LED = {0x02, 0x21};   // 1 byte: brightness
 
 bool SpheroProtocol::setAwake(bool awake) {
-    if(connectedModel_ == MODEL_BB8) {
+    if(isAPIv1(connectedModel_)) {
         if(awake) {
             int wake = central_ != nullptr ? central_->characteristic(V1_BLE_SVC_UUID, V1_WAKE_CHR_UUID) : -1;
             if(wake < 0) return false;
@@ -139,10 +153,10 @@ bool SpheroProtocol::connect(const NodeAddr& addr) {
     initialChar_ = controlChar_ = -1;
     connectedModel_ = model(addr);
     if(!connectDevice(addr)) return false;
-    return connectedModel_ == MODEL_BB8 ? connectBB8() : connectR2D2();
+    return isAPIv1(connectedModel_) ? connectAPIv1() : connectAPIv2();
 }
 
-bool SpheroProtocol::connectR2D2() {
+bool SpheroProtocol::connectAPIv2() {
     initialChar_ = central_->characteristic(INITIAL_SVC_UUID, INITIAL_CHR_UUID);
     controlChar_ = central_->characteristic(CONTROL_SVC_UUID, CONTROL_CHR_UUID);
     if(initialChar_ < 0 || controlChar_ < 0) {
@@ -164,7 +178,7 @@ bool SpheroProtocol::connectR2D2() {
     return true;
 }
 
-bool SpheroProtocol::connectBB8() {
+bool SpheroProtocol::connectAPIv1() {
     controlChar_ = central_->characteristic(V1_CONTROL_SVC_UUID, V1_COMMAND_CHR_UUID);
     int antiDoS = central_->characteristic(V1_BLE_SVC_UUID, V1_ANTIDOS_CHR_UUID);
     int txPower = central_->characteristic(V1_BLE_SVC_UUID, V1_TXPOWER_CHR_UUID);
