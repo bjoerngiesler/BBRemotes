@@ -366,12 +366,16 @@ bool Link::setupCommercial() {
         refreshPairedStatus();
         if(!p->pairedNodes().empty()) p->connect();   // the droid paired last time, if it is on
     }
-    std::lock_guard<std::mutex> l(mutex_);
-    status_.transport = sphero ? "Sphero (Bluetooth LE)" : "Droid Depot (Bluetooth LE)";
-    // no model query: Sphero's droid is R2-D2; a Droid Depot droid, the app's default
-    status_.modelKnown = true;
-    status_.droidType = DROID_TYPE_DIFFERENTIAL;
-    status_.modelName = sphero ? "R2" : "";
+    {
+        std::lock_guard<std::mutex> l(mutex_);
+        status_.transport = sphero ? "Sphero (Bluetooth LE)" : "Droid Depot (Bluetooth LE)";
+        // no model query: a Sphero droid is R2-D2 or BB-8 (refreshPairedStatus() tells by the name); a Droid
+        // Depot droid, the app's default
+        status_.modelKnown = true;
+        status_.droidType = DROID_TYPE_DIFFERENTIAL;
+        status_.modelName = sphero ? "R2" : "";
+    }
+    refreshPairedStatus();
     return true;
 }
 
@@ -388,7 +392,8 @@ void Link::setCommercialMixes(const NodeAddr& addr) {
     set(INPUT_NAME_SPEED, AXIS_JOY_V, INTERP_LIN_CENTERED);
     // Droid Depot turns the other way round from the stick, Sphero doesn't (tested, as on Monaco Remotes)
     set(INPUT_NAME_TURN_RATE, AXIS_JOY_H, options_.commercial == DROIDDEPOT_BLE ? INTERP_LIN_CENTERED_INV : INTERP_LIN_CENTERED);
-    // Sphero's dome only takes positions: the right stick sets the angle (and it springs back to the front)
+    // Sphero's dome only takes positions: the right stick sets the angle (and it springs back to the front).
+    // Inputs a droid doesn't have (BB-8: dome, emotes) are skipped.
     if(options_.commercial == SPHERO_BLE) set(INPUT_NAME_DOME_ANGLE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
     else set(INPUT_NAME_DOME_RATE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
     const char* fourth = options_.commercial == DROIDDEPOT_BLE ? "Accessory" : INPUT_NAME_EMOTE_3;
@@ -427,6 +432,13 @@ void Link::refreshPairedStatus() {
     status_.paired = !nodes.empty();
     status_.pairedName = nodes.empty() ? "" : std::string(nodes[0].name);
     if(nodes.size() > 1) status_.pairedName += " +" + std::to_string(nodes.size() - 1);
+    // Sphero: R2-D2 or BB-8, by the name of the droid the transmitter drives (the first paired one)
+    if(protocol_ == nullptr && options_.commercial == SPHERO_BLE && !nodes.empty()) {
+        const bool bb8 = SpheroProtocol::modelForName(std::string(nodes[0].name)) == SpheroProtocol::MODEL_BB8;
+        status_.modelKnown = true;
+        status_.droidType = bb8 ? DROID_TYPE_BALANCING_2AXIS : DROID_TYPE_DIFFERENTIAL;
+        status_.modelName = bb8 ? "BB8" : "R2";
+    }
 }
 
 void Link::run() {

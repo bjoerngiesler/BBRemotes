@@ -23,10 +23,13 @@ public:
 
     virtual bool transmit() override;
 
-    //! Set the default speed / turn / dome mixes.
-    static void setDefaultMixes(MixManager& mgr);
+    //! Set the default speed / turn / dome / emote mixes for the droid model.
+    static void setDefaultMixes(MixManager& mgr, SpheroProtocol::Model model);
 
 protected:
+    bool transmitR2D2(const MixManager& mgr);
+    bool transmitBB8(const MixManager& mgr);
+
     bool sleep(bool onoff);
 
     void floatToBuf(float f, uint8_t* buf);
@@ -35,6 +38,10 @@ protected:
     bool sleeping_;
     float turnAngle_, domeAngle_;
     static constexpr float MAX_DOME_ANGLE = 160.0f;   // what open-source Sphero libraries allow for R2-D2's head
+
+    float heading_;          // BB-8: the heading it rolls towards, degrees, [0, 360)
+    unsigned long lastMs_;   // BB-8: last transmit, to integrate the turn rate
+    static constexpr float MAX_TURN_RATE = 180.0f;    // BB-8: degrees per second at full Turn Rate
 };
 }; // rmt
 }; // bb

@@ -23,7 +23,7 @@ std::string Setups::transportName(const DroidSetup& s) {
     case DroidSetup::SATELLITE: return std::string("Satellite, ") + SAT_RADIO_NAMES[satRadioIndex(s.satRadio)];
     case DroidSetup::BLUETOOTH: return "Bluetooth";
     case DroidSetup::DROIDDEPOT: return "Droid Depot (Bluetooth)";
-    case DroidSetup::SPHERO: return "Sphero R2-D2 (Bluetooth)";
+    case DroidSetup::SPHERO: return "Sphero (Bluetooth)";
     default: return "Wi-Fi";
     }
 }

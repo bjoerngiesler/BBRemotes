@@ -439,7 +439,7 @@ void newTransport(AppPrefs& prefs, float scale) {
         {DroidSetup::BLUETOOTH, "Bluetooth", "a Monaco droid over Bluetooth LE"},
         {DroidSetup::SATELLITE, "Satellite transceiver...", "ESP-NOW, XBee, ... through a USB radio"},
         {DroidSetup::DROIDDEPOT, "Droid Depot", "over Bluetooth LE (Linux only so far)"},
-        {DroidSetup::SPHERO, "Sphero R2-D2", "over Bluetooth LE (Linux only so far)"},
+        {DroidSetup::SPHERO, "Sphero R2-D2 / BB-8", "over Bluetooth LE (Linux only so far)"},
     };
     const float w = ImGui::GetContentRegionAvail().x * 0.4f;
     for(auto& c: CHOICES) {

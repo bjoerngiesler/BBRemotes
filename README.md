@@ -99,7 +99,7 @@ difference.
 - Runs on **Steam Deck and ROG Ally** (Bazzite, Game Mode), Linux and macOS. One executable, built with SDL3 and
   Dear ImGui.
 - Reaches droids over **Wi-Fi, Bluetooth LE, or a satellite transceiver** on USB (a SatBridge board or a Monaco
-  remote: ESP-NOW, XBee, ...). It also drives **Droid Depot** and **Sphero R2-D2** droids directly.
+  remote: ESP-NOW, XBee, ...). It also drives **Droid Depot** and **Sphero R2-D2 and BB-8** droids directly.
 - Keeps a **setup per droid**, like the remotes: pick a droid from the list and drive.
 - Shows a **3D model of your droid**, animated live from the droid's telemetry (URDF models, your own CAD
   meshes welcome).
@@ -145,7 +145,7 @@ See [`apps/Simulator`](apps/Simulator).
 - Up to two axes mixed into each input with **5-point curves**, added or multiplied
 - Inputs as `float` references that update silently, or as callbacks that trigger actions
 - Pairing and mixes **persist** on every node (ESP32 NVS, files on hosts)
-- Commercial droids over Bluetooth LE: **Droid Depot** and **Sphero R2-D2**, mixed on the transmitter
+- Commercial droids over Bluetooth LE: **Droid Depot** and **Sphero R2-D2 and BB-8**, mixed on the transmitter
 
 **Configuration and telemetry**
 - **Remote parameters**: droids publish typed parameter groups (bounded numbers, booleans, text, secrets,
