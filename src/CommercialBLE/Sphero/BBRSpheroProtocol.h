@@ -16,7 +16,8 @@ namespace rmt {
  * name. Two things depend on it, independently:
  *
  * - The class -- what the droid can do, so its inputs and default mixes:
- *   R2 class (R2-D2, R2-Q5): speed, turn (absolute heading or raw motors), dome angle, animations.
+ *   R2 class (R2-D2, R2-Q5): speed, turn (absolute heading or raw motors), dome angle, animations, stance (two or
+ *   three legs; R2-Q5 also lowers the third leg by itself before driving).
  *   Ball class (BB-8, BB-9E): speed and turn (absolute heading, or a turn rate integrated into one): a ball droid
  *   only rolls towards a heading. It turns on the spot at speed 0.
  * - The protocol on the wire: Sphero's newer API v2 (R2-D2, R2-Q5, BB-9E), or the original API v1 (BB-8, as on
@@ -115,9 +116,16 @@ public:
         INPUT_EMOTE_1     = 6,
         INPUT_EMOTE_2     = 7,
         INPUT_EMOTE_3     = 8,
-        INPUT_EMOTE_4     = 9
+        INPUT_EMOTE_4     = 9,
+        INPUT_STANCE      = 10    //!< R2 class: a press switches between two and three legs
     };
-    static const uint8_t NUM_INPUTS = 10;   // the R2 class's; the ball class has the first three
+    static const uint8_t NUM_INPUTS = 11;   // the R2 class's without the light inputs; the ball class has the first three
+    static constexpr const char* INPUT_NAME_STANCE = "Stance";
+    //! Light buttons (looked up by name: their IDs differ between the classes). A press each:
+    static constexpr const char* INPUT_NAME_LIGHT_COLOR = "LightColor";   //!< next colour: R2 front and back lights, BB-8 body, BB-9E
+    static constexpr const char* INPUT_NAME_LIGHT_LOGIC = "LightLogic";   //!< R2 class: logic displays on / off
+    static constexpr const char* INPUT_NAME_LIGHT_HOLO  = "LightHolo";    //!< R2 class: holoprojector on / off
+    static constexpr const char* INPUT_NAME_LIGHT_BACK  = "LightBack";    //!< BB-8: back light on / off
 
 protected:
     virtual bool connect(const NodeAddr& addr) override;

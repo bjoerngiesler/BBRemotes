@@ -34,7 +34,13 @@ SpheroTransmitter::SpheroTransmitter(SpheroProtocol *proto): TransmitterBase<Sph
     domeAngle_ = 0;
     heading_ = 0;
     lastMs_ = 0;
+    colorIndex_ = 0;
+    logicOn_ = true;    // what the droids start with
+    holoOn_ = false;
+    backOn_ = true;     // BB-8: we switch it on when connecting
     threeLegs_ = false;
+    manualThreeLegs_ = false;
+    lastStance_ = 0;
     lastMovingMs_ = 0;
     stanceChangeMs_ = 0;
 
@@ -62,10 +68,72 @@ void SpheroTransmitter::setDefaultMixes(MixManager& mgr, SpheroProtocol::Model m
 }
 
 
+static const SpheroProtocol::CommandV1 CMD_V1_RGB_LED  = {0x02, 0x20};   // 4 bytes: red, green, blue, persist
+static const SpheroProtocol::CommandV1 CMD_V1_BACK_LED = {0x02, 0x21};   // 1 byte: brightness
+
+// API v2 LEDs by 16-bit mask, one value byte per set bit, lowest bit first. R2 class (tested on both): bits 0-2
+// front red/green/blue, 3 logic displays, 4-6 back red/green/blue, 7 holoprojector. BB-9E takes bits 0-2 (which
+// light that is: to be seen) and refuses bit 7.
+static void setLEDs(SpheroProtocol* p, uint16_t mask, const uint8_t* values, uint8_t n) {
+    uint8_t buf[2 + 16];
+    buf[0] = mask >> 8;
+    buf[1] = mask & 0xff;
+    for(uint8_t i = 0; i < n && i < 16; i++) buf[2 + i] = values[i];
+    p->transmitCommand(CMD_HOLO, buf, 2 + n);
+}
+
+bool SpheroTransmitter::pressed(const MixManager& mgr, const char* input) {
+    const NodeAddr& addr = protocol_->pairedNodes()[0].addr;
+    InputID id = protocol_->inputWithName(addr, input);
+    float v = id == INPUT_INVALID ? 0 : computeMix(mgr.mixForInput(id));
+    float& last = lastButtons_[input];
+    bool p = v > 0.5f && last <= 0.5f;
+    last = v;
+    return p;
+}
+
+// The light buttons: a press each
+void SpheroTransmitter::handleLights(const MixManager& mgr) {
+    static const uint8_t COLORS[][3] = {{255, 0, 0}, {0, 255, 0}, {0, 0, 255}, {255, 255, 0}, {0, 255, 255},
+                                        {255, 0, 255}, {255, 255, 255}, {0, 0, 0}};
+    static const uint8_t NUM_COLORS = sizeof(COLORS) / sizeof(COLORS[0]);
+    SpheroProtocol::Model model = protocol_->connectedModel();
+
+    if(pressed(mgr, SpheroProtocol::INPUT_NAME_LIGHT_COLOR)) {
+        const uint8_t* c = COLORS[colorIndex_];
+        colorIndex_ = (colorIndex_ + 1) % NUM_COLORS;
+        if(SpheroProtocol::isAPIv1(model)) {
+            uint8_t buf[4] = {c[0], c[1], c[2], 0};
+            protocol_->transmitCommandV1(CMD_V1_RGB_LED, buf, 4);
+        } else if(SpheroProtocol::isBall(model)) {
+            setLEDs(protocol_, 0x0007, c, 3);
+        } else {
+            uint8_t both[6] = {c[0], c[1], c[2], c[0], c[1], c[2]};   // front and back
+            setLEDs(protocol_, 0x0077, both, 6);
+        }
+    }
+    if(pressed(mgr, SpheroProtocol::INPUT_NAME_LIGHT_LOGIC)) {
+        logicOn_ = !logicOn_;
+        uint8_t v = logicOn_ ? 255 : 0;
+        setLEDs(protocol_, 0x0008, &v, 1);
+    }
+    if(pressed(mgr, SpheroProtocol::INPUT_NAME_LIGHT_HOLO)) {
+        holoOn_ = !holoOn_;
+        uint8_t v = holoOn_ ? 255 : 0;
+        setLEDs(protocol_, 0x0080, &v, 1);
+    }
+    if(pressed(mgr, SpheroProtocol::INPUT_NAME_LIGHT_BACK)) {
+        backOn_ = !backOn_;
+        uint8_t v = backOn_ ? 255 : 0;
+        protocol_->transmitCommandV1(CMD_V1_BACK_LED, &v, 1);
+    }
+}
+
 bool SpheroTransmitter::transmit() {
     const MixManager& mgr = protocol_->mixManager();
     if(protocol_->pairedNodes().size() == 0) return false;
     protocol_->pollAnswers();
+    handleLights(mgr);
     SpheroProtocol::Model model = protocol_->connectedModel();
     if(!SpheroProtocol::isBall(model)) return transmitR2(mgr);
     if(SpheroProtocol::isAPIv1(model)) return transmitBallV1(mgr);
@@ -135,25 +203,32 @@ bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
 
     float speed = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_SPEED));   // [-1, 1]
 
-    // R2-D2 lowers its third leg by itself when it starts driving; R2-Q5 doesn't and falls over. Lower it before
-    // driving (and hold still while it does), raise it when it has stood still for a while.
-    if(protocol_->connectedModel() == SpheroProtocol::MODEL_R2Q5) {
-        float turn = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_TURN_RATE));
-        bool moving = fabs(speed) > 0.05f || fabs(turn) > 0.05f;
+    // The third leg. Stance (a button): each press switches between two and three legs. R2-D2 also lowers it by
+    // itself when it starts driving; R2-Q5 doesn't and falls over, so we lower it before driving and raise it
+    // again after standing still a while -- unless the button lowered it. While the legs move: hold still.
+    {
         unsigned long now = millis();
-        if(moving) lastMovingMs_ = now;
-        if(moving && !threeLegs_) {
-            uint8_t legs = 0x01;
+        auto setStance = [&](bool three) {
+            uint8_t legs = three ? 0x01 : 0x02;
             protocol_->transmitCommand(CMD_232, &legs, 1);
-            threeLegs_ = true;
+            threeLegs_ = three;
             stanceChangeMs_ = now;
-        } else if(!moving && threeLegs_ && now - lastMovingMs_ > TWO_LEGS_AFTER_MS) {
-            uint8_t legs = 0x02;
-            protocol_->transmitCommand(CMD_232, &legs, 1);
-            threeLegs_ = false;
-            stanceChangeMs_ = now;
+        };
+        float stance = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_STANCE));
+        if(stance > 0.5f && lastStance_ <= 0.5f) {
+            setStance(!threeLegs_);
+            manualThreeLegs_ = threeLegs_;
         }
-        if(now - stanceChangeMs_ < STANCE_CHANGE_MS) {   // the legs are moving: don't drive
+        lastStance_ = stance;
+
+        if(protocol_->connectedModel() == SpheroProtocol::MODEL_R2Q5) {
+            float turn = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_TURN_RATE));
+            bool moving = fabs(speed) > 0.05f || fabs(turn) > 0.05f;
+            if(moving) lastMovingMs_ = now;
+            if(moving && !threeLegs_) setStance(true);
+            else if(!moving && threeLegs_ && !manualThreeLegs_ && now - lastMovingMs_ > TWO_LEGS_AFTER_MS) setStance(false);
+        }
+        if(stanceChangeMs_ != 0 && now - stanceChangeMs_ < STANCE_CHANGE_MS) {   // the legs are moving: don't drive
             uint8_t rawBuf[4] = {0, 0, 0, 0};
             protocol_->transmitCommand(CMD_RAW, rawBuf, 4);
             return true;

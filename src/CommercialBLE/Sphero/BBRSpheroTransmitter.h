@@ -7,6 +7,8 @@
 #if BBR_HAS_COMMERCIAL_BLE
 
 #include "BBRTransmitter.h"
+#include <map>
+#include <string>
 #include "BBRSpheroProtocol.h"
 
 namespace bb {
@@ -30,6 +32,9 @@ protected:
     bool transmitR2(const MixManager& mgr);         // R2-D2, R2-Q5
     bool transmitBallV1(const MixManager& mgr);     // BB-8
     bool transmitBallV2(const MixManager& mgr);     // BB-9E
+    //! A button input (by name) went from released to pressed since the last call
+    bool pressed(const MixManager& mgr, const char* input);
+    void handleLights(const MixManager& mgr);
     //! Ball class: speed [-1, 1] and the heading to roll towards, [0, 360), from the mixes
     void ballSpeedHeading(const MixManager& mgr, float& speed, uint16_t& heading);
 
@@ -46,10 +51,15 @@ protected:
     unsigned long lastMs_;   // ball class: last transmit, to integrate the turn rate
     static constexpr float MAX_TURN_RATE = 180.0f;    // ball class: degrees per second at full Turn Rate
 
-    bool threeLegs_;                 // R2-Q5: third leg down (we told it to)
+    std::map<std::string, float> lastButtons_;   // button inputs last time, for pressed()
+    uint8_t colorIndex_;             // the next colour LightColor sets
+    bool logicOn_, holoOn_, backOn_; // light states (as far as we know)
+    bool threeLegs_;                 // R2 class: third leg down (we told it to)
+    bool manualThreeLegs_;           // R2 class: ... by the Stance button (R2-Q5 then doesn't raise it by itself)
+    float lastStance_;               // R2 class: the Stance input last time, for its rising edge
     unsigned long lastMovingMs_;     // R2-Q5: when it last had a speed or turn
-    unsigned long stanceChangeMs_;   // R2-Q5: when we last changed the stance
-    static constexpr unsigned long STANCE_CHANGE_MS = 1500;   // R2-Q5: how long the legs take to move (a guess)
+    unsigned long stanceChangeMs_;   // R2 class: when we last changed the stance
+    static constexpr unsigned long STANCE_CHANGE_MS = 1500;   // R2 class: how long the legs take to move (works on R2-Q5)
     static constexpr unsigned long TWO_LEGS_AFTER_MS = 3000;  // R2-Q5: standing still this long: back on two legs
 };
 }; // rmt

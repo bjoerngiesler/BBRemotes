@@ -178,6 +178,8 @@ private:
     bb::rmt::MProtocol* protocol_ = nullptr;
     bool setupCommercial();
     void setCommercialMixes(const bb::rmt::NodeAddr& addr);
+    //! Sphero: the left D-pad buttons' inputs (stance, lights) and axes
+    static const std::vector<std::pair<const char*, bb::rmt::AxisID>>& spheroButtons();
     bb::rmt::Transmitter* tx_ = nullptr;
     HardwareSerial satLink_;
 };

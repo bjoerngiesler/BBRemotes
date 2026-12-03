@@ -362,7 +362,16 @@ bool Link::setupCommercial() {
     if(!options_.stateFile.empty()) {
         useFileStorage(*p, options_.stateFile);
         p->restore();
-        for(auto& n: p->pairedNodes()) if(p->mixManager(n.addr).numMixes() == 0) setCommercialMixes(n.addr);
+        for(auto& n: p->pairedNodes()) {
+            if(p->mixManager(n.addr).numMixes() == 0) setCommercialMixes(n.addr);
+            else if(sphero) {   // setups from before the stance and light buttons: map them too
+                for(auto& b: spheroButtons()) {
+                    InputID in = p->inputWithName(n.addr, b.first);
+                    if(in != INPUT_INVALID && !p->mixManager(n.addr).mixForInput(in).isValid())
+                        p->mixManager(n.addr).setMix(in, AxisMix(b.second, INTERP_LIN_POSITIVE));
+                }
+            }
+        }
         refreshPairedStatus();
         if(!p->pairedNodes().empty()) p->connect();   // the droid paired last time, if it is on
     }
@@ -381,7 +390,7 @@ bool Link::setupCommercial() {
 
 // The handheld's default mapping for a commercial droid: left stick drives (up/down speed, left/right turn), the
 // right stick turns the dome, A/B/X/Y (and the right stick's click) play sounds / animations; on Droid Depot
-// A/B/X play the three sounds and Y is the accessory
+// A/B/X play the three sounds and Y is the accessory; on Sphero droids the left D-pad switches stance and lights
 void Link::setCommercialMixes(const NodeAddr& addr) {
     const AxisID R = NUM_AXES;   // first axis of the right half
     MixManager& mm = proto_->mixManager(addr);
@@ -400,6 +409,17 @@ void Link::setCommercialMixes(const NodeAddr& addr) {
     const char* emotes[] = {INPUT_NAME_EMOTE_0, INPUT_NAME_EMOTE_1, INPUT_NAME_EMOTE_2, fourth, INPUT_NAME_EMOTE_4};
     const AxisID buttons[] = {AxisID(R + AXIS_BTN1), AxisID(R + AXIS_BTN2), AxisID(R + AXIS_BTN3), AxisID(R + AXIS_BTN4), AxisID(R + AXIS_BTN_JOY)};
     for(int i = 0; i < 5; i++) set(emotes[i], buttons[i], INTERP_LIN_POSITIVE);
+    // Sphero: the left D-pad. Down: R2 stance; right: light colour; left: R2 logic displays; up: R2 holoprojector /
+    // BB-8 back light
+    for(auto& b: spheroButtons()) set(b.first, b.second, INTERP_LIN_POSITIVE);
+}
+
+const std::vector<std::pair<const char*, AxisID>>& Link::spheroButtons() {
+    static const std::vector<std::pair<const char*, AxisID>> B = {
+        {SpheroProtocol::INPUT_NAME_STANCE, AXIS_BTN1}, {SpheroProtocol::INPUT_NAME_LIGHT_COLOR, AXIS_BTN2},
+        {SpheroProtocol::INPUT_NAME_LIGHT_LOGIC, AXIS_BTN3}, {SpheroProtocol::INPUT_NAME_LIGHT_HOLO, AXIS_BTN4},
+        {SpheroProtocol::INPUT_NAME_LIGHT_BACK, AXIS_BTN4}};
+    return B;
 }
 
 void Link::applyInput(const ControlInput& in) {

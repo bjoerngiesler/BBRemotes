@@ -36,8 +36,12 @@ static const uint8_t ESC_EOP = 0x50;
 // In the order of SpheroProtocol::Inputs. The ball class's are the first three of the R2 class's, so the IDs are
 // the same.
 static const std::vector<std::string> inputNamesR2_ = {INPUT_NAME_SPEED, INPUT_NAME_TURN_ANGLE, INPUT_NAME_TURN_RATE, INPUT_NAME_DOME_ANGLE, INPUT_NAME_DOME_RATE, 
-                                                         INPUT_NAME_EMOTE_0, INPUT_NAME_EMOTE_1, INPUT_NAME_EMOTE_2, INPUT_NAME_EMOTE_3, INPUT_NAME_EMOTE_4};
-static const std::vector<std::string> inputNamesBall_ = {INPUT_NAME_SPEED, INPUT_NAME_TURN_ANGLE, INPUT_NAME_TURN_RATE};
+                                                         INPUT_NAME_EMOTE_0, INPUT_NAME_EMOTE_1, INPUT_NAME_EMOTE_2, INPUT_NAME_EMOTE_3, INPUT_NAME_EMOTE_4,
+                                                         SpheroProtocol::INPUT_NAME_STANCE,
+                                                         SpheroProtocol::INPUT_NAME_LIGHT_COLOR, SpheroProtocol::INPUT_NAME_LIGHT_LOGIC,
+                                                         SpheroProtocol::INPUT_NAME_LIGHT_HOLO};
+static const std::vector<std::string> inputNamesBall_ = {INPUT_NAME_SPEED, INPUT_NAME_TURN_ANGLE, INPUT_NAME_TURN_RATE,
+                                                         SpheroProtocol::INPUT_NAME_LIGHT_COLOR, SpheroProtocol::INPUT_NAME_LIGHT_BACK};
 
 SpheroProtocol::SpheroProtocol() {
     seqnum_ = 0;
