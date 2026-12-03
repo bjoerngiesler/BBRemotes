@@ -1,0 +1,48 @@
+// Droid setups: how to reach one droid -- the transport, for a satellite transceiver also its USB port, protocol and
+// channel -- and, in a file of its own, the pairing and (for commercial droids) the mixes. Same idea as the Monaco
+// Remotes' stored protocols (see doc/menu-structure.md). Each setup lives in <settings>/setups/<id>.txt, its
+// pairing in <id>.bin; the id never changes, so renaming a setup only rewrites its .txt.
+#pragma once
+
+#include <string>
+#include <vector>
+
+struct DroidSetup {
+    enum Transport { NETWORK, SATELLITE, BLUETOOTH, DROIDDEPOT, SPHERO };
+    std::string id;            // file name in the setups folder, fixed
+    std::string name;          // shown; unique among the setups
+    int transport = NETWORK;   // NETWORK: Monaco over UDP; SATELLITE: Monaco through a satellite transceiver on USB;
+                               // BLUETOOTH: Monaco over BLE; DROIDDEPOT, SPHERO: those droids over BLE
+    std::string satDevice;     // SATELLITE: the USB serial port
+    std::string satRadio;      // SATELLITE: empty = a SatBridge board (radio as flashed); else a Monaco remote as the
+    int satChannel = 0;        // bridge, switched to this radio ("espnow", "xbee", "ble", "udp") and channel (0: default)
+};
+
+namespace Setups {
+    //! Protocol choices for a satellite transceiver: the radio to switch a Monaco remote to ("" = SatBridge board)
+    extern const char* const SAT_RADIOS[5];
+    extern const char* const SAT_RADIO_NAMES[5];
+
+    //! "Wi-Fi", "Bluetooth", "Satellite, Monaco remote with XBee", ...
+    std::string transportName(const DroidSetup& s);
+    //! A short badge for lists: "Wi-Fi", "BLE", "Sat XBee", "Droid Depot", "Sphero"
+    std::string transportBadge(const DroidSetup& s);
+
+    //! All setups in dir, sorted by name
+    std::vector<DroidSetup> load(const std::string& dir);
+    bool save(const std::string& dir, const DroidSetup& s);
+    //! Removes the setup's files (description and pairing)
+    void remove(const std::string& dir, const std::string& id);
+    std::string pairingFile(const std::string& dir, const std::string& id);
+    //! Copies the pairing (and mixes) of one setup to another; false if there is none yet
+    bool copyPairing(const std::string& dir, const std::string& fromId, const std::string& toId);
+    //! An id no setup in dir uses
+    std::string newId(const std::string& dir);
+    //! base, or base-2, base-3, ... if another setup (not exceptId) has that name already
+    std::string uniqueName(const std::vector<DroidSetup>& setups, const std::string& base, const std::string& exceptId = "");
+
+    //! First start with setups: the per-transport pairing files of older versions (pairing-udp.bin, ...) become
+    //! setups named after their transport; the one for `legacy` (the transport the old settings chose) is created
+    //! even without a pairing file, so its port and bridge choice survive. Returns the id of that one, or "".
+    std::string migrate(const std::string& prefDir, const std::string& dir, const DroidSetup& legacy, bool haveLegacy);
+}

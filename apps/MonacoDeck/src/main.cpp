@@ -173,7 +173,8 @@ static int runConfigTest(Link& link) {
 static std::mutex dialogMutex;      // the file dialog's callback may come from another thread
 static std::string dialogResult;
 
-static void loadPrefs(const std::string& file, AppPrefs& m) {
+// legacy: the transport keys of versions before droid setups (Setups::migrate turns them into a setup)
+static void loadPrefs(const std::string& file, AppPrefs& m, DroidSetup& legacy, bool& haveLegacy) {
     std::ifstream f(file);
     std::string line;
     while(std::getline(f, line)) {
@@ -184,11 +185,15 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
         else if(k == "modelZUp") m.zUp = v == "1";
         else if(k == "modelTurns") m.turns = atoi(v.c_str()) & 3;
         else if(k == "fullscreen") m.fullscreen = v == "1";
-        else if(k == "transport") m.transport = v == "sat" ? AppPrefs::SATBRIDGE : v == "ble" ? AppPrefs::BLUETOOTH : v == "droiddepot" ? AppPrefs::DROIDDEPOT :
-                                                v == "sphero" ? AppPrefs::SPHERO : AppPrefs::NETWORK;
-        else if(k == "satDevice") m.satDevice = v;
-        else if(k == "satRadio") m.satRadio = v;
-        else if(k == "satChannel") m.satChannel = atoi(v.c_str());
+        else if(k == "setup") m.current = v;
+        else if(k == "transport") {
+            legacy.transport = v == "sat" ? DroidSetup::SATELLITE : v == "ble" ? DroidSetup::BLUETOOTH : v == "droiddepot" ? DroidSetup::DROIDDEPOT :
+                               v == "sphero" ? DroidSetup::SPHERO : DroidSetup::NETWORK;
+            haveLegacy = true;
+        }
+        else if(k == "satDevice") legacy.satDevice = v;
+        else if(k == "satRadio") legacy.satRadio = v;
+        else if(k == "satChannel") legacy.satChannel = atoi(v.c_str());
         else if(k == "telemetryRate") m.telemetryRate = atoi(v.c_str());
         else if(k == "driveInMenu") m.driveInMenu = v == "1";
         else {
@@ -205,9 +210,8 @@ static void loadPrefs(const std::string& file, AppPrefs& m) {
 static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
     f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
-      << "\ntransport=" << (m.transport == AppPrefs::SATBRIDGE ? "sat" : m.transport == AppPrefs::BLUETOOTH ? "ble" : m.transport == AppPrefs::DROIDDEPOT ? "droiddepot" :
-                             m.transport == AppPrefs::SPHERO ? "sphero" : "udp") << "\nsatDevice=" << m.satDevice
-      << "\nsatRadio=" << m.satRadio << "\nsatChannel=" << m.satChannel << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
+      << "\nsetup=" << (m.drafting ? m.draftPrevious : m.current)   // a setup being made isn't stored yet
+      << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
     for(int i = 0; i < 2; i++) {
         f << "label.stickTitle" << i << "=" << m.stickTitle[i] << "\nlabel.stickY" << i << "=" << m.stickY[i]
           << "\nlabel.stickX" << i << "=" << m.stickX[i] << "\n";
@@ -726,7 +730,16 @@ int main(int argc, char** argv) {
 #ifdef __APPLE__
     prefs.fullscreen = false;  // the default; a saved choice overrides it
 #endif
-    loadPrefs(prefDir + "settings.txt", prefs);
+    DroidSetup legacy;
+    bool haveLegacy = false;
+    loadPrefs(prefDir + "settings.txt", prefs, legacy, haveLegacy);
+    // Droid setups; the first start of this version makes them from the old per-transport pairing files
+    prefs.setupsDir = prefDir.empty() ? std::string() : prefDir + "setups";
+    if(!prefDir.empty() && !std::filesystem::exists(prefs.setupsDir, ec)) {
+        std::string made = Setups::migrate(prefDir, prefs.setupsDir, legacy, haveLegacy);
+        if(!made.empty()) prefs.current = made;
+    }
+    prefs.setups = Setups::load(prefs.setupsDir);
     if(!opt.model.empty()) prefs.path = opt.model;
     if(opt.fullscreen >= 0) prefs.fullscreen = opt.fullscreen == 1;
     // Borderless full screen at the desktop resolution: covers panels, docks and the title bar
@@ -777,31 +790,58 @@ int main(int argc, char** argv) {
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
 
-    // Transport: as saved in the settings, unless --sat was given. Each transport keeps its own pairing file
-    // (through a SatBridge, droids see the bridge's radio address, not ours).
-    if(!opt.link.satDevice.empty()) { prefs.transport = AppPrefs::SATBRIDGE; prefs.satDevice = opt.link.satDevice; }
-    if(!opt.satRadio.empty()) { prefs.satRadio = opt.satRadio; prefs.satChannel = opt.satChannel; }
-    if(opt.link.ble) prefs.transport = AppPrefs::BLUETOOTH;
-    if(opt.link.commercial == bb::rmt::DROIDDEPOT_BLE) prefs.transport = AppPrefs::DROIDDEPOT;
-    if(opt.link.commercial == bb::rmt::SPHERO_BLE) prefs.transport = AppPrefs::SPHERO;
+    Link link;
+    // Droid setup: as saved, unless a transport option was given: then the first setup with that transport (a new one
+    // if there is none). Each setup keeps its own pairing file (through a satellite transceiver, droids see the
+    // bridge's radio address, not ours).
+    {
+        int want = -1;
+        if(!opt.link.satDevice.empty()) want = DroidSetup::SATELLITE;
+        if(opt.link.ble) want = DroidSetup::BLUETOOTH;
+        if(opt.link.commercial == bb::rmt::DROIDDEPOT_BLE) want = DroidSetup::DROIDDEPOT;
+        if(opt.link.commercial == bb::rmt::SPHERO_BLE) want = DroidSetup::SPHERO;
+        if(want < 0 && !opt.link.udpInterface.empty()) want = DroidSetup::NETWORK;
+        if(want >= 0) {
+            DroidSetup* s = prefs.currentSetup();
+            if(s == nullptr || s->transport != want) {
+                s = nullptr;
+                for(auto& x: prefs.setups) if(x.transport == want) { s = &x; break; }
+            }
+            if(s == nullptr) {
+                DroidSetup n;
+                n.transport = want;
+                n.id = Setups::newId(prefs.setupsDir);
+                n.name = Setups::uniqueName(prefs.setups, want == DroidSetup::SATELLITE ? "Satellite" : Setups::transportName(n));
+                prefs.setups.push_back(n);
+                s = &prefs.setups.back();
+            }
+            if(want == DroidSetup::SATELLITE) {
+                s->satDevice = opt.link.satDevice;
+                if(!opt.satRadio.empty()) { s->satRadio = opt.satRadio; s->satChannel = opt.satChannel; }
+            }
+            if(!prefs.setupsDir.empty()) Setups::save(prefs.setupsDir, *s);
+            prefs.current = s->id;
+        }
+        if(prefs.currentSetup() == nullptr && !prefs.setups.empty()) prefs.current = prefs.setups[0].id;
+        if(!prefDir.empty()) savePrefs(prefDir + "settings.txt", prefs);   // the setup in use, also after a migration
+    }
     auto linkOptions = [&opt, &prefs, &prefDir]() {
         LinkOptions lo = opt.link;
-        bool sat = prefs.transport == AppPrefs::SATBRIDGE, ble = prefs.transport == AppPrefs::BLUETOOTH;
-        lo.satDevice = sat ? prefs.satDevice : "";
-        if(sat && !prefs.satRadio.empty())
-            lo.satCommand = "rss satbridge " + prefs.satRadio + (prefs.satChannel > 0 ? " " + std::to_string(prefs.satChannel) : "");
-        lo.ble = ble;
-        bool dd = prefs.transport == AppPrefs::DROIDDEPOT, sphero = prefs.transport == AppPrefs::SPHERO;
-        lo.commercial = dd ? bb::rmt::DROIDDEPOT_BLE : sphero ? bb::rmt::SPHERO_BLE : bb::rmt::INVALID_PROTOCOL;
+        const DroidSetup& su = *prefs.currentSetup();
+        bool sat = su.transport == DroidSetup::SATELLITE;
+        lo.satDevice = sat ? su.satDevice : "";
+        lo.satCommand = sat && !su.satRadio.empty() ? "rss satbridge " + su.satRadio + (su.satChannel > 0 ? " " + std::to_string(su.satChannel) : "") : "";
+        lo.ble = su.transport == DroidSetup::BLUETOOTH;
+        lo.commercial = su.transport == DroidSetup::DROIDDEPOT ? bb::rmt::DROIDDEPOT_BLE : su.transport == DroidSetup::SPHERO ? bb::rmt::SPHERO_BLE : bb::rmt::INVALID_PROTOCOL;
         if(!prefDir.empty()) lo.bleIdFile = prefDir + "ble-id.bin";
-        bool loopback = !sat && !ble && !dd && !sphero && lo.udpInterface == "127.0.0.1";  // test setups get their own file
-        if(!prefDir.empty()) lo.stateFile = prefDir + (sat ? "pairing-sat.bin" : ble ? "pairing-ble.bin" : dd ? "pairing-droiddepot.bin" :
-                                                       sphero ? "pairing-sphero.bin" : loopback ? "pairing-loopback.bin" : "pairing-udp.bin");
+        bool loopback = su.transport == DroidSetup::NETWORK && lo.udpInterface == "127.0.0.1";  // tests keep their own pairing
+        if(!prefs.setupsDir.empty())
+            lo.stateFile = loopback ? (std::filesystem::path(prefs.setupsDir) / (su.id + "-loopback.bin")).string() : Setups::pairingFile(prefs.setupsDir, su.id);
         return lo;
     };
-    Link link;
+    auto startLink = [&]() { if(prefs.connected && prefs.currentSetup() != nullptr) link.start(linkOptions()); };
     link.setTelemetryRate(prefs.telemetryRate);
-    link.start(linkOptions());
+    startLink();
 
     DroidView droid;
     applyModel(droid, prefs);
@@ -899,8 +939,11 @@ int main(int argc, char** argv) {
         c.ring(40, 48, 16, ui::ACCENT, 3); c.circle(40, 48, 6, ui::ACCENT);
         c.text(68, 31, 30, ui::TEXT, "Monaco Deck");
         const float pillX = fmaxf(236, 68 + c.textWidth(30, "Monaco Deck") + 24);
-        std::string droidLabel = st.paired ? st.pairedName : "No droid";
-        std::string droidSub = !prefs.connected ? "not connected" : st.paired ? "paired" : (st.ready ? "press View to connect" : "starting...");
+        const DroidSetup* setup = prefs.currentSetup();
+        std::string droidLabel = setup == nullptr || setup->name.empty() ? (st.paired ? st.pairedName : "No droid") : setup->name;
+        std::string droidSub = setup == nullptr ? "press View to set one up" : !prefs.connected ? "not connected" :
+                               st.paired ? (st.pairedName == droidLabel ? "paired" : "paired with " + st.pairedName) :
+                               (st.ready ? "not paired - press View" : "starting...");
         float pillW = fmaxf(c.textWidth(26, droidLabel.c_str()), c.textWidth(20, droidSub.c_str())) + 110;
         c.rect(pillX, 12, pillW, 72, IM_COL32(22, 28, 37, 255), 36);
         c.frame(pillX, 12, pillW, 72, ui::TRACK, 36);
@@ -1099,7 +1142,15 @@ int main(int argc, char** argv) {
         }
         if(prefs.changed) {
             prefs.changed = false;
-            if(prefs.linkChanged) { prefs.linkChanged = false; link.stop(); if(prefs.connected) link.start(linkOptions()); }
+            if(prefs.linkChanged) {
+                prefs.linkChanged = false;
+                link.stop();   // saves the pairing: now setups can be copied and deleted
+                if(!prefs.copyPairing.first.empty()) Setups::copyPairing(prefs.setupsDir, prefs.copyPairing.first, prefs.copyPairing.second);
+                prefs.copyPairing = {};
+                for(auto& id: prefs.removeAfterStop) if(!prefs.setupsDir.empty()) Setups::remove(prefs.setupsDir, id);
+                prefs.removeAfterStop.clear();
+                startLink();
+            }
             if(prefs.fullscreen != windowFullscreen) { SDL_SetWindowFullscreen(window, prefs.fullscreen); windowFullscreen = prefs.fullscreen; }
             else {
                 std::string model = prefs.path + (prefs.zUp ? "|z" : "|y") + std::to_string(prefs.turns);

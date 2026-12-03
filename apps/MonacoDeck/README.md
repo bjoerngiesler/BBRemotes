@@ -27,9 +27,11 @@ The models folder is `~/Library/Application Support/Bavarian Builders/MonacoDeck
 ./monaco_deck --windowed            # in a window (default: full screen, except on macOS)
 ```
 
-**Network or SatBridge:** over the network (UDP), the droid must be on the same Wi-Fi as the handheld. A **SatBridge** -- a small ESP32 board (e.g. Seeed XIAO ESP32-S3/C3) running `examples/SatBridge`, plugged into the handheld's USB -- brings ESP-NOW to it instead: the range of the Monaco remotes, no network needed, and it reaches every ESP-NOW droid. Choose in the settings, tab "Connection" (saved). A Monaco remote can be the bridge too (with a Monaco Remotes firmware that has bridge mode): under "Bridge", pick its radio and channel, and the app switches it into bridge mode (`rss satbridge <radio> [<channel>]`) when it connects. **Bluetooth** (Monaco over BLE) is the third choice there, or `--ble`: no network and no extra hardware, but shorter range than ESP-NOW. The pairing is kept per transport, so after a restart the droid is still paired.
+**Network or SatBridge:** over the network (UDP), the droid must be on the same Wi-Fi as the handheld. A **SatBridge** -- a small ESP32 board (e.g. Seeed XIAO ESP32-S3/C3) running `examples/SatBridge`, plugged into the handheld's USB -- brings ESP-NOW to it instead: the range of the Monaco remotes, no network needed, and it reaches every ESP-NOW droid. A Monaco remote can be the bridge too (with a Monaco Remotes firmware that has bridge mode): pick its protocol and channel, and the app switches it into bridge mode (`rss satbridge <radio> [<channel>]`) when it connects. **Bluetooth** (Monaco over BLE, or `--ble`): no network and no extra hardware, but shorter range than ESP-NOW.
 
-Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5); `--model <file>` shows that model (without saving the choice), `--settings connection|mappings|parameters|display` opens the settings window on that tab. `--config-test` (headless, with `--pair`) changes a mapping and some parameters on the droid, checks the read-back and restores them -- `make check` runs it against `monaco_rx`, whose example parameters cover every type.
+**Droid setups:** like the Monaco remotes, the Deck keeps a setup per droid -- how to reach it (Wi-Fi, Bluetooth, a satellite transceiver with its USB port, protocol and channel, Droid Depot, Sphero), the pairing and, for commercial droids, the mappings. Settings, tab "Droids": "New droid..." picks the transport, searches, pairs and names the setup; the list switches between setups, and the setup in use can be renamed, copied, unpaired or deleted. Everything is stored right away, so after a restart the droid is still paired. See `doc/menu-structure.md`. Setups of older versions' transports are made from their pairing files on the first start.
+
+Other options: `--if <ip>` picks the UDP interface, `--name <node name>` sets the name the droid sees (default "Handheld"). `--headless --pair <droid> --seconds <n>` runs without a window and sends a test signal (for scripts and tests). In window mode, `--pair <droid>` pairs at start, `--demo` drives the sticks with a test signal instead of the gamepad, and `--screenshot <file.bmp>` saves the window after `--screenshot-after` seconds (default 5); `--model <file>` shows that model (without saving the choice), `--settings droids|mappings|parameters|telemetry|display` opens the settings window on that tab. `--config-test` (headless, with `--pair`) changes a mapping and some parameters on the droid, checks the read-back and restores them -- `make check` runs it against `monaco_rx`, whose example parameters cover every type.
 
 ## On a handheld with Bazzite
 
@@ -56,7 +58,7 @@ exec distrobox enter bbr -- "$HOME/BBRemotes/apps/MonacoDeck/monaco_deck"
 
 Then in Steam (Desktop Mode): Games > Add a Non-Steam Game > Browse > the script. In Game Mode, set its controller layout to plain "Gamepad" so Steam Input doesn't turn a stick into a mouse. If "Search for droids" finds nothing on the LAN, check the firewall (`sudo firewall-cmd --list-all`): the transmitter uses UDP port 7701 (multicast group 239.255.66.82) and ports from 7711 up.
 
-SatBridge on Bazzite: the USB serial port (`/dev/ttyACM0`, listed by its name from `/dev/serial/by-id/`) belongs to the group `dialout`. If the Connection tab says it can't open the port, add yourself to that group -- on Bazzite (Fedora Atomic) the group must be copied into `/etc/group` first -- then log out and in:
+SatBridge on Bazzite: the USB serial port (`/dev/ttyACM0`, listed by its name from `/dev/serial/by-id/`) belongs to the group `dialout`. If the Droids tab says it can't open the port, add yourself to that group -- on Bazzite (Fedora Atomic) the group must be copied into `/etc/group` first -- then log out and in:
 
 ```
 grep -E '^dialout:' /usr/lib/group | sudo tee -a /etc/group
@@ -81,7 +83,7 @@ The orientation comes from the gamepad's motion sensors (Steam Deck; ROG Ally wh
 
 **View/Back** (or `C`, or clicking the droid name) opens the settings window:
 
-- **Connection:** network, Bluetooth or SatBridge (with the USB port and, for a Monaco remote as the bridge, its radio and channel), search for droids, pair, unpair. The app connects at start; to change the transport, port, bridge or channel, press Disconnect first (the choice is locked while connected), then Connect.
+- **Droids:** the droid setups (see above): the one in use (pair, unpair, rename, copy, disconnect; for a satellite transceiver also its port and channel), all setups to switch between, "New droid..." and delete. The app connects with the setup in use at start.
 - **Mappings:** the droid's inputs and the receiver-side mix that feeds each one -- axis, 5-point curve (presets or per point), optional second axis added or multiplied. The plot shows where the controls are right now, computed exactly as when sending. "Apply to droid" sends the mix and reads it back to confirm.
 - **Display:** full screen on/off (also F11 or Alt+Enter; saved), and which 3D model the stage shows (see above).
 
@@ -99,7 +101,7 @@ While it is open, the gamepad steers the menu and the droid gets neutral values.
 ```
 cd ../../examples/MonacoHostTools && make
 ./monaco_rx MyDroid                            # terminal 1: a receiver on this computer
-../../apps/MonacoDeck/monaco_deck --loopback   # terminal 2: View/C -> Connection -> search -> pair MyDroid
+../../apps/MonacoDeck/monaco_deck --loopback   # terminal 2: View/C -> Droids -> search -> pair MyDroid
 ```
 
 Or watch it in the remote viewer: `./monaco_simbridge --loopback`, open `viewer.html`, and pair the transmitter (`--loopback`) with "SimBridge" -- it shows up as the left remote.

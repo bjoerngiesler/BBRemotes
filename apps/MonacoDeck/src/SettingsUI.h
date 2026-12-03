@@ -1,23 +1,35 @@
-// The settings window: connection (search, pair, unpair), the droid's input mappings (receiver-side mixes)
-// and its parameters. Opened with View/Back; the droid keeps getting the live input (touch/mouse operate the
+// The settings window: the droid setups (new droid, switch, copy, rename, delete; search, pair, unpair), the droid's
+// input mappings (receiver-side mixes), its parameters and telemetry, and the display. Opened with View/Back; the droid keeps getting the live input (touch/mouse operate the
 // window), or -- with "keep driving" off -- the gamepad navigates it and the droid gets neutral values
 // while it is open.
 #pragma once
 
 #include "Link.h"
+#include "Setups.h"
 #include "imgui.h"
 #include <string>
+#include <utility>
+#include <vector>
 
-//! Settings saved between runs: how to reach droids, display mode and which 3D model the stage shows. The settings
-//! window edits them and sets `changed` (main then applies and saves them; `linkChanged`: restarts the link with
-//! the new transport) or `openDialog` (main shows the file dialog).
+//! Settings saved between runs: the droid setups and which one is in use, display mode and which 3D model the stage
+//! shows. The settings window edits them and sets `changed` (main then applies and saves them; `linkChanged`: restarts
+//! the link with the current setup) or `openDialog` (main shows the file dialog).
 struct AppPrefs {
-    enum Transport { NETWORK, SATBRIDGE, BLUETOOTH, DROIDDEPOT, SPHERO };
-    int transport = NETWORK;   // NETWORK: UDP; SATBRIDGE: through a SatBridge on satDevice; BLUETOOTH: Monaco over BLE;
-                               // DROIDDEPOT, SPHERO: those droids over BLE
-    std::string satDevice;
-    std::string satRadio;      // empty: a SatBridge board (radio as flashed); else a Monaco remote as the bridge, with
-    int satChannel = 0;        // this radio ("espnow", "xbee", "ble", "udp") and channel (0: its default)
+    std::string setupsDir;     // where the setups are stored (Setups.h)
+    std::vector<DroidSetup> setups;
+    std::string current;       // id of the setup in use; empty: none (no link runs)
+    DroidSetup draft;          // "New droid": the setup being made -- in use while searching and pairing, stored
+    bool drafting = false;     // once it is named
+    std::string draftPrevious; // the setup in use before the draft: back to it if the draft is dropped; saved instead
+    std::vector<std::string> removeAfterStop;   // setups whose files main deletes once the link has stopped
+    std::pair<std::string, std::string> copyPairing;   // Copy: main copies the pairing file (from, to ids) once the
+                                                       // link has stopped and saved it
+    //! The setup in use (the draft while one is made), nullptr if none
+    DroidSetup* currentSetup() {
+        if(drafting && current == draft.id) return &draft;
+        for(auto& s: setups) if(s.id == current) return &s;
+        return nullptr;
+    }
     int telemetryRate = 25;    // extended telemetry stream from the droid, frames per second (0 = off); saved
     bool driveInMenu = true;   // the droid keeps getting the live input while the settings window is open (the
                                // gamepad then doesn't navigate it: touch or mouse); saved
@@ -38,7 +50,7 @@ struct AppPrefs {
 
 namespace SettingsUI {
     //! Draws the window while *open. `live` is the current gamepad input (for the mapping preview, not sent).
-    //! Selects a tab ("connection", "mappings", "parameters") the next time the window is drawn.
+    //! Selects a tab ("droids", "mappings", "parameters", "telemetry", "display") the next time the window is drawn.
     void selectTab(const std::string& name);
     void draw(bool* open, Link& link, const LinkStatus& st, const ControlInput& live, ImFont* font, float scale,
               AppPrefs& prefs);

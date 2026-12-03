@@ -139,87 +139,6 @@ ImGuiTabItemFlags tabFlags(const char* name) {
     return ImGuiTabItemFlags_SetSelected;
 }
 
-// How to reach droids: over the network (UDP), through a SatBridge -- a small ESP32 board on USB that brings
-// ESP-NOW (or XBee) to the handheld, with the range of the Monaco remotes -- or over Bluetooth LE.
-void transportChoice(const LinkStatus& st, AppPrefs& prefs, float scale) {
-    static std::vector<std::string> ports;
-    static bool scanned = false;
-    if(!scanned) { ports = Link::serialPorts(); scanned = true; }
-
-    // Changes only while disconnected: they are saved right away and take effect with Connect. While connected, the
-    // choice is locked, so a half-typed channel or a newly picked port doesn't restart the link (and the bridge).
-    bool locked = prefs.connected;
-    static int uiTransport = -1;     // what the radio buttons show; a SatBridge is applied once a device is known
-    if(uiTransport < 0 || locked) uiTransport = prefs.transport;
-    std::string device = prefs.satDevice;
-    ImGui::BeginDisabled(locked);
-    if(ImGui::RadioButton("Network (Wi-Fi)", uiTransport == AppPrefs::NETWORK)) uiTransport = AppPrefs::NETWORK;
-    ImGui::SameLine();
-    bool bt = uiTransport == AppPrefs::BLUETOOTH || uiTransport == AppPrefs::DROIDDEPOT || uiTransport == AppPrefs::SPHERO;
-    if(ImGui::RadioButton("Bluetooth", bt)) { if(!bt) uiTransport = AppPrefs::BLUETOOTH; }
-    ImGui::SameLine();
-    if(ImGui::RadioButton("SatBridge (USB radio)", uiTransport == AppPrefs::SATBRIDGE)) { uiTransport = AppPrefs::SATBRIDGE; ports = Link::serialPorts(); }
-    bool useSat = uiTransport == AppPrefs::SATBRIDGE;
-    if(uiTransport == AppPrefs::BLUETOOTH || uiTransport == AppPrefs::DROIDDEPOT || uiTransport == AppPrefs::SPHERO) {
-        // which kind of droid: Monaco, or a commercial one (its own protocol, mappings fixed here, no parameters)
-        static const int kinds[] = {AppPrefs::BLUETOOTH, AppPrefs::DROIDDEPOT, AppPrefs::SPHERO};
-        static const char* kindNames[] = {"Monaco droid", "Droid Depot droid", "Sphero R2-D2"};
-        int sel = 0;
-        for(int i = 0; i < 3; i++) if(uiTransport == kinds[i]) sel = i;
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
-        if(ImGui::Combo("Droid", &sel, kindNames, 3)) uiTransport = kinds[sel];
-        if(sel != 0) ImGui::TextColored(MUTED, "Left stick drives, right stick turns the dome, A/B/X/Y: sounds. Linux only so far.");
-    }
-    if(useSat) {
-        if(device.empty() && !ports.empty()) device = ports[0];
-        auto label = [](const std::string& p) { size_t s = p.rfind('/'); return s == std::string::npos ? p : p.substr(s + 1); };
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 110 * scale);
-        if(ImGui::BeginCombo("##port", device.empty() ? "No USB serial device found" : label(device).c_str())) {
-            for(auto& p: ports) if(ImGui::Selectable(label(p).c_str(), p == device)) device = p;
-            ImGui::EndCombo();
-        }
-        ImGui::SameLine();
-        if(ImGui::Button("Refresh")) ports = Link::serialPorts();
-        // What the bridge is: a SatBridge board (radio as flashed), or a Monaco remote that we switch into bridge
-        // mode with the radio and channel to use
-        static const char* radios[] = {"", "espnow", "xbee", "ble", "udp"};
-        static const char* radioNames[] = {"SatBridge board", "Monaco remote, ESP-NOW", "Monaco remote, XBee",
-                                           "Monaco remote, Bluetooth LE", "Monaco remote, UDP"};
-        int sel = 0;
-        for(int i = 0; i < 5; i++) if(prefs.satRadio == radios[i]) sel = i;
-        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.45f);
-        if(ImGui::Combo("Bridge", &sel, radioNames, 5)) {
-            prefs.satRadio = radios[sel];
-            prefs.changed = true;
-        }
-        if(sel != 0) {
-            ImGui::SameLine();
-            int ch = prefs.satChannel;
-            ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.5f);
-            ImGui::InputInt("Channel", &ch);
-            if(ch < 0) ch = 0;
-            if(ch != prefs.satChannel) prefs.satChannel = ch;
-            if(ImGui::IsItemDeactivatedAfterEdit()) prefs.changed = true;
-            ImGui::TextColored(MUTED, "0: the radio's default channel");
-        }
-    }
-    if((uiTransport != prefs.transport || (useSat && device != prefs.satDevice)) && (!useSat || !device.empty())) {
-        prefs.transport = uiTransport;
-        prefs.satDevice = device;
-        prefs.changed = true;
-    }
-    ImGui::EndDisabled();
-
-    bool canConnect = uiTransport == prefs.transport && (!useSat || !prefs.satDevice.empty());
-    ImGui::BeginDisabled(!locked && !canConnect);
-    if(ImGui::Button(locked ? "Disconnect" : "Connect")) {
-        prefs.connected = !locked;
-        prefs.linkChanged = prefs.changed = true;
-    }
-    ImGui::EndDisabled();
-    if(!locked) { ImGui::SameLine(); ImGui::AlignTextToFramePadding(); ImGui::TextColored(MUTED, "Change the settings above, then connect."); }
-}
-
 // The droid's model, its base telemetry, and the extended telemetry stream with all channels
 // Drive while tuning: the live input keeps going to the droid while this window is open
 void driveInMenuToggle(AppPrefs& prefs) {
@@ -229,7 +148,7 @@ void driveInMenuToggle(AppPrefs& prefs) {
 
 void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     driveInMenuToggle(prefs);
-    if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Connection)."); return; }
+    if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Droids)."); return; }
     if(ImGui::BeginTable("model", 2, ImGuiTableFlags_SizingFixedFit)) {
         auto row = [](const char* k, const std::string& v) {
             ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextColored(MUTED, "%s", k);
@@ -260,7 +179,7 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
         snprintf(lab, sizeof lab, rates[i] ? "%d Hz" : "Off", rates[i]);
         if(ImGui::RadioButton(lab, prefs.telemetryRate == rates[i])) { prefs.telemetryRate = rates[i]; prefs.changed = true; link.setTelemetryRate(rates[i]); }
     }
-    if(prefs.telemetryRate > 0 && prefs.transport == AppPrefs::SATBRIDGE && prefs.satRadio == "xbee")
+    if(prefs.telemetryRate > 0 && prefs.currentSetup() && prefs.currentSetup()->transport == DroidSetup::SATELLITE && prefs.currentSetup()->satRadio == "xbee")
     {
         ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.3f, 1));
         ImGui::TextWrapped("%s", "Over XBee the stream competes with the control packets: expect a low frame rate, maybe stuttering control.");
@@ -301,35 +220,336 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
     ImGui::EndChild();
 }
 
-void connectionTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
-    transportChoice(st, prefs, scale);
-    ImGui::TextColored(MUTED, "%s", st.transport.c_str());
-    if(!st.error.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "%s", st.error.c_str());
-    if(!prefs.connected) return;     // pairing and search need the link
-    ImGui::Separator();
-    if(st.paired) {
-        ImGui::AlignTextToFramePadding();
-        ImGui::Text("Paired with %s", st.pairedName.c_str());
-        ImGui::SameLine();
-        if(ImGui::Button("Unpair")) link.requestUnpairAll();
-    } else {
-        ImGui::TextColored(MUTED, "Not paired with a droid yet.");
+// ---- Droids tab: the droid setups (Setups.h), as in the Monaco Remotes' menu (doc/menu-structure.md) ----
+
+// LIST is the tab's normal view: the setup in use, then all setups. The other steps are "New droid" (transport,
+// satellite options, search and pair, name), naming a copy, renaming, and confirming a delete.
+enum DroidStep { LIST, NEW_TRANSPORT, NEW_SATELLITE, NEW_SEARCH, NAME, CONFIRM_DELETE };
+struct DroidsUI {
+    DroidStep step = LIST;
+    enum NameFor { NAME_NEW, NAME_COPY, NAME_RENAME } nameFor = NAME_NEW;
+    char name[64] = "";
+    bool focusName = false;
+    DroidSetup sat;              // satellite options being chosen for a new droid
+    bool searched = false, pairRequested = false;
+    std::string deleteId;
+    std::vector<std::string> ports;
+    bool portsScanned = false;
+};
+DroidsUI D;
+
+std::string portLabel(const std::string& p) {
+    size_t s = p.rfind('/');
+    return s == std::string::npos ? p : p.substr(s + 1);
+}
+
+// The link runs the given setup from the next frame on (main restarts it); "" stops it
+void useSetup(AppPrefs& prefs, const std::string& id) {
+    prefs.current = id;
+    prefs.connected = !id.empty();
+    prefs.linkChanged = prefs.changed = true;
+}
+
+// Drop the setup being made (not stored yet) and go back to the one in use before
+void dropDraft(AppPrefs& prefs) {
+    if(!prefs.drafting) return;
+    prefs.removeAfterStop.push_back(prefs.draft.id);   // its pairing file, once the link has let go of it
+    prefs.drafting = false;
+    useSetup(prefs, prefs.draftPrevious);
+}
+
+// "New droid" with this transport: the link switches to a fresh setup and searches
+void startDraft(AppPrefs& prefs, const DroidSetup& s) {
+    if(!prefs.drafting) prefs.draftPrevious = prefs.current;
+    prefs.draft = s;
+    prefs.draft.id = Setups::newId(prefs.setupsDir);
+    prefs.draft.name.clear();
+    prefs.drafting = true;
+    useSetup(prefs, prefs.draft.id);
+    D.searched = D.pairRequested = false;
+    D.step = NEW_SEARCH;
+}
+
+void askName(DroidsUI::NameFor what, const std::string& initial) {
+    D.nameFor = what;
+    snprintf(D.name, sizeof D.name, "%s", initial.c_str());
+    D.focusName = true;
+    D.step = NAME;
+}
+
+void sortSetups(AppPrefs& prefs) {
+    std::sort(prefs.setups.begin(), prefs.setups.end(), [](const DroidSetup& a, const DroidSetup& b) { return a.name < b.name; });
+}
+
+void finishName(AppPrefs& prefs) {
+    std::string wanted = D.name;
+    DroidSetup* cur = prefs.currentSetup();
+    if(D.nameFor == DroidsUI::NAME_NEW && prefs.drafting) {
+        // the link already runs this setup and has stored its pairing: only the description is new
+        prefs.draft.name = Setups::uniqueName(prefs.setups, wanted);
+        Setups::save(prefs.setupsDir, prefs.draft);
+        prefs.setups.push_back(prefs.draft);
+        prefs.drafting = false;
+        prefs.changed = true;
+    } else if(D.nameFor == DroidsUI::NAME_COPY && cur != nullptr) {
+        // the copy becomes the setup in use; its pairing is copied once the link has stopped and saved (main)
+        DroidSetup copy = *cur;
+        copy.id = Setups::newId(prefs.setupsDir);
+        copy.name = Setups::uniqueName(prefs.setups, wanted);
+        Setups::save(prefs.setupsDir, copy);
+        prefs.copyPairing = {cur->id, copy.id};
+        prefs.setups.push_back(copy);
+        useSetup(prefs, copy.id);
+    } else if(D.nameFor == DroidsUI::NAME_RENAME && cur != nullptr) {
+        cur->name = Setups::uniqueName(prefs.setups, wanted, cur->id);
+        Setups::save(prefs.setupsDir, *cur);
     }
-    ImGui::Separator();
-    if(st.busy) { ImGui::Text("%s", st.busyText.c_str()); return; }
-    if(ImGui::Button("Search for droids")) link.requestDiscovery();
+    sortSetups(prefs);
+    D.step = LIST;
+}
+
+// The droids found by the last search, each with a Pair button
+void searchList(Link& link, const LinkStatus& st, const char* searchLabel) {
+    if(st.busy) { ImGui::TextColored(MUTED, "%s", st.busyText.c_str()); return; }
+    ImGui::BeginDisabled(!st.ready);
+    if(ImGui::Button(searchLabel)) { link.requestDiscovery(); D.searched = true; }
+    ImGui::EndDisabled();
     for(size_t i = 0; i < st.discovered.size(); i++) {
         ImGui::PushID((int)i);
         ImGui::AlignTextToFramePadding();
         ImGui::Text("%s", st.discovered[i].name.c_str());
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Pair").x - 2 * ImGui::GetStyle().FramePadding.x);
-        if(ImGui::Button("Pair")) link.requestPairing(st.discovered[i]);
+        if(ImGui::Button("Pair")) { link.requestPairing(st.discovered[i]); D.pairRequested = true; }
         ImGui::PopID();
+    }
+    if(D.searched && st.discovered.empty()) ImGui::TextColored(MUTED, "No droids found.");
+}
+
+void linkStateLines(const LinkStatus& st) {
+    ImGui::TextColored(MUTED, "%s", st.transport.c_str());
+    if(!st.error.empty()) {
+        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.45f, 0.4f, 1));
+        ImGui::TextWrapped("%s", st.error.c_str());
+        ImGui::PopStyleColor();
     }
 }
 
+// USB port of a satellite transceiver: a combo with the serial devices, and Refresh. True if *device changed.
+bool portChoice(std::string& device, float scale) {
+    if(!D.portsScanned) { D.ports = Link::serialPorts(); D.portsScanned = true; }
+    bool changed = false;
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 160 * scale);
+    std::string shown = device.empty() ? (D.ports.empty() ? "No USB serial device found" : "Choose the USB port") : portLabel(device);
+    if(ImGui::BeginCombo("##port", shown.c_str())) {
+        for(auto& p: D.ports) if(ImGui::Selectable(portLabel(p).c_str(), p == device)) { device = p; changed = true; }
+        ImGui::EndCombo();
+    }
+    ImGui::SameLine();
+    if(ImGui::Button("Refresh")) D.ports = Link::serialPorts();
+    return changed;
+}
+
+// Channel of a Monaco remote as the bridge (0: the radio's default). True when an edit is finished.
+bool channelInput(int& channel) {
+    ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.5f);
+    ImGui::InputInt("Channel", &channel);
+    if(channel < 0) channel = 0;
+    bool done = ImGui::IsItemDeactivatedAfterEdit();
+    ImGui::SameLine();
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(MUTED, "0: the radio's default");
+    return done;
+}
+
+void droidsList(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
+    DroidSetup* cur = prefs.currentSetup();
+    if(cur == nullptr) {
+        ImGui::TextColored(MUTED, "No droid set up yet.");
+        if(ImGui::Button("New droid...")) D.step = NEW_TRANSPORT;
+        return;
+    }
+    // the setup in use
+    ImGui::PushStyleColor(ImGuiCol_Text, ACCENT);
+    ImGui::Text("%s", cur->name.c_str());
+    ImGui::PopStyleColor();
+    if(Setups::transportName(*cur) != cur->name) { ImGui::SameLine(); ImGui::TextColored(MUTED, "%s", Setups::transportName(*cur).c_str()); }
+    linkStateLines(st);
+    if(cur->transport == DroidSetup::SATELLITE) {
+        // the port may come up under another name, the remote's channel may change: both apply with a reconnect
+        if(portChoice(cur->satDevice, scale)) { Setups::save(prefs.setupsDir, *cur); useSetup(prefs, cur->id); }
+        if(!cur->satRadio.empty() && channelInput(cur->satChannel)) { Setups::save(prefs.setupsDir, *cur); useSetup(prefs, cur->id); }
+    }
+    if(prefs.connected) {
+        if(st.paired) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("Paired with %s", st.pairedName.c_str());
+            ImGui::SameLine();
+            if(ImGui::Button("Unpair")) link.requestUnpairAll();
+        } else {
+            ImGui::TextColored(MUTED, "Not paired.");
+            searchList(link, st, "Search for droids");
+        }
+    }
+    if(ImGui::Button(prefs.connected ? "Disconnect" : "Connect")) { prefs.connected = !prefs.connected; prefs.linkChanged = prefs.changed = true; }
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Disconnected, the Deck lets go of the radio (e.g. the USB port).");
+    ImGui::SameLine();
+    if(ImGui::Button("Rename...")) askName(DroidsUI::NAME_RENAME, cur->name);
+    ImGui::SameLine();
+    if(ImGui::Button("Copy...")) askName(DroidsUI::NAME_COPY, Setups::uniqueName(prefs.setups, cur->name));
+    if(ImGui::IsItemHovered()) ImGui::SetTooltip("A second setup for the same droid, e.g. with other mappings.\nThe copy is used from then on.");
+
+    // all setups: select one to use it
+    ImGui::SeparatorText("Droids");
+    if(ImGui::Button("New droid...")) D.step = NEW_TRANSPORT;
+    if(ImGui::BeginTable("setups", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 3);
+        ImGui::TableSetupColumn("transport", ImGuiTableColumnFlags_WidthStretch, 1.5f);
+        ImGui::TableSetupColumn("delete", ImGuiTableColumnFlags_WidthFixed);
+        for(auto& s: prefs.setups) {
+            ImGui::PushID(s.id.c_str());
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            bool isCur = s.id == prefs.current;
+            if(isCur) ImGui::PushStyleColor(ImGuiCol_Text, ACCENT);
+            ImGui::AlignTextToFramePadding();
+            if(ImGui::Selectable(s.name.c_str(), isCur, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap) && !isCur) {
+                std::string id = s.id;
+                ImGui::PopID();
+                ImGui::EndTable();
+                useSetup(prefs, id);
+                return;   // the list may not be touched any more this frame
+            }
+            if(isCur) ImGui::PopStyleColor();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextColored(MUTED, "%s", Setups::transportBadge(s).c_str());
+            ImGui::TableNextColumn();
+            if(ImGui::SmallButton("Delete")) { D.deleteId = s.id; D.step = CONFIRM_DELETE; }
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+}
+
+void newTransport(AppPrefs& prefs, float scale) {
+    ImGui::Text("New droid: how does the Deck reach it?");
+    struct Choice { int transport; const char* label; const char* note; };
+    static const Choice CHOICES[] = {
+        {DroidSetup::NETWORK, "Wi-Fi", "a Monaco droid on the same network"},
+        {DroidSetup::BLUETOOTH, "Bluetooth", "a Monaco droid over Bluetooth LE"},
+        {DroidSetup::SATELLITE, "Satellite transceiver...", "ESP-NOW, XBee, ... through a USB radio"},
+        {DroidSetup::DROIDDEPOT, "Droid Depot", "over Bluetooth LE (Linux only so far)"},
+        {DroidSetup::SPHERO, "Sphero R2-D2", "over Bluetooth LE (Linux only so far)"},
+    };
+    const float w = ImGui::GetContentRegionAvail().x * 0.4f;
+    for(auto& c: CHOICES) {
+        if(ImGui::Button(c.label, ImVec2(w, 0))) {
+            if(c.transport == DroidSetup::SATELLITE) {
+                D.sat = DroidSetup();
+                D.sat.transport = DroidSetup::SATELLITE;
+                D.ports = Link::serialPorts();
+                D.portsScanned = true;
+                if(!D.ports.empty()) D.sat.satDevice = D.ports[0];
+                D.step = NEW_SATELLITE;
+            } else {
+                DroidSetup s;
+                s.transport = c.transport;
+                startDraft(prefs, s);
+            }
+        }
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(MUTED, "%s", c.note);
+    }
+    if(ImGui::Button("Cancel")) D.step = LIST;
+}
+
+void newSatellite(AppPrefs& prefs, float scale) {
+    ImGui::Text("New droid through a satellite transceiver");
+    ImGui::TextColored(MUTED, "USB port");
+    portChoice(D.sat.satDevice, scale);
+    ImGui::TextColored(MUTED, "Protocol");
+    int sel = 0;
+    for(int i = 0; i < 5; i++) if(D.sat.satRadio == Setups::SAT_RADIOS[i]) sel = i;
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 160 * scale);
+    if(ImGui::Combo("##protocol", &sel, Setups::SAT_RADIO_NAMES, 5)) D.sat.satRadio = Setups::SAT_RADIOS[sel];
+    if(!D.sat.satRadio.empty()) channelInput(D.sat.satChannel);
+    else ImGui::TextColored(MUTED, "A SatBridge board uses the radio it was flashed with.");
+    if(ImGui::Button("Back")) D.step = NEW_TRANSPORT;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(D.sat.satDevice.empty());
+    if(ImGui::Button("Search for droids")) startDraft(prefs, D.sat);
+    ImGui::EndDisabled();
+}
+
+void newSearch(Link& link, const LinkStatus& st, AppPrefs& prefs) {
+    if(!prefs.drafting) { D.step = LIST; return; }
+    // paired: name the new setup (default: the droid's name)
+    if(D.pairRequested && st.paired && !st.pairedName.empty()) {
+        askName(DroidsUI::NAME_NEW, Setups::uniqueName(prefs.setups, st.pairedName));
+        return;
+    }
+    ImGui::Text("New droid: %s", Setups::transportName(prefs.draft).c_str());
+    linkStateLines(st);
+    if(st.ready && !st.busy && !D.searched) { link.requestDiscovery(); D.searched = true; }
+    searchList(link, st, "Search again");
+    if(ImGui::Button("Back")) {
+        dropDraft(prefs);
+        D.step = prefs.draft.transport == DroidSetup::SATELLITE ? NEW_SATELLITE : NEW_TRANSPORT;
+    }
+}
+
+void nameStep(AppPrefs& prefs) {
+    static const char* titles[] = {"Name for the new droid", "Name for the copy", "New name"};
+    ImGui::Text("%s", titles[D.nameFor]);
+    if(D.focusName) { ImGui::SetKeyboardFocusHere(); D.focusName = false; }
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+    bool enter = ImGui::InputText("##name", D.name, sizeof D.name, ImGuiInputTextFlags_EnterReturnsTrue);
+    bool ok = D.name[0] != 0;
+    ImGui::BeginDisabled(!ok);
+    if(ImGui::Button("OK") || (enter && ok)) finishName(prefs);
+    ImGui::EndDisabled();
+    if(D.nameFor != DroidsUI::NAME_NEW) {   // a new droid is paired already: it gets a name in any case
+        ImGui::SameLine();
+        if(ImGui::Button("Cancel")) D.step = LIST;
+    }
+}
+
+void confirmDelete(AppPrefs& prefs) {
+    auto it = std::find_if(prefs.setups.begin(), prefs.setups.end(), [](const DroidSetup& s) { return s.id == D.deleteId; });
+    if(it == prefs.setups.end()) { D.step = LIST; return; }
+    ImGui::Text("Delete \"%s\"?", it->name.c_str());
+    ImGui::TextColored(MUTED, "Its pairing and the mappings kept on the Deck are lost.");
+    if(ImGui::Button("Delete")) {
+        std::string id = it->id;
+        bool wasCurrent = id == prefs.current;
+        prefs.setups.erase(it);
+        if(wasCurrent) {
+            // switch to another setup (or none); the files go once the link has let go of them
+            prefs.removeAfterStop.push_back(id);
+            useSetup(prefs, prefs.setups.empty() ? "" : prefs.setups[0].id);
+        } else Setups::remove(prefs.setupsDir, id);
+        prefs.changed = true;
+        D.step = LIST;
+    }
+    ImGui::SameLine();
+    if(ImGui::Button("Cancel")) D.step = LIST;
+}
+
+void droidsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
+    // a draft only lives in the search and name steps
+    if(prefs.drafting && D.step != NEW_SEARCH && D.step != NAME) dropDraft(prefs);
+    switch(D.step) {
+    case LIST: droidsList(link, st, scale, prefs); break;
+    case NEW_TRANSPORT: newTransport(prefs, scale); break;
+    case NEW_SATELLITE: newSatellite(prefs, scale); break;
+    case NEW_SEARCH: newSearch(link, st, prefs); break;
+    case NAME: nameStep(prefs); break;
+    case CONFIRM_DELETE: confirmDelete(prefs); break;
+    }
+}
 void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, float scale) {
-    if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Connection)."); return; }
+    if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Droids)."); return; }
     if(!st.inputsLoaded) {
         if(!S.requestedInputs && !st.busy) { link.requestInputs(); S.requestedInputs = true; }
         ImGui::Text("%s", st.busy ? st.busyText.c_str() : "Reading the droid's inputs...");
@@ -413,7 +633,7 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
 
 void parametersTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     driveInMenuToggle(prefs);
-    if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Connection)."); return; }
+    if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Droids)."); return; }
     if(!st.paramsLoaded) {
         if(!S.requestedParams && !st.busy) { link.requestParameters(); S.requestedParams = true; }
         ImGui::Text("%s", st.busy ? st.busyText.c_str() : "Reading the droid's parameters...");
@@ -595,7 +815,7 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
 
 } // namespace
 
-void SettingsUI::selectTab(const std::string& name) { pendingTab = name == "model" ? "display" : name; }
+void SettingsUI::selectTab(const std::string& name) { pendingTab = name == "model" ? "display" : name == "connection" ? "droids" : name; }
 
 void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const ControlInput& live, ImFont* font, float scale,
                       AppPrefs& prefs) {
@@ -632,7 +852,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
     scale = u;
     ImGui::Begin("Settings", open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
     if(ImGui::BeginTabBar("tabs")) {
-        if(ImGui::BeginTabItem("Connection", nullptr, tabFlags("connection"))) { connectionTab(link, st, scale, prefs); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Droids", nullptr, tabFlags("droids"))) { droidsTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Telemetry", nullptr, tabFlags("telemetry"))) { telemetryTab(link, st, scale, prefs); ImGui::EndTabItem(); }
