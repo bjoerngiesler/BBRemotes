@@ -1,0 +1,10 @@
+{
+  "folders": [
+    { "path": "." },
+    { "path": "apps/MonacoRemotes", "name": "Monaco Remotes" },
+    { "path": "examples/MCSReceiver", "name": "MCS Receiver" }
+  ],
+  "settings": {
+    "platformio-ide.activateProjectOnTextEditorChange": true
+  }
+}

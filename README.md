@@ -210,9 +210,11 @@ Pair it from a Monaco remote or from Monaco Deck, and drive. The full example is
 
 ## Free and Open Source
 
-BBRemotes is **Free and Open Source Software**, released under the **TODO: license** license. The library, the
-remote firmware, Monaco Deck and the simulator are all here: use them, study them, change them, and build your
-own remotes and droids on them. Improvements and new droids are very welcome as pull requests.
+BBRemotes is **Free and Open Source Software**, released under the [Apache License 2.0](LICENSE). The library,
+the remote firmware, Monaco Deck and the simulator are all here: use them, study them, change them, and build your
+own remotes and droids on them, also in your own products, open or closed. The one thing we ask in return, and
+the license requires: keep the attribution in the [NOTICE](NOTICE) file with what you pass on. Improvements and
+new droids are very welcome as pull requests, under the same license.
 
 ## Community and status
 
@@ -221,3 +223,10 @@ change between versions. Droids running with it today: **R2-D2, BB-8, D-O and MS
 
 Questions, bug reports, or a droid of your own to connect? Join us on
 **[Discord](https://discord.gg/wEAYUV2dQq)**.
+
+---
+
+<sub>Star Wars, R2-D2, BB-8, D-O and MSE-6 are trademarks of Lucasfilm Ltd. BBRemotes is a fan
+project of droid builders, not affiliated with or endorsed by Lucasfilm Ltd. or The Walt Disney Company. Steam
+Deck, ROG Ally, Droid Depot and Sphero are trademarks of their respective owners; the handheld in the picture is
+an illustration, not a product photo.</sub>

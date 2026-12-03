@@ -3,9 +3,10 @@
   "version": "0.0.1",
   "keywords": "BB8, droid, utility",
   "description": "Bavarian R2 Builders Remote Code",
+  "license": "Apache-2.0",
   "repository": {
     "type": "git",
-    "url": "https://github.com/bjoerngiesler/Droids"
+    "url": "https://github.com/bjoerngiesler/BBRemotes"
   },
   "frameworks": "arduino",
   "export": {
@@ -14,7 +15,7 @@
       "apps",
       "examples",
       "host",
-      "Documentation"
+      "doc"
     ]
   },
   "platforms": [
