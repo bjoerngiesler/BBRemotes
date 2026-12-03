@@ -6,6 +6,8 @@
 #include "BBRSpheroProtocol.h"
 #include "BBRSpheroTransmitter.h"
 
+#include <algorithm>
+
 using namespace bb;
 using namespace bb::rmt;
 
@@ -18,6 +20,7 @@ static const char* CONTROL_CHR_UUID = "00010002-574f-4f20-5370-6865726f2121";
 // transmit power and wakes the droid up
 static const char* V1_CONTROL_SVC_UUID = "22bb746f-2ba0-7554-2d6f-726568705327";
 static const char* V1_COMMAND_CHR_UUID = "22bb746f-2ba1-7554-2d6f-726568705327";
+static const char* V1_ANSWER_CHR_UUID  = "22bb746f-2ba6-7554-2d6f-726568705327";   // only after the anti-DoS unlock
 static const char* V1_BLE_SVC_UUID     = "22bb746f-2bb0-7554-2d6f-726568705327";
 static const char* V1_ANTIDOS_CHR_UUID = "22bb746f-2bbd-7554-2d6f-726568705327";
 static const char* V1_TXPOWER_CHR_UUID = "22bb746f-2bb2-7554-2d6f-726568705327";
@@ -41,6 +44,21 @@ SpheroProtocol::SpheroProtocol() {
     initialChar_ = -1;
     controlChar_ = -1;
     connectedModel_ = MODEL_R2D2;
+    answerChar_ = -1;
+    batteryState_ = BATTERY_UNKNOWN;
+    batteryVoltage_ = 0;
+    asleep_ = false;
+    powerQuerySeq_ = -1;
+}
+
+const char* SpheroProtocol::batteryStateName(BatteryState s) {
+    switch(s) {
+    case BATTERY_CHARGING: return "charging";
+    case BATTERY_OK:       return "OK";
+    case BATTERY_LOW:      return "low";
+    case BATTERY_CRITICAL: return "critical";
+    default:               return "unknown";
+    }
 }
 
 SpheroProtocol::Model SpheroProtocol::modelForName(const std::string& name) {
@@ -109,6 +127,10 @@ InputID SpheroProtocol::inputWithName(const NodeAddr& addr, const std::string& n
 static const SpheroProtocol::Command CMD_WAKEUP = {0x0a, 0x13, 0x0d}; // no args
 static const SpheroProtocol::Command CMD_SLEEP  = {0x0a, 0x13, 0x01}; // no args
 
+static const SpheroProtocol::CommandV1 CMD_V1_POWER_STATE = {0x00, 0x20};   // answer: version, state (1 charging, 2 OK, 3 low, 4 critical), voltage (1/100 V, 16 bit), ...
+static const SpheroProtocol::CommandV1 CMD_V1_POWER_NOTIFY = {0x00, 0x21};   // 1 byte: 1 = tell power state changes
+static const SpheroProtocol::Command CMD_V2_VOLTAGE_STATE = {0x0a, 0x13, 0x17};   // answer: 1 OK, 2 low, 3 critical
+static const SpheroProtocol::Command CMD_V2_VOLTAGE = {0x0a, 0x13, 0x03};         // answer: 1/100 V, 16 bit
 static const SpheroProtocol::CommandV1 CMD_V1_SLEEP    = {0x00, 0x22};   // 5 bytes: wakeup time (16 bit), macro, orbBasic line (16 bit); all 0
 static const SpheroProtocol::CommandV1 CMD_V1_RGB_LED  = {0x02, 0x20};   // 4 bytes: red, green, blue, persist
 static const SpheroProtocol::CommandV1 CMD_V1_BACK_LED = {0x02, 0x21};   // 1 byte: brightness
@@ -119,7 +141,7 @@ bool SpheroProtocol::setAwake(bool awake) {
             int wake = central_ != nullptr ? central_->characteristic(V1_BLE_SVC_UUID, V1_WAKE_CHR_UUID) : -1;
             if(wake < 0) return false;
             static const uint8_t one = 0x01;
-            return central_->write(wake, &one, 1);
+            return central_->write(wake, &one, 1, true);
         }
         static const uint8_t zeros[5] = {0, 0, 0, 0, 0};
         return transmitCommandV1(CMD_V1_SLEEP, zeros, sizeof(zeros));
@@ -150,15 +172,40 @@ bool SpheroProtocol::pairWith(const NodeDescription& descr) {
 
 
 bool SpheroProtocol::connect(const NodeAddr& addr) {
-    initialChar_ = controlChar_ = -1;
+    initialChar_ = controlChar_ = answerChar_ = -1;
+    rxBuf_.clear();
+    batteryState_ = BATTERY_UNKNOWN;
+    batteryVoltage_ = 0;
+    asleep_ = false;
+    powerQuerySeq_ = -1;
     connectedModel_ = model(addr);
     if(!connectDevice(addr)) return false;
-    return isAPIv1(connectedModel_) ? connectAPIv1() : connectAPIv2();
+    bool ok = isAPIv1(connectedModel_) ? connectAPIv1() : connectAPIv2(addr);
+    if(!ok) return false;
+
+    if(answerChar_ >= 0 && central_->subscribe(answerChar_)) {
+        if(queryBattery()) {
+            Serial.printf(" - Battery: %s", batteryStateName(batteryState_));
+            if(batteryVoltage_ > 0) Serial.printf(", %.2f V", batteryVoltage_);
+            Serial.printf("\n");
+        } else Serial.printf(" - No answer to the battery query\n");
+    } else Serial.printf(" - Can't receive the droid's answers (battery state unknown)\n");
+    return true;
 }
 
-bool SpheroProtocol::connectAPIv2() {
+bool SpheroProtocol::connectAPIv2(const NodeAddr& addr) {
     initialChar_ = central_->characteristic(INITIAL_SVC_UUID, INITIAL_CHR_UUID);
     controlChar_ = central_->characteristic(CONTROL_SVC_UUID, CONTROL_CHR_UUID);
+    if(initialChar_ >= 0 && controlChar_ < 0) {
+        // Seen on BB-9E: in a low-power state it offers only the initial service. Unlock it and connect again.
+        Serial.printf(" - No control service (low-power state?): unlocking and connecting again\n");
+        initialWrites();
+        central_->disconnect();
+        delay(1500);
+        if(!connectDevice(addr)) return false;
+        initialChar_ = central_->characteristic(INITIAL_SVC_UUID, INITIAL_CHR_UUID);
+        controlChar_ = central_->characteristic(CONTROL_SVC_UUID, CONTROL_CHR_UUID);
+    }
     if(initialChar_ < 0 || controlChar_ < 0) {
         Serial.printf("Failed to find the %s characteristic\n", initialChar_ < 0 ? "initial" : "control");
         central_->disconnect();
@@ -170,6 +217,8 @@ bool SpheroProtocol::connectAPIv2() {
     Serial.printf(" - Doing initial writes... ");
     initialWrites();
     Serial.printf("done.\n");
+
+    answerChar_ = controlChar_;   // answers come back as notifications on the control characteristic
 
     Serial.printf(" - Waking up from sleep... ");
     setAwake(true); // was sleep(false), which called the POSIX sleep() instead
@@ -192,15 +241,19 @@ bool SpheroProtocol::connectAPIv1() {
 
     // Unlock the droid, set the transmit power (7: as the Sphero app does), wake it up
     Serial.printf(" - Unlocking and waking up... ");
+    // (with response: tested so on BB-8)
     const char* unlock = "011i3";
-    central_->write(antiDoS, (const uint8_t*)unlock, strlen(unlock));
+    central_->write(antiDoS, (const uint8_t*)unlock, strlen(unlock), true);
     if(txPower >= 0) {
         static const uint8_t power = 7;
-        central_->write(txPower, &power, 1);
+        central_->write(txPower, &power, 1, true);
     }
     setAwake(true);
     delay(200);   // it ignores commands right after waking up
     Serial.printf("done.\n");
+    answerChar_ = central_->characteristic(V1_CONTROL_SVC_UUID, V1_ANSWER_CHR_UUID);
+    static const uint8_t notifyOn = 0x01;
+    transmitCommandV1(CMD_V1_POWER_NOTIFY, &notifyOn, 1);
 
     // Show that we're connected: body blue, back LED on (where BB-8's rear is: heading 0 points away from it)
     static const uint8_t blue[4] = {0x00, 0x40, 0xff, 0x00};
@@ -218,7 +271,115 @@ bool SpheroProtocol::initialWrites() {
     }
 
     const char *initial = "usetheforce...band";
-    return central_->write(initialChar_, (const uint8_t*)initial, strlen(initial));
+    return central_->write(initialChar_, (const uint8_t*)initial, strlen(initial), true);
+}
+
+bool SpheroProtocol::queryBattery(unsigned long timeoutMs) {
+    if(answerChar_ < 0) return false;
+    batteryState_ = BATTERY_UNKNOWN;
+    if(isAPIv1(connectedModel_)) {
+        powerQuerySeq_ = seqnum_;
+        transmitCommandV1(CMD_V1_POWER_STATE, nullptr, 0);
+    } else {
+        transmitCommand(CMD_V2_VOLTAGE, nullptr, 0);
+        transmitCommand(CMD_V2_VOLTAGE_STATE, nullptr, 0);
+    }
+    unsigned long start = millis();
+    while(millis() - start < timeoutMs) {
+        pollAnswers();
+        if(batteryState_ != BATTERY_UNKNOWN) return true;
+        delay(10);
+    }
+    return false;
+}
+
+void SpheroProtocol::pollAnswers() {
+    if(answerChar_ < 0 || central_ == nullptr) return;
+    std::vector<uint8_t> data;
+    bool got = false;
+    while(central_->receive(answerChar_, data)) {
+        rxBuf_.insert(rxBuf_.end(), data.begin(), data.end());
+        got = true;
+    }
+    if(!got) return;
+    if(isAPIv1(connectedModel_)) parseAnswersV1();
+    else parseAnswersV2();
+    if(rxBuf_.size() > 512) rxBuf_.clear();   // garbage
+}
+
+// API v1: answers FF FF code seq dlen data... checksum; messages FF FE id dlen(16 bit) data... checksum.
+// dlen counts data and checksum.
+void SpheroProtocol::parseAnswersV1() {
+    size_t i = 0;
+    while(true) {
+        while(i + 1 < rxBuf_.size() && !(rxBuf_[i] == 0xff && (rxBuf_[i+1] == 0xff || rxBuf_[i+1] == 0xfe))) i++;
+        if(i + 5 > rxBuf_.size()) break;
+        bool async = rxBuf_[i+1] == 0xfe;
+        size_t dlen = async ? (size_t(rxBuf_[i+3]) << 8 | rxBuf_[i+4]) : rxBuf_[i+4];
+        size_t start = i + 5, total = 5 + dlen;
+        if(i + total > rxBuf_.size()) break;
+        const uint8_t* d = &rxBuf_[start];
+        size_t n = dlen > 0 ? dlen - 1 : 0;   // without the checksum
+        if(async) {
+            uint8_t id = rxBuf_[i+2];
+            if(id == 0x01 && n >= 1) {   // power state changed
+                static const BatteryState STATES[] = {BATTERY_UNKNOWN, BATTERY_CHARGING, BATTERY_OK, BATTERY_LOW, BATTERY_CRITICAL};
+                batteryState_ = d[0] <= 4 ? STATES[d[0]] : BATTERY_UNKNOWN;
+                Serial.printf("Sphero: battery now %s\n", batteryStateName(batteryState_));
+            } else if(id == 0x14) {      // seen right before BB-8 stops answering
+                asleep_ = true;
+                Serial.printf("Sphero: the droid is going to sleep (battery %s)\n", batteryStateName(batteryState_));
+            }
+        } else {
+            asleep_ = false;
+            if(powerQuerySeq_ >= 0 && rxBuf_[i+3] == uint8_t(powerQuerySeq_) && rxBuf_[i+2] == 0x00 && n >= 4) {
+                static const BatteryState STATES[] = {BATTERY_UNKNOWN, BATTERY_CHARGING, BATTERY_OK, BATTERY_LOW, BATTERY_CRITICAL};
+                batteryState_ = d[1] <= 4 ? STATES[d[1]] : BATTERY_UNKNOWN;
+                batteryVoltage_ = (uint16_t(d[2]) << 8 | d[3]) / 100.0f;
+                powerQuerySeq_ = -1;
+            }
+        }
+        i += total;
+    }
+    rxBuf_.erase(rxBuf_.begin(), rxBuf_.begin() + std::min(i, rxBuf_.size()));
+}
+
+// API v2: SOP flags [target] [source] device command seq [error, for answers] data... checksum EOP, escaped
+void SpheroProtocol::parseAnswersV2() {
+    size_t consumed = 0;
+    while(true) {
+        auto sop = std::find(rxBuf_.begin() + consumed, rxBuf_.end(), SOP);
+        if(sop == rxBuf_.end()) { consumed = rxBuf_.size(); break; }
+        auto eop = std::find(sop, rxBuf_.end(), EOP);
+        if(eop == rxBuf_.end()) { consumed = sop - rxBuf_.begin(); break; }
+        std::vector<uint8_t> p;
+        for(auto it = sop + 1; it != eop; ++it) {
+            if(*it == ESC && it + 1 != eop) {
+                ++it;
+                p.push_back(*it == ESC_ESC ? ESC : *it == ESC_SOP ? SOP : *it == ESC_EOP ? EOP : *it);
+            } else p.push_back(*it);
+        }
+        consumed = (eop - rxBuf_.begin()) + 1;
+        if(p.size() < 5) continue;
+        uint8_t flags = p[0];
+        size_t j = 1;
+        if(flags & 0x10) j++;
+        if(flags & 0x20) j++;
+        if(j + 3 > p.size()) continue;
+        uint8_t did = p[j], cid = p[j+1];
+        j += 3;
+        if(!(flags & 0x01)) continue;   // a message of its own: nothing we use yet
+        asleep_ = false;
+        if(j >= p.size() || p[j] != 0) continue;   // error code
+        j++;
+        size_t n = p.size() - 1 - j;   // data without the checksum
+        if(did == 0x13 && cid == 0x03 && n >= 2) batteryVoltage_ = (uint16_t(p[j]) << 8 | p[j+1]) / 100.0f;
+        if(did == 0x13 && cid == 0x17 && n >= 1) {
+            static const BatteryState STATES[] = {BATTERY_UNKNOWN, BATTERY_OK, BATTERY_LOW, BATTERY_CRITICAL};
+            batteryState_ = p[j] <= 3 ? STATES[p[j]] : BATTERY_UNKNOWN;
+        }
+    }
+    rxBuf_.erase(rxBuf_.begin(), rxBuf_.begin() + std::min(consumed, rxBuf_.size()));
 }
 
 bool SpheroProtocol::transmitCommand(const Command& cmd, uint8_t *payload, uint8_t len) {

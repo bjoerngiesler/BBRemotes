@@ -997,6 +997,7 @@ public:
     }
 
     void disconnect() override {
+        for(auto& c: chars_) if(c.notifyFd >= 0) close(c.notifyFd);
         chars_.clear();
         if(bus_ != nullptr && !devPath_.empty() && connected_)
             sd_bus_call_method(bus_, BLUEZ, devPath_.c_str(), "org.bluez.Device1", "Disconnect", nullptr, nullptr, "");
@@ -1037,12 +1038,12 @@ public:
         return -1;
     }
 
-    bool write(int chr, const uint8_t* data, size_t len) override {
+    bool write(int chr, const uint8_t* data, size_t len, bool withResponse) override {
         if(chr < 0 || chr >= int(chars_.size()) || bus_ == nullptr) return false;
         sd_bus_message* m = nullptr;
         if(sd_bus_message_new_method_call(bus_, &m, BLUEZ, chars_[chr].path.c_str(), GATT_CHR_IF, "WriteValue") < 0) return false;
         sd_bus_message_append_array(m, 'y', data, len);
-        sd_bus_message_append(m, "a{sv}", 1, "type", "s", chars_[chr].command ? "command" : "request");
+        sd_bus_message_append(m, "a{sv}", 1, "type", "s", chars_[chr].command && !withResponse ? "command" : "request");
         sd_bus_error err = SD_BUS_ERROR_NULL;
         int r = sd_bus_call(bus_, m, 2000000, &err, nullptr);
         if(r < 0) {
@@ -1054,10 +1055,48 @@ public:
         return r >= 0;
     }
 
+    // GattCharacteristic1.AcquireNotify: BlueZ hands over a socket that delivers one notification per read --
+    // no D-Bus signals to dispatch
+    bool subscribe(int chr) override {
+        if(chr < 0 || chr >= int(chars_.size()) || bus_ == nullptr) return false;
+        if(chars_[chr].notifyFd >= 0) return true;
+        sd_bus_message *m = nullptr, *reply = nullptr;
+        if(sd_bus_message_new_method_call(bus_, &m, BLUEZ, chars_[chr].path.c_str(), GATT_CHR_IF, "AcquireNotify") < 0) return false;
+        sd_bus_message_append(m, "a{sv}", 0);
+        sd_bus_error err = SD_BUS_ERROR_NULL;
+        int r = sd_bus_call(bus_, m, 5000000, &err, &reply);
+        sd_bus_message_unref(m);
+        if(r < 0) {
+            fprintf(stderr, "BLE: subscribing failed: %s\n", err.message ? err.message : strerror(-r));
+            sd_bus_error_free(&err);
+            return false;
+        }
+        sd_bus_error_free(&err);
+        int fd = -1;
+        uint16_t mtu = 0;
+        r = sd_bus_message_read(reply, "hq", &fd, &mtu);
+        if(r >= 0 && fd >= 0) fd = fcntl(fd, F_DUPFD_CLOEXEC, 3);   // the reply owns its descriptor
+        sd_bus_message_unref(reply);
+        if(r < 0 || fd < 0) { fprintf(stderr, "BLE: subscribing failed: no socket\n"); return false; }
+        fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) | O_NONBLOCK);
+        chars_[chr].notifyFd = fd;
+        chars_[chr].mtu = mtu > 0 ? mtu : 512;
+        return true;
+    }
+
+    bool receive(int chr, std::vector<uint8_t>& data) override {
+        if(chr < 0 || chr >= int(chars_.size()) || chars_[chr].notifyFd < 0) return false;
+        data.resize(chars_[chr].mtu);
+        ssize_t n = read(chars_[chr].notifyFd, data.data(), data.size());
+        if(n <= 0) { data.clear(); return false; }
+        data.resize(size_t(n));
+        return true;
+    }
+
 private:
     struct Value { std::string s; bool b = false; std::vector<std::string> strv; };
     typedef std::map<std::string, std::map<std::string, std::map<std::string, Value>>> Objects;   // path -> interface -> property
-    struct Char { std::string path; bool command = false; };
+    struct Char { std::string path; bool command = false; int notifyFd = -1; uint16_t mtu = 0; };
 
     sd_bus* bus_ = nullptr;
     std::string adapter_, devPath_;

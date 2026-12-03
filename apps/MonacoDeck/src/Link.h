@@ -167,6 +167,7 @@ private:
     unsigned long telemRenewMs_ = 0, frameMs_ = 0, statsStartMs_ = 0;
     unsigned framesInWindow_ = 0, completeInWindow_ = 0, packetsInWindow_ = 0;
     bool modelRequested_ = false;
+    int spheroReported_ = -1;   // the Sphero battery state / sleep we last told the user about (-1: none)
     TelemetryPlayback channelPlayback_, basePlayback_;
     void onTelemetryFrame(const bb::rmt::TelemetryFrame& f);
     void stepTelemetryStream();

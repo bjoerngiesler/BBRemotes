@@ -38,8 +38,14 @@ public:
     //! A characteristic of the connected peer, by service and characteristic UUID (128 bit, any case): a handle
     //! for write(), or -1 if there is none. Handles are valid until the next connect() or disconnect().
     virtual int characteristic(const char* serviceUUID, const char* charUUID) = 0;
-    //! Writes to a characteristic (without response if the characteristic allows it).
-    virtual bool write(int chr, const uint8_t* data, size_t len) = 0;
+    //! Writes to a characteristic: without response if the characteristic allows it, unless `withResponse`
+    //! (some droids ignore set-up writes without response).
+    virtual bool write(int chr, const uint8_t* data, size_t len, bool withResponse = false) = 0;
+    //! Subscribes to a characteristic's notifications; receive() then hands them out.
+    virtual bool subscribe(int chr) { return false; }
+    //! The next notification received on a subscribed characteristic, if any (doesn't block). A droid may split
+    //! its answers over several notifications, or put several in one.
+    virtual bool receive(int chr, std::vector<uint8_t>& data) { return false; }
 };
 
 //! This platform's central, or nullptr if it has none.

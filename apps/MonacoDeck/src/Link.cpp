@@ -619,6 +619,26 @@ void Link::run() {
             }
         }
 
+        // a Sphero droid with a weak battery (BB-8 goes to sleep right away then): say so, once per change
+        if(protocol_ == nullptr && options_.commercial == SPHERO_BLE) {
+            SpheroProtocol* sp = static_cast<SpheroProtocol*>(proto_);
+            int key = proto_->isConnected() ? int(sp->batteryState()) * 2 + (sp->droidAsleep() ? 1 : 0) : -1;
+            if(key != spheroReported_) {
+                spheroReported_ = key;
+                std::string battery = SpheroProtocol::batteryStateName(sp->batteryState());
+                if(sp->batteryVoltage() > 0) {
+                    char v[16];
+                    snprintf(v, sizeof(v), " (%.1f V)", sp->batteryVoltage());
+                    battery += v;
+                }
+                std::lock_guard<std::mutex> l(mutex_);
+                if(key >= 0 && sp->droidAsleep())
+                    status_.message = "The droid went to sleep -- battery " + battery + ". Charge it.";
+                else if(key >= 0 && (sp->batteryState() == SpheroProtocol::BATTERY_LOW || sp->batteryState() == SpheroProtocol::BATTERY_CRITICAL))
+                    status_.message = "The droid reports its battery as " + battery + ": it may ignore commands. Charge it.";
+            }
+        }
+
         proto_->step();
         delay(2);
     }

@@ -45,6 +45,12 @@ protected:
     float heading_;          // ball class: the heading it rolls towards, degrees, [0, 360)
     unsigned long lastMs_;   // ball class: last transmit, to integrate the turn rate
     static constexpr float MAX_TURN_RATE = 180.0f;    // ball class: degrees per second at full Turn Rate
+
+    bool threeLegs_;                 // R2-Q5: third leg down (we told it to)
+    unsigned long lastMovingMs_;     // R2-Q5: when it last had a speed or turn
+    unsigned long stanceChangeMs_;   // R2-Q5: when we last changed the stance
+    static constexpr unsigned long STANCE_CHANGE_MS = 1500;   // R2-Q5: how long the legs take to move (a guess)
+    static constexpr unsigned long TWO_LEGS_AFTER_MS = 3000;  // R2-Q5: standing still this long: back on two legs
 };
 }; // rmt
 }; // bb

@@ -34,6 +34,9 @@ SpheroTransmitter::SpheroTransmitter(SpheroProtocol *proto): TransmitterBase<Sph
     domeAngle_ = 0;
     heading_ = 0;
     lastMs_ = 0;
+    threeLegs_ = false;
+    lastMovingMs_ = 0;
+    stanceChangeMs_ = 0;
 
     // If we're already paired (e.g. loaded from storage), make sure there are mixes -- but don't overwrite
     // stored ones. If we're not paired yet, SpheroProtocol::pairWith() sets the defaults.
@@ -62,6 +65,7 @@ void SpheroTransmitter::setDefaultMixes(MixManager& mgr, SpheroProtocol::Model m
 bool SpheroTransmitter::transmit() {
     const MixManager& mgr = protocol_->mixManager();
     if(protocol_->pairedNodes().size() == 0) return false;
+    protocol_->pollAnswers();
     SpheroProtocol::Model model = protocol_->connectedModel();
     if(!SpheroProtocol::isBall(model)) return transmitR2(mgr);
     if(SpheroProtocol::isAPIv1(model)) return transmitBallV1(mgr);
@@ -130,6 +134,32 @@ bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
     protocol_->transmitCommand(CMD_DOME, floatBuf, 4);
 
     float speed = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_SPEED));   // [-1, 1]
+
+    // R2-D2 lowers its third leg by itself when it starts driving; R2-Q5 doesn't and falls over. Lower it before
+    // driving (and hold still while it does), raise it when it has stood still for a while.
+    if(protocol_->connectedModel() == SpheroProtocol::MODEL_R2Q5) {
+        float turn = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_TURN_RATE));
+        bool moving = fabs(speed) > 0.05f || fabs(turn) > 0.05f;
+        unsigned long now = millis();
+        if(moving) lastMovingMs_ = now;
+        if(moving && !threeLegs_) {
+            uint8_t legs = 0x01;
+            protocol_->transmitCommand(CMD_232, &legs, 1);
+            threeLegs_ = true;
+            stanceChangeMs_ = now;
+        } else if(!moving && threeLegs_ && now - lastMovingMs_ > TWO_LEGS_AFTER_MS) {
+            uint8_t legs = 0x02;
+            protocol_->transmitCommand(CMD_232, &legs, 1);
+            threeLegs_ = false;
+            stanceChangeMs_ = now;
+        }
+        if(now - stanceChangeMs_ < STANCE_CHANGE_MS) {   // the legs are moving: don't drive
+            uint8_t rawBuf[4] = {0, 0, 0, 0};
+            protocol_->transmitCommand(CMD_RAW, rawBuf, 4);
+            return true;
+        }
+    }
+
     if((mix = mgr.mixForInput(SpheroProtocol::INPUT_TURN_ANGLE)).isValid()) {
         // Turn Angle: the droid holds an absolute heading, [-1, 1] is +-180 degrees
         float heading = computeMix(mix) * 180.0f;

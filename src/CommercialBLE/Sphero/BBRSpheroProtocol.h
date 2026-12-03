@@ -90,6 +90,20 @@ public:
     //! Wake the droid up (true) or send it to sleep (false).
     bool setAwake(bool awake);
 
+    //! What the droid says about its battery (asked on connecting; BB-8 also tells changes by itself)
+    enum BatteryState { BATTERY_UNKNOWN, BATTERY_CHARGING, BATTERY_OK, BATTERY_LOW, BATTERY_CRITICAL };
+    BatteryState batteryState() { return batteryState_; }
+    static const char* batteryStateName(BatteryState s);
+    //! Battery voltage as the droid reports it, 0 if unknown
+    float batteryVoltage() { return batteryVoltage_; }
+    //! The droid said it is going to sleep (BB-8 does that right away with a critical battery) and hasn't
+    //! answered since
+    bool droidAsleep() { return asleep_; }
+    //! Handles the droid's answers and messages received so far. The transmitter calls it on every transmit.
+    void pollAnswers();
+    //! Asks the droid for its battery state and waits up to `timeoutMs` for the answer.
+    bool queryBattery(unsigned long timeoutMs = 1000);
+
     //! Input IDs: the order of inputNames_ in BBRSpheroProtocol.cpp
     enum Inputs {
         INPUT_SPEED       = 0,
@@ -107,13 +121,21 @@ public:
 
 protected:
     virtual bool connect(const NodeAddr& addr) override;
-    bool connectAPIv2();
+    bool connectAPIv2(const NodeAddr& addr);
     bool connectAPIv1();
     bool initialWrites();
+    void parseAnswersV1();
+    void parseAnswersV2();
     const std::vector<std::string>& inputNames(const NodeAddr& addr);
 
     Model connectedModel_;
     int initialChar_, controlChar_;   // BLECentral characteristic handles, -1 = none
+    int answerChar_;                  // where the droid's answers come from: API v2 the control characteristic
+    std::vector<uint8_t> rxBuf_;      // answer bytes not parsed yet
+    BatteryState batteryState_;
+    float batteryVoltage_;
+    bool asleep_;
+    int powerQuerySeq_;               // API v1: the sequence number of the power state query, -1 = none
 };
 };
 };
