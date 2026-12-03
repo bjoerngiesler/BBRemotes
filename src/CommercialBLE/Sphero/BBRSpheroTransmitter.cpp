@@ -42,13 +42,13 @@ SpheroTransmitter::SpheroTransmitter(SpheroProtocol *proto): TransmitterBase<Sph
 }
 
 void SpheroTransmitter::setDefaultMixes(MixManager& mgr) {
-    mgr.setMix(SpheroProtocol::INPUT_TURN_RATE,   AxisMix(0, INTERP_LIN_CENTERED));
-    mgr.setMix(SpheroProtocol::INPUT_SPEED,       AxisMix(1, INTERP_LIN_CENTERED));
-    mgr.setMix(SpheroProtocol::INPUT_DOME_ANGLE,  AxisMix(2, INTERP_LIN_CENTERED));   // the remote's roll: the dome follows it
-    mgr.setMix(SpheroProtocol::INPUT_EMOTE_0,     AxisMix(11, INTERP_LIN_POSITIVE));
-    mgr.setMix(SpheroProtocol::INPUT_EMOTE_1,     AxisMix(12, INTERP_LIN_POSITIVE));
-    mgr.setMix(SpheroProtocol::INPUT_EMOTE_2,     AxisMix(13, INTERP_LIN_POSITIVE));
-    mgr.setMix(SpheroProtocol::INPUT_EMOTE_3,     AxisMix(14, INTERP_LIN_POSITIVE));
+    mgr.setMix(SpheroProtocol::INPUT_TURN_RATE,   AxisMix(AXIS_JOY_H, INTERP_LIN_CENTERED));
+    mgr.setMix(SpheroProtocol::INPUT_SPEED,       AxisMix(AXIS_JOY_V, INTERP_LIN_CENTERED));
+    mgr.setMix(SpheroProtocol::INPUT_DOME_ANGLE,  AxisMix(AXIS_ROT_R, INTERP_LIN_CENTERED));   // the remote's roll: the dome follows it
+    mgr.setMix(SpheroProtocol::INPUT_EMOTE_0,     AxisMix(AXIS_BTN1, INTERP_LIN_POSITIVE));
+    mgr.setMix(SpheroProtocol::INPUT_EMOTE_1,     AxisMix(AXIS_BTN2, INTERP_LIN_POSITIVE));
+    mgr.setMix(SpheroProtocol::INPUT_EMOTE_2,     AxisMix(AXIS_BTN3, INTERP_LIN_POSITIVE));
+    mgr.setMix(SpheroProtocol::INPUT_EMOTE_3,     AxisMix(AXIS_BTN4, INTERP_LIN_POSITIVE));
 }
 
 

@@ -77,6 +77,44 @@ typedef uint8_t AxisID;
 //! Invalid axis ID definition.
 static const AxisID AXIS_INVALID = 127;
 
+/** \defgroup default_axes Default axis layout
+ * @{
+ *
+ * The axis layout of a Monaco remote (Monaco Remotes, Monaco Deck): the axis IDs a receiver sees, for use as
+ * default mixes, e.g. `rx->addInput("speed", speed, AXIS_JOY_V)`. The axes of the secondary (right) remote of a
+ * pair follow at `SECONDARY_ADD`, e.g. `AXIS_JOY_V + SECONDARY_ADD`.
+ *
+ * **These are advisory.** The protocol doesn't fix which control sits on which axis: a transmitter names its
+ * own axes, and other remotes may lay them out differently. With such a remote the default mixes simply don't
+ * map to the intended controls; the mixes can always be changed from the remote, and they are stored.
+ */
+static const AxisID AXIS_JOY_H    = 0;   //!< Stick, horizontal (right positive)
+static const AxisID AXIS_JOY_V    = 1;   //!< Stick, vertical (forward positive)
+static const AxisID AXIS_ROT_R    = 2;   //!< Remote orientation: roll
+static const AxisID AXIS_ROT_P    = 3;   //!< Remote orientation: pitch
+static const AxisID AXIS_ROT_H    = 4;   //!< Remote orientation: heading
+static const AxisID AXIS_ACC_X    = 5;   //!< Remote acceleration, x
+static const AxisID AXIS_ACC_Y    = 6;   //!< Remote acceleration, y
+static const AxisID AXIS_ACC_Z    = 7;   //!< Remote acceleration, z
+static const AxisID AXIS_POT1     = 8;   //!< Potentiometer 1
+static const AxisID AXIS_POT2     = 9;   //!< Potentiometer 2
+static const AxisID AXIS_BATT     = 10;  //!< Remote battery level
+static const AxisID AXIS_BTN1     = 11;  //!< Button 1
+static const AxisID AXIS_BTN2     = 12;  //!< Button 2
+static const AxisID AXIS_BTN3     = 13;  //!< Button 3
+static const AxisID AXIS_BTN4     = 14;  //!< Button 4
+static const AxisID AXIS_BTN_JOY  = 15;  //!< Stick button
+static const AxisID AXIS_BTN_L    = 16;  //!< Left top button
+static const AxisID AXIS_BTN_R    = 17;  //!< Right top button
+static const AxisID AXIS_BTN_CONF = 18;  //!< Confirm button
+//! Number of axes in the default layout, per remote.
+static const AxisID NUM_DEFAULT_AXES = 19;
+//! Offset of the secondary (right) remote's axes, as receivers see them.
+static const AxisID SECONDARY_ADD = 19;
+//! Short name of an axis in the default layout ("JoyH", "Pot1", ...); IDs from SECONDARY_ADD on get the same names. "" for others.
+const char* defaultAxisName(AxisID axis);
+/** @} */
+
 //! Struct that defines an axis: Name, bitdepth, (current) value.
 struct Axis {
     std::string name;

@@ -14,7 +14,7 @@
 namespace bb {
 namespace rmt {
 
-static const uint8_t SECONDARY_ADD = 19;
+// SECONDARY_ADD (axis offset of the secondary remote) is in BBRTypes.h.
 
 /*
 	Pairing packets

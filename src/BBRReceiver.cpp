@@ -28,6 +28,18 @@ InputID Receiver::addInput(const std::string& name, float& var) {
     return addInput(name, [&var](float v) { var = v; });
 }
 
+InputID Receiver::addInput(const std::string& name, float& var, const AxisMix& defaultMix) {
+    InputID input = addInput(name, var);
+    if(input != INPUT_INVALID) setMix(input, defaultMix);
+    return input;
+}
+
+InputID Receiver::addInput(const std::string& name, std::function<void(float)> callback, const AxisMix& defaultMix) {
+    InputID input = addInput(name, callback);
+    if(input != INPUT_INVALID) setMix(input, defaultMix);
+    return input;
+}
+
 const std::string& Receiver::inputName(InputID input)
 {
     if(input >= inputs_.size()) return EMPTY;

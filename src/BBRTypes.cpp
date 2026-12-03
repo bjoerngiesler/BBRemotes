@@ -269,6 +269,17 @@ unsigned int StorageDirectory::numUsed() const {
     return n;
 }
 
+static const char* const DEFAULT_AXIS_NAMES[NUM_DEFAULT_AXES] = {
+    "JoyH", "JoyV", "RotR", "RotP", "RotH", "AccX", "AccY", "AccZ", "Pot1", "Pot2",
+    "Batt", "Btn1", "Btn2", "Btn3", "Btn4", "BtnJoy", "BtnL", "BtnR", "BtnConf"
+};
+
+const char* bb::rmt::defaultAxisName(AxisID axis) {
+    if(axis == AXIS_INVALID) return "";
+    if(axis >= SECONDARY_ADD) axis -= SECONDARY_ADD;
+    return axis < NUM_DEFAULT_AXES ? DEFAULT_AXIS_NAMES[axis] : "";
+}
+
 AxisMix::AxisMix() { 
     interp1 = INTERP_ZERO;
     interp2 = INTERP_ZERO;

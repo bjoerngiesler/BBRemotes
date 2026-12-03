@@ -109,12 +109,10 @@ int main(int argc, char** argv) {
         if(reg.load()) Serial.printf("Loaded saved parameters: telemetry rate %d Hz\n", telemetryRateHz);
     }
     Receiver* rx = protocol.createReceiver();
-    InputID turnI = rx->addInput("turn", turn);
-    InputID velI = rx->addInput("vel", vel);
-    rx->setMix(turnI, AxisMix(0, INTERP_LIN_CENTERED));
-    rx->setMix(velI, AxisMix(1, INTERP_LIN_CENTERED));
-    rx->setMix(rx->addInput("headPitch", headPitch), AxisMix(2, INTERP_LIN_CENTERED));
-    rx->setMix(rx->addInput("sound", sound), AxisMix(11, INTERP_LIN_POSITIVE));
+    rx->addInput("turn", turn, AXIS_JOY_H);
+    InputID velI = rx->addInput("vel", vel, AXIS_JOY_V);
+    rx->addInput("headPitch", headPitch, AXIS_ROT_R);
+    rx->addInput("sound", sound, {AXIS_BTN1, INTERP_LIN_POSITIVE});
     // Pairing and mixes (also those a remote sets) survive a restart; the protocol saves them when they change.
     useFileStorage(protocol, std::string("monaco_rx_") + name + "_" + transportKey(transport) + "_state.bin");
     if(protocol.restore()) {

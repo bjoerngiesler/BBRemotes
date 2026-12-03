@@ -21,13 +21,13 @@ DroidDepotTransmitter::DroidDepotTransmitter(DroidDepotProtocol *proto): Transmi
 }
 
 void DroidDepotTransmitter::setDefaultMixes(MixManager& mgr) {
-    mgr.setMix(DroidDepotProtocol::INPUT_TURN,     AxisMix(0, INTERP_LIN_CENTERED_INV));
-    mgr.setMix(DroidDepotProtocol::INPUT_SPEED,      AxisMix(1, INTERP_LIN_CENTERED));
-    mgr.setMix(DroidDepotProtocol::INPUT_DOME,      AxisMix(2, INTERP_LIN_CENTERED));
-    mgr.setMix(DroidDepotProtocol::INPUT_SOUND1,    AxisMix(11, INTERP_LIN_POSITIVE));
-    mgr.setMix(DroidDepotProtocol::INPUT_SOUND2,    AxisMix(12, INTERP_LIN_POSITIVE));
-    mgr.setMix(DroidDepotProtocol::INPUT_SOUND3,    AxisMix(13, INTERP_LIN_POSITIVE));
-    mgr.setMix(DroidDepotProtocol::INPUT_ACCESSORY, AxisMix(14, INTERP_LIN_POSITIVE));
+    mgr.setMix(DroidDepotProtocol::INPUT_TURN,     AxisMix(AXIS_JOY_H, INTERP_LIN_CENTERED_INV));
+    mgr.setMix(DroidDepotProtocol::INPUT_SPEED,      AxisMix(AXIS_JOY_V, INTERP_LIN_CENTERED));
+    mgr.setMix(DroidDepotProtocol::INPUT_DOME,      AxisMix(AXIS_ROT_R, INTERP_LIN_CENTERED));
+    mgr.setMix(DroidDepotProtocol::INPUT_SOUND1,    AxisMix(AXIS_BTN1, INTERP_LIN_POSITIVE));
+    mgr.setMix(DroidDepotProtocol::INPUT_SOUND2,    AxisMix(AXIS_BTN2, INTERP_LIN_POSITIVE));
+    mgr.setMix(DroidDepotProtocol::INPUT_SOUND3,    AxisMix(AXIS_BTN3, INTERP_LIN_POSITIVE));
+    mgr.setMix(DroidDepotProtocol::INPUT_ACCESSORY, AxisMix(AXIS_BTN4, INTERP_LIN_POSITIVE));
 }
 
 bool DroidDepotTransmitter::transmit() {

@@ -590,25 +590,26 @@ Result Input::setupAxesFromTransmitter(Transmitter* trans) {
   uint8_t axis = 0, numAxes = trans->numAxes();
   #define MAPAXIS(here, minbits, maxbits, name) { if(axis < numAxes && trans->bitDepthForAxis(axis) >= minbits) {here = axis; bb::printf("Mapped %s to %s\n", name, trans->axisName(axis).c_str()); trans->setAxisName(axis, name); axis++;} else if(trans->canAddAxes()) { here = axis; trans->addAxis(name, maxbits); bb::printf("Mapped %s to new axis\n", name); axis++; } else {bb::printf("Not mapped %s\n", name);} }
 
-  MAPAXIS(joyHAxis, 4, 12, "JoyH");
-  MAPAXIS(joyVAxis, 4, 12, "JoyV");
-  MAPAXIS(rotRAxis, 4, 12, "RotR");
-  MAPAXIS(rotPAxis, 4, 12, "RotP");
-  MAPAXIS(rotHAxis, 4, 12, "RotH");
-  MAPAXIS(accXAxis, 4, 12, "AccX");
-  MAPAXIS(accYAxis, 4, 12, "AccY");
-  MAPAXIS(accZAxis, 4, 12, "AccZ");
-  MAPAXIS(pot1Axis, 4, 12, "Pot1");
-  MAPAXIS(pot2Axis, 4, 12, "Pot2");
-  MAPAXIS(battAxis, 4, 12, "Batt");
-  MAPAXIS(btn1Axis, 1, 1, "Btn1");
-  MAPAXIS(btn2Axis, 1, 1, "Btn2");
-  MAPAXIS(btn3Axis, 1, 1, "Btn3");
-  MAPAXIS(btn4Axis, 1, 1, "Btn4");
-  MAPAXIS(btnJoyAxis, 1, 1, "BtnJoy");
-  MAPAXIS(btnLAxis, 1, 1, "BtnL");
-  MAPAXIS(btnRAxis, 1, 1, "BtnR");
-  MAPAXIS(btnConfirmAxis, 1, 1, "BtnConf");
+  // In this order, a Monaco transport (5x10, 5x8, 1x5, 8x1 bit) gets the default axis layout (BBRTypes.h)
+  MAPAXIS(joyHAxis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_JOY_H));
+  MAPAXIS(joyVAxis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_JOY_V));
+  MAPAXIS(rotRAxis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_ROT_R));
+  MAPAXIS(rotPAxis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_ROT_P));
+  MAPAXIS(rotHAxis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_ROT_H));
+  MAPAXIS(accXAxis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_ACC_X));
+  MAPAXIS(accYAxis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_ACC_Y));
+  MAPAXIS(accZAxis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_ACC_Z));
+  MAPAXIS(pot1Axis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_POT1));
+  MAPAXIS(pot2Axis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_POT2));
+  MAPAXIS(battAxis, 4, 12, bb::rmt::defaultAxisName(bb::rmt::AXIS_BATT));
+  MAPAXIS(btn1Axis, 1, 1, bb::rmt::defaultAxisName(bb::rmt::AXIS_BTN1));
+  MAPAXIS(btn2Axis, 1, 1, bb::rmt::defaultAxisName(bb::rmt::AXIS_BTN2));
+  MAPAXIS(btn3Axis, 1, 1, bb::rmt::defaultAxisName(bb::rmt::AXIS_BTN3));
+  MAPAXIS(btn4Axis, 1, 1, bb::rmt::defaultAxisName(bb::rmt::AXIS_BTN4));
+  MAPAXIS(btnJoyAxis, 1, 1, bb::rmt::defaultAxisName(bb::rmt::AXIS_BTN_JOY));
+  MAPAXIS(btnLAxis, 1, 1, bb::rmt::defaultAxisName(bb::rmt::AXIS_BTN_L));
+  MAPAXIS(btnRAxis, 1, 1, bb::rmt::defaultAxisName(bb::rmt::AXIS_BTN_R));
+  MAPAXIS(btnConfirmAxis, 1, 1, bb::rmt::defaultAxisName(bb::rmt::AXIS_BTN_CONF));
   return RES_OK;
 }
 

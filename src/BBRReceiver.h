@@ -34,6 +34,12 @@ public:
     virtual InputID addInput(const std::string& name, float& variable);
     //! Add an input, calling a callback. Returns input id if OK, INPUT_INVALID if an input for the given name / id exists.
     virtual InputID addInput(const std::string& name, std::function<void(float)> callback);
+    /** Add an input with a default mix. `defaultMix` can be just an axis, e.g. `addInput("speed", speed, AXIS_JOY_V)`,
+     *  which mixes it with INTERP_LIN_CENTERED; or `{AXIS_BTN1, INTERP_LIN_POSITIVE}`; or a full two-axis AxisMix.
+     *  Call before `Protocol::restore()`, so that mixes stored on the droid replace the defaults. Same return values. */
+    InputID addInput(const std::string& name, float& variable, const AxisMix& defaultMix);
+    //! Add an input with a callback and a default mix; see above.
+    InputID addInput(const std::string& name, std::function<void(float)> callback, const AxisMix& defaultMix);
     //! Returns the name for the given ID.
     virtual const std::string& inputName(InputID input);
     //! Returns the ID for the given name, or INPUT_INVALID .

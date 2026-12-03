@@ -7,17 +7,8 @@
 
 using namespace bb::rmt;
 
-// Monaco transmitter axes (fixed 0..18) and where the gamepad goes. Same axis numbers as Monaco Remotes' left
-// remote, so droids set up for it (e.g. D-O's default mixes) work unchanged.
-enum Axis : AxisID {
-    AX_JOY_H = 0, AX_JOY_V = 1, AX_ROT_R = 2, AX_ROT_P = 3, AX_ROT_H = 4,
-    AX_ACC_X = 5, AX_ACC_Y = 6, AX_ACC_Z = 7, AX_POT1 = 8, AX_POT2 = 9, AX_BATT = 10,
-    AX_BTN1 = 11, AX_BTN2 = 12, AX_BTN3 = 13, AX_BTN4 = 14, AX_BTN_JOY = 15, AX_BTN_L = 16, AX_BTN_R = 17, AX_BTN_CONF = 18
-};
-static const char* const AXIS_NAMES[19] = {
-    "JoyH", "JoyV", "RotR", "RotP", "RotH", "AccX", "AccY", "AccZ", "Pot1", "Pot2",
-    "Batt", "Btn1", "Btn2", "Btn3", "Btn4", "BtnJoy", "BtnL", "BtnR", "BtnConf"
-};
+// Axes: the library's default layout (AXIS_JOY_H ..., BBRTypes.h), as on Monaco Remotes, so droids set up for
+// the remotes (e.g. D-O's default mixes) work unchanged.
 
 bool Link::start(const LinkOptions& options) {
     options_ = options;
@@ -169,7 +160,7 @@ std::vector<std::string> Link::serialPorts() {
     return ports;
 }
 
-const char* Link::axisName(int axis) { return axis >= 0 && axis < NUM_AXES ? AXIS_NAMES[axis] : ""; }
+const char* Link::axisName(int axis) { return axis >= 0 && axis < NUM_AXES ? defaultAxisName(AxisID(axis)) : ""; }
 
 // The handheld as a Monaco remote pair: the left half is the primary (left) remote, the right half the secondary
 // (right) one. Buttons 1-4 sit where A, B, X, Y sit: 1 bottom, 2 right, 3 left, 4 top -- on the left half the
@@ -182,36 +173,36 @@ void Link::axisValues(const ControlInput& in, float out[2 * NUM_AXES]) {
     float* l = out;
     float* r = out + NUM_AXES;
     // Left half (primary)
-    l[AX_JOY_H] = centered(in.leftX);
-    l[AX_JOY_V] = centered(in.leftY);
+    l[AXIS_JOY_H] = centered(in.leftX);
+    l[AXIS_JOY_V] = centered(in.leftY);
     if(in.haveIMU) {
-        l[AX_ROT_R] = degrees(in.roll);
-        l[AX_ROT_P] = degrees(in.pitch);
-        l[AX_ROT_H] = degrees(in.heading);
+        l[AXIS_ROT_R] = degrees(in.roll);
+        l[AXIS_ROT_P] = degrees(in.pitch);
+        l[AXIS_ROT_H] = degrees(in.heading);
     }
-    l[AX_POT1] = in.pots[0][0];
-    l[AX_POT2] = in.pots[0][1];
-    l[AX_BATT] = 1;
-    l[AX_BTN1] = button(ControlInput::DPAD_DOWN);
-    l[AX_BTN2] = button(ControlInput::DPAD_RIGHT);
-    l[AX_BTN3] = button(ControlInput::DPAD_LEFT);
-    l[AX_BTN4] = button(ControlInput::DPAD_UP);
-    l[AX_BTN_JOY] = button(ControlInput::LEFT_STICK);
-    l[AX_BTN_L] = button(ControlInput::L1);
-    l[AX_BTN_R] = button(ControlInput::R1);
-    l[AX_BTN_CONF] = button(ControlInput::START);
+    l[AXIS_POT1] = in.pots[0][0];
+    l[AXIS_POT2] = in.pots[0][1];
+    l[AXIS_BATT] = 1;
+    l[AXIS_BTN1] = button(ControlInput::DPAD_DOWN);
+    l[AXIS_BTN2] = button(ControlInput::DPAD_RIGHT);
+    l[AXIS_BTN3] = button(ControlInput::DPAD_LEFT);
+    l[AXIS_BTN4] = button(ControlInput::DPAD_UP);
+    l[AXIS_BTN_JOY] = button(ControlInput::LEFT_STICK);
+    l[AXIS_BTN_L] = button(ControlInput::L1);
+    l[AXIS_BTN_R] = button(ControlInput::R1);
+    l[AXIS_BTN_CONF] = button(ControlInput::START);
     // Right half (secondary)
-    r[AX_JOY_H] = centered(in.rightX);
-    r[AX_JOY_V] = centered(in.rightY);
-    r[AX_POT1] = in.pots[1][0];
-    r[AX_POT2] = in.pots[1][1];
-    r[AX_BATT] = 1;
-    r[AX_BTN1] = button(ControlInput::A);
-    r[AX_BTN2] = button(ControlInput::B);
-    r[AX_BTN3] = button(ControlInput::X);
-    r[AX_BTN4] = button(ControlInput::Y);
-    r[AX_BTN_JOY] = button(ControlInput::RIGHT_STICK);
-    r[AX_BTN_L] = r[AX_BTN_R] = r[AX_BTN_CONF] = 0;
+    r[AXIS_JOY_H] = centered(in.rightX);
+    r[AXIS_JOY_V] = centered(in.rightY);
+    r[AXIS_POT1] = in.pots[1][0];
+    r[AXIS_POT2] = in.pots[1][1];
+    r[AXIS_BATT] = 1;
+    r[AXIS_BTN1] = button(ControlInput::A);
+    r[AXIS_BTN2] = button(ControlInput::B);
+    r[AXIS_BTN3] = button(ControlInput::X);
+    r[AXIS_BTN4] = button(ControlInput::Y);
+    r[AXIS_BTN_JOY] = button(ControlInput::RIGHT_STICK);
+    r[AXIS_BTN_L] = r[AXIS_BTN_R] = r[AXIS_BTN_CONF] = 0;
 }
 
 void Link::loadInputs(const NodeDescription& node) {
@@ -331,7 +322,7 @@ bool Link::setupProtocol() {
 
     proto_ = protocol_;
     tx_ = protocol_->createTransmitter();
-    for(AxisID i = 0; i < 19; i++) tx_->setAxisName(i, AXIS_NAMES[i]);
+    for(AxisID i = 0; i < NUM_AXES; i++) tx_->setAxisName(i, defaultAxisName(i));
     if(!options_.stateFile.empty()) {
         // The pairing (and our copies of the droid's mixes) survive a restart; the protocol saves them on changes.
         useFileStorage(*protocol_, options_.stateFile);
@@ -366,8 +357,8 @@ bool Link::setupCommercial() {
     tx_ = p->createTransmitter();
     // The commercial transmitters start without axes: add the left half's too (renaming only would fail, and
     // the right half would land on 0..18).
-    for(AxisID i = 0; i < 19; i++) if(!tx_->setAxisName(i, AXIS_NAMES[i])) tx_->addAxis(AXIS_NAMES[i], 8);
-    for(AxisID i = 0; i < 19; i++) tx_->addAxis(std::string("R") + AXIS_NAMES[i], 8);
+    for(AxisID i = 0; i < NUM_AXES; i++) if(!tx_->setAxisName(i, defaultAxisName(i))) tx_->addAxis(defaultAxisName(i), 8);
+    for(AxisID i = 0; i < NUM_AXES; i++) tx_->addAxis(std::string("R") + defaultAxisName(i), 8);
     if(!options_.stateFile.empty()) {
         useFileStorage(*p, options_.stateFile);
         p->restore();
@@ -394,15 +385,15 @@ void Link::setCommercialMixes(const NodeAddr& addr) {
         InputID in = proto_->inputWithName(addr, input);
         if(in != INPUT_INVALID) mm.setMix(in, AxisMix(axis, ip));
     };
-    set(INPUT_NAME_SPEED, AX_JOY_V, INTERP_LIN_CENTERED);
+    set(INPUT_NAME_SPEED, AXIS_JOY_V, INTERP_LIN_CENTERED);
     // Droid Depot turns the other way round from the stick, Sphero doesn't (tested, as on Monaco Remotes)
-    set(INPUT_NAME_TURN_RATE, AX_JOY_H, options_.commercial == DROIDDEPOT_BLE ? INTERP_LIN_CENTERED_INV : INTERP_LIN_CENTERED);
+    set(INPUT_NAME_TURN_RATE, AXIS_JOY_H, options_.commercial == DROIDDEPOT_BLE ? INTERP_LIN_CENTERED_INV : INTERP_LIN_CENTERED);
     // Sphero's dome only takes positions: the right stick sets the angle (and it springs back to the front)
-    if(options_.commercial == SPHERO_BLE) set(INPUT_NAME_DOME_ANGLE, R + AX_JOY_H, INTERP_LIN_CENTERED);
-    else set(INPUT_NAME_DOME_RATE, R + AX_JOY_H, INTERP_LIN_CENTERED);
+    if(options_.commercial == SPHERO_BLE) set(INPUT_NAME_DOME_ANGLE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
+    else set(INPUT_NAME_DOME_RATE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
     const char* fourth = options_.commercial == DROIDDEPOT_BLE ? "Accessory" : INPUT_NAME_EMOTE_3;
     const char* emotes[] = {INPUT_NAME_EMOTE_0, INPUT_NAME_EMOTE_1, INPUT_NAME_EMOTE_2, fourth, INPUT_NAME_EMOTE_4};
-    const AxisID buttons[] = {AxisID(R + AX_BTN1), AxisID(R + AX_BTN2), AxisID(R + AX_BTN3), AxisID(R + AX_BTN4), AxisID(R + AX_BTN_JOY)};
+    const AxisID buttons[] = {AxisID(R + AXIS_BTN1), AxisID(R + AXIS_BTN2), AxisID(R + AXIS_BTN3), AxisID(R + AXIS_BTN4), AxisID(R + AXIS_BTN_JOY)};
     for(int i = 0; i < 5; i++) set(emotes[i], buttons[i], INTERP_LIN_POSITIVE);
 }
 

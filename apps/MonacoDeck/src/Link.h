@@ -110,7 +110,7 @@ public:
     //! Ask the droid again for its model and telemetry channels
     void requestModelInfo();
 
-    static const int NUM_AXES = 19;
+    static const int NUM_AXES = bb::rmt::NUM_DEFAULT_AXES;
     //! The axis values this input produces, as the droid sees them (UNIT_UNITY, 0..1): [0..18] the primary (left)
     //! packet, [19..37] the secondary (right) one, i.e. the axis numbers receivers use (SECONDARY_ADD = 19).
     static void axisValues(const ControlInput& in, float out[2 * NUM_AXES]);

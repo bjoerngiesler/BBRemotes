@@ -51,14 +51,12 @@ void setup() {
     while(true);
   }
 
-  // Tell the receiver about the two inputs our droid knows. These are names predefined by the library
-  // but you can use any string.
-  speedInput = rx->addInput(INPUT_NAME_SPEED, speed);
-  turnInput = rx->addInput(INPUT_NAME_TURN_RATE, turn);
-
-  // Tell the receiver which axis to map to which input, and how to interpolate
-  rx->setMix(speedInput, AxisMix(0, INTERP_LIN_CENTERED));
-  rx->setMix(turnInput, AxisMix(1, INTERP_LIN_CENTERED));
+  // Tell the receiver about the two inputs our droid knows, and which remote axis drives each by default
+  // (linear, -1..1). The input names are predefined by the library, but you can use any string. The axis
+  // constants are the Monaco remotes' layout; other remotes may differ, and remotes can change the mixes.
+  // For another curve or a two-axis mix, pass an AxisMix: e.g. {AXIS_BTN1, INTERP_LIN_POSITIVE}.
+  speedInput = rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);
+  turnInput = rx->addInput(INPUT_NAME_TURN_RATE, turn, AXIS_JOY_H);
 
   // Keep pairing and mixes (also those a remote changes) across restarts, in the ESP32's NVS. The protocol
   // saves them by itself whenever they change. Restore after adding the inputs and setting the default mixes.
