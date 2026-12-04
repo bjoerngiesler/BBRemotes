@@ -27,6 +27,8 @@ public:
 protected:
     float inputVals_[DroidDepotProtocol::NUM_INPUTS];
     bool soundPressed_[3] = {false, false, false};
+    static constexpr float TURN_SCALE = 0.6f;     // the differential for turning (1.0 was uncontrollable)
+    static constexpr uint8_t DOME_POWER = 0xf0;   // dome speed (0xa0 was too slow)
 };
 }; // rmt
 }; // bb

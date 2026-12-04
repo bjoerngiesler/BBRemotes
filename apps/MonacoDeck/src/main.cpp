@@ -944,6 +944,14 @@ int main(int argc, char** argv) {
         std::string droidSub = setup == nullptr ? "press View to set one up" : !prefs.connected ? "not connected" :
                                st.paired ? (st.pairedName == droidLabel ? "paired" : "paired with " + st.pairedName) :
                                (st.ready ? "not paired - press View" : "starting...");
+        // status: what the link is doing (connecting over Bluetooth can take long), then its message for a while
+        {
+            static std::string lastMessage;
+            static unsigned long messageMs = 0;
+            if(st.message != lastMessage) { lastMessage = st.message; messageMs = millis(); }
+            if(st.busy && !st.busyText.empty()) droidSub = st.busyText;
+            else if(!st.message.empty() && millis() - messageMs < 8000) droidSub = st.message;
+        }
         float pillW = fmaxf(c.textWidth(26, droidLabel.c_str()), c.textWidth(20, droidSub.c_str())) + 110;
         c.rect(pillX, 12, pillW, 72, IM_COL32(22, 28, 37, 255), 36);
         c.frame(pillX, 12, pillW, 72, ui::TRACK, 36);

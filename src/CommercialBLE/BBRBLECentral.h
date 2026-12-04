@@ -5,6 +5,7 @@
 #if BBR_HAS_COMMERCIAL_BLE
 
 #include "../BBRTypes.h"
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -38,6 +39,10 @@ public:
     //! A characteristic of the connected peer, by service and characteristic UUID (128 bit, any case): a handle
     //! for write(), or -1 if there is none. Handles are valid until the next connect() or disconnect().
     virtual int characteristic(const char* serviceUUID, const char* charUUID) = 0;
+    //! If set: told what a long call (connect) is doing, for a status line
+    std::function<void(const std::string&)> progress;
+    void report(const std::string& what) { if(progress) progress(what); }
+
     //! Writes to a characteristic: without response if the characteristic allows it, unless `withResponse`
     //! (some droids ignore set-up writes without response).
     virtual bool write(int chr, const uint8_t* data, size_t len, bool withResponse = false) = 0;

@@ -188,6 +188,7 @@ bool SpheroProtocol::connect(const NodeAddr& addr) {
     if(!ok) return false;
 
     if(answerChar_ >= 0 && central_->subscribe(answerChar_)) {
+        progress("Reading the battery state...");
         if(queryBattery()) {
             Serial.printf(" - Battery: %s", batteryStateName(batteryState_));
             if(batteryVoltage_ > 0) Serial.printf(", %.2f V", batteryVoltage_);
@@ -202,7 +203,7 @@ bool SpheroProtocol::connectAPIv2(const NodeAddr& addr) {
     controlChar_ = central_->characteristic(CONTROL_SVC_UUID, CONTROL_CHR_UUID);
     if(initialChar_ >= 0 && controlChar_ < 0) {
         // Seen on BB-9E: in a low-power state it offers only the initial service. Unlock it and connect again.
-        Serial.printf(" - No control service (low-power state?): unlocking and connecting again\n");
+        progress("The droid is in a low-power state: unlocking and connecting again...");
         initialWrites();
         central_->disconnect();
         delay(1500);
@@ -218,15 +219,13 @@ bool SpheroProtocol::connectAPIv2(const NodeAddr& addr) {
     }
     Serial.printf(" - Found the characteristics\n");
 
-    Serial.printf(" - Doing initial writes... ");
+    progress("Unlocking...");
     initialWrites();
-    Serial.printf("done.\n");
 
     answerChar_ = controlChar_;   // answers come back as notifications on the control characteristic
 
-    Serial.printf(" - Waking up from sleep... ");
+    progress("Waking it up...");
     setAwake(true); // was sleep(false), which called the POSIX sleep() instead
-    Serial.printf("done.\n");
 
     return true;
 }
@@ -244,7 +243,7 @@ bool SpheroProtocol::connectAPIv1() {
     Serial.printf(" - Found the characteristics\n");
 
     // Unlock the droid, set the transmit power (7: as the Sphero app does), wake it up
-    Serial.printf(" - Unlocking and waking up... ");
+    progress("Unlocking and waking it up...");
     // (with response: tested so on BB-8)
     const char* unlock = "011i3";
     central_->write(antiDoS, (const uint8_t*)unlock, strlen(unlock), true);

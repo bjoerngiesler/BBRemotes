@@ -354,6 +354,11 @@ bool Link::setupCommercial() {
         return false;
     }
     proto_ = p;
+    // what connecting is doing, for the status line (Bluetooth connects can take long)
+    ((BLEProtocol*)p)->setProgressCallback([this](const std::string& what) {
+        std::lock_guard<std::mutex> l(mutex_);
+        status_.busyText = what;
+    });
     tx_ = p->createTransmitter();
     // The commercial transmitters start without axes: add the left half's too (renaming only would fail, and
     // the right half would land on 0..18).
@@ -373,7 +378,13 @@ bool Link::setupCommercial() {
             }
         }
         refreshPairedStatus();
-        if(!p->pairedNodes().empty()) p->connect();   // the droid paired last time, if it is on
+        if(!p->pairedNodes().empty()) {   // the droid paired last time, if it is on
+            { std::lock_guard<std::mutex> l(mutex_); status_.busy = true; status_.busyText = "Connecting..."; }
+            bool ok = p->connect();
+            std::lock_guard<std::mutex> l(mutex_);
+            status_.busy = false;
+            status_.message = ok ? "Connected" : "Droid not reachable -- trying again";
+        }
     }
     {
         std::lock_guard<std::mutex> l(mutex_);

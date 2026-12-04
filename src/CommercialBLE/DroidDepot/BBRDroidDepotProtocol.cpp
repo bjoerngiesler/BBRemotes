@@ -61,7 +61,7 @@ bool DroidDepotProtocol::initialWrites() {
         return false;
     }
 
-    Serial.printf("Doing initial writes\n");
+    progress("Sending the start-up commands (about 5 s)...");
     static const uint8_t init1[] = {0x22, 0x20, 0x01};
     static const uint8_t init2[] = {0x27, 0x42, 0x0f, 0x44, 0x44, 0x00, 0x1f, 0x00};
     static const uint8_t init3[] = {0x27, 0x42, 0x0f, 0x44, 0x44, 0x00, 0x18, 0x02};

@@ -90,6 +90,7 @@ public:
         chars_.clear();
         { std::lock_guard<std::mutex> l(rxMutex_); rx_.clear(); }
         if(client_->isConnected()) client_->disconnect();
+        report("Connecting over Bluetooth...");
         // NimBLE negotiates the MTU by itself. Writes longer than MTU-3 become long writes with response.
         if(!client_->connect(NimBLEAddress(addr.toString(), randomAddress ? BLE_ADDR_RANDOM : BLE_ADDR_PUBLIC))) return false;
         Serial.printf("BLE: MTU %d\n", client_->getMTU());

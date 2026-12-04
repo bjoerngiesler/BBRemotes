@@ -969,11 +969,13 @@ public:
         devPath_ = adapter_ + "/dev_" + pathAddress(addr);
         // BlueZ connects only to devices it has seen: if it hasn't (yet), look for it for a few seconds
         if(!hasObject(devPath_)) {
+            report("Searching for the droid (not seen yet, up to 8 s)...");
             startDiscovery();
             for(int i = 0; i < 16 && !hasObject(devPath_); i++) usleep(500000);
             stopDiscovery();
             if(!hasObject(devPath_)) { fprintf(stderr, "BLE: %s not found\n", addr.toString().c_str()); devPath_.clear(); return false; }
         }
+        report("Connecting over Bluetooth (up to 30 s)...");
         sd_bus_error err = SD_BUS_ERROR_NULL;
         int r = callWithTimeout(devPath_.c_str(), "org.bluez.Device1", "Connect", 30000000, &err);
         if(r < 0 && !(err.name && strstr(err.name, "AlreadyConnected"))) {
@@ -985,6 +987,7 @@ public:
         sd_bus_error_free(&err);
         (void)randomAddress;   // BlueZ knows the address type from its scan
         // the GATT objects exist once BlueZ has resolved the services
+        report("Reading the droid's services...");
         for(int i = 0; i < 100; i++) {
             int resolved = 0;
             sd_bus_get_property_trivial(bus_, BLUEZ, devPath_.c_str(), "org.bluez.Device1", "ServicesResolved", nullptr, 'b', &resolved);

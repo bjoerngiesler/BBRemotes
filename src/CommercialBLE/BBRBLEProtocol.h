@@ -33,7 +33,15 @@ public:
 
     virtual bool connect() override;
 
+    //! Told what connecting is doing ("Searching for the droid...", "Unlocking..."), for a status line. Called
+    //! from the thread that connects.
+    void setProgressCallback(std::function<void(const std::string&)> cb);
+
 protected:
+    //! Logs a connection step and tells the progress callback
+    void progress(const std::string& what);
+    std::function<void(const std::string&)> progressCB_;
+
     virtual bool connect(const NodeAddr& addr) override = 0;
     //! Connects to the node at the BLE level, with the address type remembered from discovery or pairing.
     bool connectDevice(const NodeAddr& addr);

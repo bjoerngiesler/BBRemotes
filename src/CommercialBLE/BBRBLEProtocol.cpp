@@ -31,6 +31,7 @@ bool BLEProtocol::init(const std::string& nodeName) {
         bb::rmt::printf("No Bluetooth LE central on this platform\n");
         return false;
     }
+    central_->progress = progressCB_;
     if(!central_->begin(nodeName)) return false;
     nodeName_ = nodeName;
     initialized_ = true;
@@ -69,12 +70,25 @@ bool BLEProtocol::discoverNodes(float timeout) {
     return true;
 }
 
+void BLEProtocol::setProgressCallback(std::function<void(const std::string&)> cb) {
+    progressCB_ = cb;
+    if(central_ != nullptr) central_->progress = cb;
+}
+
+void BLEProtocol::progress(const std::string& what) {
+    Serial.printf("%s\n", what.c_str());
+    if(progressCB_) progressCB_(what);
+}
+
 bool BLEProtocol::connectDevice(const NodeAddr& addr) {
     if(!initialized_) return false;
     bool random = true;   // what the commercial droids use
     for(auto& n: pairedNodes_) if(n.addr == addr) random = n.protoSpecific != 0;
     for(auto& n: discoveredNodes_) if(n.addr == addr) random = n.protoSpecific != 0;
-    Serial.printf("Connecting to %s\n", addr.toString().c_str());
+    std::string name;
+    for(auto& n: pairedNodes_) if(n.addr == addr) name = std::string(n.name);
+    for(auto& n: discoveredNodes_) if(n.addr == addr) name = std::string(n.name);
+    progress("Connecting to " + (name.empty() ? addr.toString() : name) + "...");
     if(!central_->connect(addr, random)) {
         Serial.printf("Connecting failed\n");
         return false;

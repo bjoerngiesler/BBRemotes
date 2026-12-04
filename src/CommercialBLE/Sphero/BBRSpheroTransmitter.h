@@ -34,6 +34,7 @@ protected:
     bool transmitBallV2(const MixManager& mgr);     // BB-9E
     //! A button input (by name) went from released to pressed since the last call
     bool pressed(const MixManager& mgr, const char* input);
+    void sendRaw(float left, float right);
     void handleLights(const MixManager& mgr);
     //! Ball class: speed [-1, 1] and the heading to roll towards, [0, 360), from the mixes
     void ballSpeedHeading(const MixManager& mgr, float& speed, uint16_t& heading);
@@ -52,6 +53,8 @@ protected:
     static constexpr float MAX_TURN_RATE = 180.0f;    // ball class: degrees per second at full Turn Rate
 
     std::map<std::string, float> lastButtons_;   // button inputs last time, for pressed()
+    bool stillSent_;                 // R2 class: "motors off" sent, nothing since
+    static constexpr float MOVING = 0.15f;   // R2-Q5: speed or turn above this lowers the third leg
     uint8_t colorIndex_;             // the next colour LightColor sets
     bool logicOn_, holoOn_, backOn_; // light states (as far as we know)
     bool threeLegs_;                 // R2 class: third leg down (we told it to)

@@ -34,6 +34,7 @@ SpheroTransmitter::SpheroTransmitter(SpheroProtocol *proto): TransmitterBase<Sph
     domeAngle_ = 0;
     heading_ = 0;
     lastMs_ = 0;
+    stillSent_ = false;
     colorIndex_ = 0;
     logicOn_ = true;    // what the droids start with
     holoOn_ = false;
@@ -181,6 +182,17 @@ bool SpheroTransmitter::transmitBallV2(const MixManager& mgr) {
     return protocol_->transmitCommand(CMD_MOVE, moveBuf, 4);
 }
 
+// Raw motors, [-1, 1] each. Standing still is sent once, not over and over: R2-D2 takes any motor command as
+// driving and lowers its third leg again, so "two legs" wouldn't stay.
+void SpheroTransmitter::sendRaw(float left, float right) {
+    uint8_t l = uint8_t(fabs(left) * 255.0f), r = uint8_t(fabs(right) * 255.0f);
+    bool still = l == 0 && r == 0;
+    if(still && stillSent_) return;
+    stillSent_ = still;
+    uint8_t rawBuf[4] = {uint8_t(left > 0 ? 1 : left < 0 ? 2 : 0), l, uint8_t(right > 0 ? 1 : right < 0 ? 2 : 0), r};
+    protocol_->transmitCommand(CMD_RAW, rawBuf, 4);
+}
+
 bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
     float dome = 0;
     const NodeDescription& descr = protocol_->pairedNodes()[0];
@@ -223,14 +235,13 @@ bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
 
         if(protocol_->connectedModel() == SpheroProtocol::MODEL_R2Q5) {
             float turn = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_TURN_RATE));
-            bool moving = fabs(speed) > 0.05f || fabs(turn) > 0.05f;
+            bool moving = fabs(speed) > MOVING || fabs(turn) > MOVING;
             if(moving) lastMovingMs_ = now;
             if(moving && !threeLegs_) setStance(true);
             else if(!moving && threeLegs_ && !manualThreeLegs_ && now - lastMovingMs_ > TWO_LEGS_AFTER_MS) setStance(false);
         }
         if(stanceChangeMs_ != 0 && now - stanceChangeMs_ < STANCE_CHANGE_MS) {   // the legs are moving: don't drive
-            uint8_t rawBuf[4] = {0, 0, 0, 0};
-            protocol_->transmitCommand(CMD_RAW, rawBuf, 4);
+            sendRaw(0, 0);
             return true;
         }
     }
@@ -245,11 +256,7 @@ bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
     } else {
         // Turn Rate (or none): raw motors, mixed differentially like Droid Depot. Positive turn turns right.
         float turn = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_TURN_RATE));
-        float left = constrain(speed + turn, -1.0f, 1.0f);
-        float right = constrain(speed - turn, -1.0f, 1.0f);
-        uint8_t rawBuf[4] = {uint8_t(left > 0 ? 1 : left < 0 ? 2 : 0), uint8_t(fabs(left) * 255.0f),
-                             uint8_t(right > 0 ? 1 : right < 0 ? 2 : 0), uint8_t(fabs(right) * 255.0f)};
-        protocol_->transmitCommand(CMD_RAW, rawBuf, 4);
+        sendRaw(constrain(speed + turn, -1.0f, 1.0f), constrain(speed - turn, -1.0f, 1.0f));
     }
 
     uint8_t emoteBuf[2];

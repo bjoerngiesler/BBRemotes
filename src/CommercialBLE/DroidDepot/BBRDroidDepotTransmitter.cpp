@@ -44,16 +44,18 @@ bool DroidDepotTransmitter::transmit() {
 
     // Speed and turn are each in [-1, 1], so their sum and difference are in [-2, 2]. Clamp, or the
     // power bytes below overflow at full speed plus full turn.
-    float mot0 = constrain(inputVals_[DroidDepotProtocol::INPUT_SPEED]-inputVals_[DroidDepotProtocol::INPUT_TURN], -1.0f, 1.0f);
-    float mot1 = constrain(inputVals_[DroidDepotProtocol::INPUT_SPEED]+inputVals_[DroidDepotProtocol::INPUT_TURN], -1.0f, 1.0f);
+    // Turn at TURN_SCALE: the full differential was uncontrollable (tested on the Deck).
+    float turn = inputVals_[DroidDepotProtocol::INPUT_TURN] * TURN_SCALE;
+    float mot0 = constrain(inputVals_[DroidDepotProtocol::INPUT_SPEED]-turn, -1.0f, 1.0f);
+    float mot1 = constrain(inputVals_[DroidDepotProtocol::INPUT_SPEED]+turn, -1.0f, 1.0f);
     float dome = inputVals_[DroidDepotProtocol::INPUT_DOME];
 
     uint8_t mot0DirByte = (mot0 < 0 ? 0x80 : 0x00) | 0;
     uint8_t mot1DirByte = (mot1 < 0 ? 0x80 : 0x00) | 1;
-    uint8_t mot2DirByte = (dome < 0 ? 0x80 : 0x00) | 2;
+    uint8_t mot2DirByte = (dome > 0 ? 0x80 : 0x00) | 2;   // reversed: positive (stick right) turns the dome right (tested on the Deck)
     uint8_t mot0PowerByte = fabs(mot0)*255;
     uint8_t mot1PowerByte = fabs(mot1)*255;
-    uint8_t mot2PowerByte = fabs(dome) > 0.1 ? 0xa0 : 0x0;
+    uint8_t mot2PowerByte = fabs(dome) > 0.1 ? DOME_POWER : 0x0;   // the dome motor only on or off
     //bb::rmt::printf("mot0: %f mot1: %f dome: %f 0x%x 0x%x\n", mot0, mot1, dome, mot2DirByte, mot2PowerByte);
 
     uint8_t motCmd[] = {0x29, 0x42, 0x05, 0x46, mot0DirByte, mot0PowerByte, 0x01, 0x2C, 0x00, 0x00,
