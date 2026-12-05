@@ -19,6 +19,14 @@ permissions:
   contents: write   # to attach files to a release
 
 jobs:
+  # The library's host tests (wire format golden bytes included) with another compiler and CPU: Apple Clang on arm64.
+  macos-tests:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Host tests
+        run: make -C test/host check
+
   linux:
     runs-on: ubuntu-22.04
     env:

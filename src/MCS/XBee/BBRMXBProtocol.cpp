@@ -43,6 +43,7 @@ void bb::rmt::MXBProtocol::setPAN(uint16_t pan) {
 }
 
 bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan, HardwareSerial *uart) {
+	if(!wireFormatOK()) return false; // see BBRMPacket.h
 	if(initialized_) {
 		printf("Already initialized\n");
 		return true;

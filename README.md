@@ -162,7 +162,7 @@ See [`apps/Simulator`](apps/Simulator).
 **Platforms**
 - **ESP32** (Arduino core 3, NimBLE), Arduino **SAMD** and **mbed Nano** boards
 - **macOS and Linux**
-- **Windows** coming soon
+- **Windows** coming soon (built with MinGW-w64 or Clang; MSVC can't lay out the packets)
 
 **Tools**
 - [`examples/MonacoHostTools`](examples/MonacoHostTools): command-line receiver, transmitter and a bridge to
@@ -251,7 +251,8 @@ Stable parts change only with a new major version; experimental parts can change
 changes only when the packets change incompatibly. Nodes with different protocol versions don't pair, and the
 remotes and Monaco Deck say which side needs a firmware update, instead of failing silently. BBRemotes 1.0 is
 protocol version 1; firmware from before 1.0 is version 0 and doesn't pair with 1.0 nodes. Within a protocol
-version, new features use the free bits in the packets, and older nodes ignore them.
+version, new features use the free bits in the packets, and older nodes ignore them. The wire format is
+specified byte by byte in [doc/Protocol.md](doc/Protocol.md), for anyone who wants to write their own client.
 
 Questions, bug reports, or a droid of your own to connect? Join us on
 **[Discord](https://discord.gg/wEAYUV2dQq)**.

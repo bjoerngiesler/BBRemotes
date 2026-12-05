@@ -1,0 +1,524 @@
+# The Monaco wire protocol
+
+This document describes the Monaco protocol at byte level: enough to write a compatible implementation,
+for example in Python or on another microcontroller, or to read packet dumps. The reference
+implementation is `src/MCS/` (packet definitions in [BBRMPacket.h](../src/MCS/BBRMPacket.h), behaviour in
+[BBRMProtocol.cpp](../src/MCS/BBRMProtocol.cpp)). When this document and the code disagree, the code
+wins, and this document has a bug.
+
+This describes **protocol version 1** (BBRemotes 1.0). See [Versioning](#versioning).
+
+What the protocol guarantees, and what it doesn't, is described in [Safety.md](Safety.md) and
+[Security.md](Security.md). In short: Monaco has no encryption and no authentication. Anyone in radio
+range who knows this document can talk to your droid.
+
+## Overview
+
+- Every message is one **packet of 18 bytes**: 1 header byte, 16 payload bytes, 1 CRC byte.
+- There are four packet types: **control** (remote → droid, the stick values), **state** (droid → remote,
+  telemetry), **config** (request/reply: parameters, mixes, channel changes, ...) and **pairing**.
+- Nodes are addressed by a **node address** that depends on the transport (MAC, XBee address, IP and
+  port, ...). Addresses are not part of the packet; the transport delivers them.
+- Nodes only act on packets from nodes they are **paired** with (except pairing packets themselves).
+  Pairing is stored on both sides.
+- The same packets travel over ESP-NOW, XBee, UDP, Bluetooth LE and a serial line (Sat). See
+  [Transports](#transports).
+
+## Conventions
+
+**Byte offsets** in this document count from the start of the 18-byte packet: byte 0 is the header, bytes
+1..16 the payload, byte 17 the CRC. (The comments in BBRMPacket.h count from the start of each payload
+struct instead, so they are one less.)
+
+**Bit fields** are packed **LSB first**: the first field of a struct starts at bit 0 of its first byte,
+the next field follows at the next bit, and fields cross byte boundaries freely. Bit *n* of a struct is
+bit *n* mod 8 (0 = least significant) of the struct's byte *n* / 8. A multi-bit field stores its least
+significant bit at the lowest bit number. This is how GCC and Clang lay out bit fields on little-endian
+machines, which is what the reference implementation relies on (see [Portability](#portability)).
+
+**Multi-byte integers and floats** that are not bit fields are **little-endian**; floats are IEEE 754
+single precision.
+
+**Unused bytes and bits** are sent as 0 and ignored on receipt. Fields marked "since version 1" are 0 in
+packets from older firmware.
+
+To extract a field of width *w* at struct bit *n* from a byte array `b`:
+
+```python
+def field(b, n, w):
+    v = int.from_bytes(b, "little")    # the whole struct as one little-endian number
+    return (v >> n) & ((1 << w) - 1)
+```
+
+## The packet
+
+| Byte | Bits | Field | Meaning |
+|---|---|---|---|
+| 0 | 0..1 | type | 0 control, 1 state, 2 config, 3 pairing |
+| 0 | 2..3 | source | 0 left remote, 1 right remote, 2 droid, 3 test only |
+| 0 | 4..6 | seqnum | sequence number, 0..7, wraps |
+| 0 | 7 | extended | with type state: an extended telemetry packet |
+| 1..16 | | payload | depends on type |
+| 17 | | crc | CRC over bytes 0..16 |
+
+**Source** says what kind of device sent the packet. It is informational; receivers don't filter on it.
+
+**Seqnum** counts packets per sender, modulo 8. A transmitter uses the same sequence number for the
+control packet of one frame to all its receivers. Receivers don't rely on it (it is too short to detect
+anything but short gaps).
+
+### CRC
+
+The CRC is CRC-7 with polynomial x⁷ + x³ + 1 (0x09), initial value 0, computed MSB first over bytes
+0..16, and stored **shifted left by one**: the 7 CRC bits are bits 1..7 of byte 17, bit 0 is 0. Packets
+with a wrong CRC are dropped.
+
+```python
+def crc(packet17):
+    c = 0
+    for b in packet17:
+        c ^= b
+        for _ in range(8):
+            c = ((c << 1) ^ 0x12) & 0xff if c & 0x80 else (c << 1) & 0xff
+    return c
+```
+
+The CRC detects transmission errors on transports that don't check frames themselves (the serial line).
+It is not a security measure.
+
+## Control packets (type 0)
+
+Sent by transmitters (remotes) to every paired node that is paired as a receiver, typically 25 times a
+second (`Protocol::setTransmitFrequencyHz()`). The payload is 14 bytes (packet bytes 1..14) of bit
+fields; bytes 15 and 16 are unused. Bit numbers below are within the payload, so bit *n* is in packet
+byte 1 + *n* / 8.
+
+| Bits | Field | Width | Default meaning (see below) |
+|---|---|---|---|
+| 0..9 | axis 0 | 10 | stick horizontal |
+| 10..19 | axis 1 | 10 | stick vertical |
+| 20..29 | axis 2 | 10 | remote roll |
+| 30..39 | axis 3 | 10 | remote pitch |
+| 40..49 | axis 4 | 10 | remote heading |
+| 50..57 | axis 5 | 8 | acceleration x |
+| 58..65 | axis 6 | 8 | acceleration y |
+| 66..73 | axis 7 | 8 | acceleration z |
+| 74..81 | axis 8 | 8 | potentiometer 1 |
+| 82..89 | axis 9 | 8 | potentiometer 2 |
+| 90..94 | axis 10 | 5 | remote battery |
+| 95 | axis 11 | 1 | button 1 |
+| 96 | axis 12 | 1 | button 2 |
+| 97 | axis 13 | 1 | button 3 |
+| 98 | axis 14 | 1 | button 4 |
+| 99 | axis 15 | 1 | stick button |
+| 100 | axis 16 | 1 | left top button |
+| 101 | axis 17 | 1 | right top button |
+| 102 | axis 18 | 1 | confirm button |
+| 103 | primary | 1 | 1: primary packet, 0: secondary packet |
+| 104 | estop | 1 | emergency stop (since version 1) |
+| 105 | heartbeatActive | 1 | the transmitter supplies a heartbeat (since version 1) |
+| 106..109 | heartbeat | 4 | heartbeat counter (since version 1) |
+| 110..111 | | 2 | unused, 0 |
+
+**Axis values** are unsigned integers from 0 to 2^width − 1. A value *v* in the range −1..1 (a centered
+axis like a stick) is sent as ⌊(*v* + 1) / 2 · (2^width − 1)⌋, so a centered stick is 511 on a 10-bit
+axis and 127 on an 8-bit axis. A value in 0..1 is sent as ⌊*v* · (2^width − 1)⌋. Buttons are 0 or 1.
+
+**The axis meanings** in the table are the layout of the Monaco Remotes and Monaco Deck
+(`AXIS_JOY_H` ... in [BBRTypes.h](../src/BBRTypes.h)). They are advisory: the protocol doesn't fix
+which control sits on which axis. A droid maps axes to its inputs through *mixes* that the remote can
+read and change (config packets, below).
+
+**Primary and secondary.** A pair of remotes (left and right) sends as one transmitter: the left
+remote's axes go in the primary packet, the right remote's in a secondary packet right after it, with
+`primary` = 0. Receivers see the secondary packet's axes as axis IDs 19..37 (axis *n* + 19,
+`SECONDARY_ADD`). Only the primary packet counts for the link timeout and the heartbeat.
+
+**E-stop** (bit 104). While set, the receiver latches its emergency stop: all inputs go to their
+failsafe values, independent of the mixes, and stay there until the droid resets it (locally, or on a
+`CONFIG_RESET_ESTOP` request if the droid allows that). A transmitter sends the bit for at least 500 ms
+once it is set, so a short press reaches the droid even if packets are lost. Both primary and
+secondary packets carry it, and it is honoured from either.
+
+**Heartbeat** (bits 105..109). If `heartbeatActive` is 1, the transmitter's control loop advances the
+4-bit counter; the counter steps at most once per packet. If the counter in a sender's primary packets
+doesn't change for longer than the receiver's link timeout, the receiver treats the link as lost (its
+radio is still sending, but the program behind it has hung) and ignores the packets, except for the
+E-stop bit. If `heartbeatActive` is 0, the receiver doesn't check the counter.
+
+Control packets from nodes that are not paired with the receiver are ignored.
+
+## State packets (type 1)
+
+### Telemetry (extended = 0)
+
+Sent by a droid to every node paired with it as a configurator (every remote that paired with it), at a
+rate the droid chooses. Payload bits, within packet bytes 1..9:
+
+| Bits | Field | Width | Meaning |
+|---|---|---|---|
+| 0..1 | battStatus | 2 | 0 OK, 1 degraded, 2 error, 3 not applicable |
+| 2..3 | driveStatus | 2 | as above |
+| 4..5 | servoStatus | 2 | as above |
+| 6..7 | droidStatus | 2 | as above (overall) |
+| 8..10 | driveMode | 3 | 0 off, 1 velocity, 2 auto position, 3 position, 4 autonomous, 5..7 custom |
+| 11 | estopLatched | 1 | the droid's E-stop is latched (since version 1) |
+| 12..15 | | 4 | unused |
+| 16..27 | speed | 12 | signed (two's complement), mm/s, −2048..2047 |
+| 28..37 | pitch | 10 | 360/1024° steps, 0..1023; values above 180° mean negative angles |
+| 38..47 | roll | 10 | as pitch |
+| 48..57 | heading | 10 | 360/1024° steps, 0..360° |
+| 58..63 | battCurrent | 6 | 0.1 A steps, 0..6.3 A |
+| 64..71 | battVoltage | 8 | 3 V + 0.1 V steps, 3..28.5 V |
+
+Packet bytes 10..16 are unused. State packets from unpaired nodes are ignored.
+
+### Extended telemetry frames (extended = 1)
+
+A droid can publish any number of named telemetry channels (see [BBRTelemetry.h](../src/BBRTelemetry.h)).
+A paired node discovers them with config requests 18..22 and asks for a stream with
+`CONFIG_TELEM_STREAM`. The droid then sends *frames* to that node at the requested rate; a frame holds the
+value of every channel, six per packet:
+
+| Byte | Field | Meaning |
+|---|---|---|
+| 1..2 | timestamp | the droid's clock in ms, uint16, wraps |
+| 3 | frame | frame counter, wraps |
+| 4 bits 0..3 | part | packet number within the frame, 0..15 |
+| 4 bits 4..7 | parts | packets per frame **minus 1** (0..15 means 1..16) |
+| 5..16 | values | six int16, channels part·6 .. part·6+5; unused slots 0 |
+
+A channel's value is its int16 times its `scale` (from `CONFIG_GET_TELEM_CHANNEL_INFO`). At most 96
+channels fit into a frame. The stream stops if the requester doesn't renew it (send
+`CONFIG_TELEM_STREAM` again) within 5 seconds, so a remote that goes away doesn't leave a droid
+sending forever.
+
+## Config packets (type 2)
+
+Config packets are request/reply. Byte 1 holds the request type and the reply state:
+
+| Byte | Bits | Field | Meaning |
+|---|---|---|---|
+| 1 | 0..5 | type | request type, see the table below |
+| 1 | 6..7 | reply | 0 no reply wanted, 1 reply wanted, 2 reply: OK, 3 reply: error |
+| 2..16 | | payload | depends on type |
+
+The **reply** is the request packet sent back with `reply` set to 2 or 3 and the payload filled in where
+the request asks for data. A requester matches a reply by sender, type and the identifying fields
+(group, index, offset). Requests are idempotent; the reference requester tries three times, waiting
+300 ms for a reply each time.
+
+Who may send what:
+
+- **Inputs and mixes** (4..7): only nodes paired as configurators.
+- **Parameters** (8..15): every paired node may read; only configurators may set and save.
+- **Telemetry and model** (18..24): every paired node.
+- **Channel change** (16, 17): configurators.
+- **E-stop reset** (25): paired transmitters and configurators, and only if the droid allows remote reset.
+
+| Type | Name | Payload (from byte 2) |
+|---|---|---|
+| 4 | GET_NUM_INPUTS | reply: count (1) |
+| 5 | GET_INPUT_NAME | index (1), name (packed name, 10 bytes = 13 chars) |
+| 6 | GET_MIX | mix packet, request: input only |
+| 7 | SET_MIX | mix packet |
+| 8 | GET_NUM_PARAMS | group (1), reply: count (1) |
+| 9 | GET_PARAM_NAME | group (1), index (1), reply: name (packed name, 13 bytes = 17 chars) |
+| 10 | GET_PARAM_VALUE | value packet, or string chunk packet for string parameters |
+| 11 | SET_PARAM_VALUE | value packet, or string chunk packet |
+| 12 | GET_NUM_PARAM_GROUPS | reply: count (1) |
+| 13 | GET_PARAM_GROUP_NAME | group (1), reply: name (packed name, 14 bytes = 18 chars) |
+| 14 | GET_PARAM_INFO | info packet |
+| 15 | SAVE_PARAMS | none |
+| 16 | SET_CHANNEL | channel (1), timeout in 0.1 s (1) |
+| 17 | CONFIRM_CHANNEL | channel (1) |
+| 18 | GET_NUM_TELEM_GROUPS | reply: count (1) |
+| 19 | GET_TELEM_GROUP_NAME | group (1), reply: name (packed name, 14 bytes) |
+| 20 | GET_NUM_TELEM_CHANNELS | group (1), reply: count (1) |
+| 21 | GET_TELEM_CHANNEL_NAME | group (1), index (1), reply: name (packed name, 13 bytes) |
+| 22 | GET_TELEM_CHANNEL_INFO | group (1), index (1), reply: unit (1), scale (float, 4), stream index (1) |
+| 23 | TELEM_STREAM | request: rate in Hz (1, 0 = stop); reply: rate, channels per frame (1), packets per frame (1) |
+| 24 | GET_MODEL | reply: droid type (1), model name (packed name, 13 bytes) |
+| 25 | RESET_ESTOP | none (since version 1) |
+| 63 | FACTORY_RESET | reserved, not implemented in 1.0 |
+
+Types 0..3 and 26..62 are unused.
+
+### Mix packet
+
+| Byte | Field |
+|---|---|
+| 2 | input ID |
+| 3..7 | interpolation 1: five int8 at 0, 25, 50, 75, 100 % |
+| 8..12 | interpolation 2: five int8 |
+| 13..14 | bits 0..6: axis 1, bits 7..13: axis 2, bits 14..15: mix type (bit field over both bytes) |
+
+Axis 127 means "no axis". See `AxisMix` in [BBRTypes.h](../src/BBRTypes.h) for how a mix computes an input
+value.
+
+### Parameter packets
+
+Parameters are organized in groups; groups and parameters are addressed by index. Types
+(`Parameter::Type`): 0 bool, 1 int, 2 float, 3 string.
+
+**Value packet** (types 10 and 11, non-string parameters):
+
+| Byte | Field |
+|---|---|
+| 2 | group |
+| 3 | index |
+| 4 | type; a SET with the wrong type is refused |
+| 5..8 | value: int32 for bool (0/1) and int, float for float, little-endian |
+
+Reading a *secret* parameter (for example a Wi-Fi password) is refused with an error reply.
+
+**Info packet** (type 14):
+
+| Byte | Bits | Field |
+|---|---|---|
+| 2 | | group |
+| 3 | | index |
+| 4 | 0..2 | type |
+| 4 | 3 | has minimum |
+| 4 | 4 | has maximum |
+| 4 | 5 | read-only |
+| 4 | 6 | secret: can be set, never read |
+| 4 | 7 | unused |
+| 5..8 | | minimum (raw value, in the parameter's type) |
+| 9..12 | | maximum; for strings the maximum length |
+| 13..16 | | step |
+
+**String chunk packet** (types 10 and 11, string parameters). Strings travel in chunks of up to 9
+characters:
+
+| Byte | Field |
+|---|---|
+| 2 | group |
+| 3 | index |
+| 4 | type (3) |
+| 5 | offset of this chunk in the string |
+| 6 | total length of the string |
+| 7 | checksum: low byte of the CRC-32 (IEEE, as in zlib) of the whole string |
+| 8..16 | up to 9 characters from offset, zero-padded |
+
+To *read*, request offset 0, 9, 18, ... until the total length is covered. If the total length or the
+checksum changes between chunks, the value changed while reading: start again. To *write*, send all
+chunks; the droid collects them and applies the value only after the last one arrives, and only if the
+checksum matches. A parameter never holds half a string.
+
+### Channel change
+
+Changing the radio channel of a remote and its droids is two-phase, so that no node gets lost on a
+channel the others never reach:
+
+1. The configurator sends `SET_CHANNEL` (channel, timeout) to each node. Each node replies OK, switches
+   to the new channel and broadcasts a come-alive packet there every 200 ms.
+2. The configurator, now on the new channel too, sends `CONFIRM_CHANNEL` to each node. A node that gets
+   it stores the new channel. A node that doesn't get it within the timeout falls back to its old
+   channel and broadcasts a come-alive packet there.
+
+Channel numbers depend on the transport (ESP-NOW: Wi-Fi channels 1..13; XBee: 0x0B..0x1A).
+
+## Pairing packets (type 3)
+
+Byte 1 is the pairing type:
+
+| Type | Name | Sent by | Payload |
+|---|---|---|---|
+| 0 | DISCOVERY_BROADCAST | the node that searches (a remote) | node info |
+| 1 | DISCOVERY_REPLY | nodes in pairing mode | node info |
+| 2 | REQUEST | the searching node, to one node | request |
+| 3 | REPLY | the requested node | reply |
+| 4 | INTRODUCTION | reserved, not used in 1.0 | |
+| 5 | COMEALIVE | any node after boot or a channel change | node info |
+| 6 | UNPAIR_INFO | a node that unpairs, to its partner | unpair info |
+
+**Node info** (discovery broadcast, discovery reply, come-alive):
+
+| Byte | Bits | Field |
+|---|---|---|
+| 2 | | builder ID (0 = any) |
+| 3 | | station ID |
+| 4 | | station detail (for droids: the droid type) |
+| 5 | 0 | is transmitter |
+| 5 | 1 | is receiver |
+| 5 | 2 | is configurator |
+| 5 | 3..7 | protocol version (since version 1; 0 before) |
+| 6..15 | | name: up to 10 characters, zero-padded, no terminator needed |
+
+**Request:**
+
+| Byte | Bits | Field |
+|---|---|---|
+| 2..5 | | pairing secret, uint32 little-endian |
+| 6 | 0 | pair as configurator |
+| 6 | 1 | pair as transmitter |
+| 6 | 2 | pair as receiver |
+| 6 | 3..7 | protocol version |
+| 7..16 | | name of the requesting node, as above |
+
+The role bits are the *requester's* roles: the requested node stores the requester with these roles.
+
+**Reply:**
+
+| Byte | Field |
+|---|---|
+| 2 | result: 0 OK, 1 invalid secret, 2 invalid argument, 3 unknown node, 4 already paired, 5 other error, 6 incompatible version |
+| 3 | protocol version of the replying node |
+
+**Unpair info:** byte 2, bits 0..2: the sender's roles to lift (configurator, transmitter, receiver), as
+in the request.
+
+### The pairing sequence
+
+1. The droid is put into pairing mode (it *accepts pairing requests*). Nodes not in pairing mode ignore
+   discovery broadcasts and pairing requests.
+2. The remote broadcasts `DISCOVERY_BROADCAST` three times, then once a second while it searches (on
+   transports with channels, on every channel in turn).
+3. Each node in pairing mode whose builder ID matches (either side 0, or equal) answers with
+   `DISCOVERY_REPLY`, both broadcast and straight to the asker, since broadcasts are unreliable. The
+   remote collects the replies, ignoring duplicates.
+4. The user picks a node; the remote sends it a `REQUEST` with the pairing secret and its own roles. A
+   remote always pairs as configurator, and as transmitter if it is one.
+5. The node checks the protocol version, the secret, the roles and whether it already has the requester
+   paired, stores the requester, and replies. "Already paired" counts as success for the requester.
+6. If the reply's result is OK and its protocol version matches, the remote stores the node, with the
+   roles from its discovery reply.
+
+The **builder ID** keeps other builders' droids out of the discovery list at a meeting. It is not a
+security feature. Neither is the **pairing secret**: it is the same fixed value (0xbabeface) in all
+nodes in 1.0. See [Security.md](Security.md).
+
+After boot, a node broadcasts `COMEALIVE` (and sends it to each paired node), so that partners that kept
+running know it is back. Before unpairing, a node sends `UNPAIR_INFO` to the partner three times, without
+waiting for a reply (the partner may be switched off).
+
+## Names
+
+**Short names** (node names in pairing packets): up to 10 bytes of plain characters, zero-padded. A name
+of exactly 10 characters has no terminator.
+
+**Packed names** (input, parameter, group, channel and model names in config packets) use 6 bits per
+character, so *N* bytes hold *N*·8/6 characters. The characters are written MSB first: the first
+character's most significant bit is the most significant bit of the first byte. Codes:
+
+| Code | Character |
+|---|---|
+| 0 | end of name |
+| 1..10 | `0`..`9` |
+| 11..36 | `A`..`Z` |
+| 37..62 | `a`..`z` |
+| 63 | `_` |
+
+Other characters can't be sent.
+
+## Node addresses
+
+Node addresses are 8 bytes. They don't appear in packets, except in Sat lines, but they are how the
+library stores pairings:
+
+| Transport | Bytes 0..5 | Bytes 6..7 |
+|---|---|---|
+| ESP-NOW, Bluetooth LE | MAC address (BLE: the node's Monaco ID) | 0, 0 |
+| XBee | bytes 0..3: low 32 bits of the 64-bit address, little-endian; bytes 4..7: high 32 bits, little-endian | |
+| UDP | bytes 0..3: IPv4 address in network order; bytes 4..5: port, big-endian | 0x55, 0xff |
+
+## Transports
+
+All transports carry the 18-byte packet unchanged.
+
+**ESP-NOW.** One packet per ESP-NOW frame. Broadcasts go to ff:ff:ff:ff:ff:ff. Channel: the Wi-Fi
+channel, 1..13.
+
+**XBee** (802.15.4, API mode 2). Packets go out as 64-bit-address transmit requests (frame type 0x00)
+with the packet as RF data; received packets arrive as RX frames (16 or 64-bit addresses). Broadcasts go
+to the 802.15.4 broadcast address 0xFFFF, without acknowledgement. Unicasts other than telemetry are
+acknowledged and retried by the XBee itself.
+
+**UDP.** One packet per datagram. Each node has its own unicast socket (default port 7710, or the next
+free one). Broadcasts go to the multicast group 239.255.66.82, port 7701, with multicast loopback, so
+several nodes can run on one computer. Every node that should see the others must use the same group and
+port.
+
+**Bluetooth LE** (experimental in 1.0). GATT service `6d6f6e61-636f-0001-8b8b-5242424d5254` with the
+characteristics RX (`…0002…`, write: peers write packets here), TX (`…0003…`, notify: packets to the
+peer) and ID (`…0004…`, read: the node's 6-byte Monaco ID; a central writes its own ID here). A node
+advertises the 128-bit service UUID `6d6f6e61-636f-0005-RRBB-IIIIIIIIIIII`: RR = roles (bit 0 transmitter,
+1 receiver, 2 configurator, 7 accepts pairing requests), BB = builder ID, I = the 6-byte ID, all in hex.
+Broadcasts go to every linked node.
+
+**Sat** (serial line, between a computer or remote and a SatBridge that forwards to a radio). One packet
+per line:
+
+```
+[<address, 16 hex digits>/<packet, 36 hex digits>]
+```
+
+55 characters. Towards the radio side the address is the destination, or `ffffffffffffffff` for a
+broadcast; from the radio side it is the sender's address. `[` always starts a new line, characters
+outside brackets are ignored (log output from the other end), and lines with a wrong length, invalid hex
+or a wrong CRC are dropped.
+
+## Versioning
+
+Nodes advertise their protocol version in node info (byte 5, bits 3..7), pairing requests (byte 6, bits
+3..7) and pairing replies (byte 3). Firmware from before 1.0 sends 0 there.
+
+- A node refuses a pairing request with another version: reply result 6, with its own version.
+- A requester doesn't pair if the reply's version differs from its own, even if the result is OK
+  (firmware from before 1.0 doesn't check, and replies OK with version 0).
+- Nodes that are already paired don't check versions. Updating one side of a pairing to another protocol
+  version means pairing again.
+
+**A new version** is needed for any change that a node with the old version would misread: new meaning
+for a used field, a moved field, a new packet layout, or a feature that is unsafe if the other side
+ignores it (that is why the E-stop and heartbeat bits came with version 1). Within a version, new
+optional features may use the unused bits, which older nodes send as 0 and ignore, and new config request
+types, which older nodes answer with an error.
+
+## Portability
+
+The reference implementation reads and writes packets by casting the bytes to packed C structs with bit
+fields. That works with GCC and Clang on little-endian machines (ESP32, x86, ARM) — the layout described
+here. On Windows, use MinGW-w64 or Clang with GCC bit field layout, not MSVC: Microsoft's bit field
+layout (used by MSVC, clang-cl, and MinGW with `-mms-bitfields`) starts a new storage unit whenever the
+declared type of the next field changes size, so the same struct comes out with other offsets and a
+different size. The packet structs ask for the GCC layout explicitly (`gcc_struct`) where the compiler
+supports it. Size checks at compile time catch most wrong layouts; beyond that, every Monaco protocol
+checks the bit positions against known bytes when it starts (`wireFormatOK()`) and refuses to start if
+they are wrong, and the test suite in `test/host` compares whole packets with fixed bytes.
+
+An implementation in another language should encode the fields explicitly, as described above.
+
+## Worked examples
+
+These are the "golden" packets from `test/host/test_main.cpp`.
+
+**Discovery broadcast**, `0b003e00000952656d6f74650000000000d8`:
+
+| Bytes | Value | Meaning |
+|---|---|---|
+| `0b` | 0000 1011 | type 3 (pairing), source 2 (droid), seqnum 0, extended 0 |
+| `00` | 0 | DISCOVERY_BROADCAST |
+| `3e` | 62 | builder ID |
+| `00 00` | | station ID, station detail |
+| `09` | 0000 1001 | is transmitter, protocol version 1 |
+| `52 65 6d 6f 74 65 00 00 00 00` | "Remote" | name |
+| `00` | | unused |
+| `d8` | | CRC |
+
+**Set a float parameter**, `220b0205020000c03f000000000000000094`:
+
+| Bytes | Value | Meaning |
+|---|---|---|
+| `22` | 0010 0010 | type 2 (config), source 0 (left remote), seqnum 2 |
+| `0b` | 00 001011 | SET_PARAM_VALUE (11), reply 0 |
+| `02 05` | | group 2, index 5 |
+| `02` | | type float |
+| `00 00 c0 3f` | 1.5 | value |
+| `00` × 8 | | unused |
+| `94` | | CRC |
+
+**Control packet**, `00ff60fedf7ffffdfdfdfdfdbd8000000018`: stick at horizontal −0.5, vertical 0.8,
+button 1 pressed, everything else centered or 0, primary. Payload bits 0..9 are `0x0ff` = 255
+(⌊0.25 · 1023⌋), bits 10..19 are `0x398` = 920 (⌊0.9 · 1023⌋).

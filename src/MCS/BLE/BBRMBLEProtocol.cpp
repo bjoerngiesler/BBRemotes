@@ -25,6 +25,7 @@ MBLEProtocol::~MBLEProtocol() {
 }
 
 bool MBLEProtocol::init(const std::string& nodeName) {
+    if(!wireFormatOK()) return false; // see BBRMPacket.h
     nodeName_ = nodeName;
     if(initialized_) return true;
     if(backend_ == nullptr) {

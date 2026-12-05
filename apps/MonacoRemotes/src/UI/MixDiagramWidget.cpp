@@ -125,6 +125,21 @@ void MixDiagramWidget::returnFromAxisMenu() {
 }
 
 void MixDiagramWidget::commitAndLeave() {
+    // A drive input should give 0 with the controls at rest: else the droid moves with the sticks centered, and
+    // keeps moving on link loss (its failsafe value is the mix's rest value). Ask before saving such a mix.
+    if(mgr_ != nullptr && memcmp(&mix_, &origMix_, sizeof(AxisMix)) != 0 &&
+       isDriveInputName(inputName_.c_str()) && mixMovesAtRest(mix_)) {
+        char buf[16];
+        snprintf(buf, sizeof(buf), "%+d%%", int(rintf(mix_.restValue() * 100.0f)));
+        UI::ui.showConfirmDialog(String("Moves at\nrest: ") + buf + "\nSave anyway?", "Yes", "No", [this](bool yes) {
+            if(yes) commit();
+        });
+        return;
+    }
+    commit();
+}
+
+void MixDiagramWidget::commit() {
     if(mgr_ != nullptr && memcmp(&mix_, &origMix_, sizeof(AxisMix)) != 0) {
         mgr_->setMix(inp_, mix_);
         if(proto_ != nullptr && proto_->receiverSideMixing()) {

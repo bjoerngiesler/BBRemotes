@@ -112,14 +112,14 @@ UI delivers input; MCSTransmitter and monaco_tx too.
   number wraps too fast and counts packets to all nodes; S5's per-frame counter will give exact loss. The remotes
   already have their own signal widgets (UI.cpp); switching them to linkStats() is optional.
 
-## S7. Mix sanity check (done, except the remotes)
+## S7. Mix sanity check (done)
 
 When a mix is edited (Deck, remotes, `MixManager::setMix()`): if an arming-relevant input's mix does not give a
 neutral value with all axes centered, warn before saving. Deck: dialog; remotes: confirmation on the display.
 
 Done: `AxisMix::restValue()`, `mixMovesAtRest()`, `isDriveInputName()`; the droid warns on its console
-(`Receiver::setMix()`), Deck shows the warning in the editor and asks before applying. Open: the confirmation on
-the remotes' display. Note: "neutral" here means 0, not the mix's rest value -- a drive input whose mix gives 0.5
+(`Receiver::setMix()`), Deck shows the warning in the editor and asks before applying, the remotes' mix editor
+asks on the display ("Moves at rest: +50% / Save anyway?") before saving. Note: "neutral" here means 0, not the mix's rest value -- a drive input whose mix gives 0.5
 at rest would use 0.5 as its failsafe value and arm at half speed.
 
 ## S8. Tests (done)

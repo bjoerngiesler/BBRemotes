@@ -1,5 +1,6 @@
 #include "BBRMPacket.h"
 #include <string>
+#include <string.h>
 
 using namespace bb::rmt;
 
@@ -150,4 +151,76 @@ static uint8_t calcCRC7(const uint8_t *buffer, size_t len) {
 
 uint8_t MPacket::calculateCRC() const {
 	return calcCRC7((const uint8_t*)this, sizeof(MPacket)-1);
+}
+bool bb::rmt::wireFormatOK() {
+    static int result = -1;   // checked once
+    if(result >= 0) return result == 1;
+    bool ok = true;
+    auto check = [&ok](const char* what, const void* data, const uint8_t* expected, size_t len) {
+        if(memcmp(data, expected, len) == 0) return;
+        ok = false;
+        bb::rmt::printf("Monaco wire format check FAILED (%s): this compiler lays out the packet structs differently. "
+                        "On Windows, compile with -mno-ms-bitfields. See doc/Protocol.md.\n", what);
+    };
+
+    MPacket h;
+    h.type = MPacket::PACKET_TYPE_PAIRING; h.source = MPacket::PACKET_SOURCE_DROID; h.seqnum = 5; h.extended = 1;
+    static const uint8_t eh[] = {0xdb};
+    check("header", &h, eh, sizeof(eh));
+
+    MPacket pc;
+    MControlPacket& c = pc.payload.control;
+    for(uint8_t i=0; i<19; i++) c.setAxis(i, 0, UNIT_UNITY_CENTERED);
+    c.setAxis(0, -0.5f, UNIT_UNITY_CENTERED);
+    c.setAxis(1, 0.8f, UNIT_UNITY_CENTERED);
+    c.setAxis(11, 1, UNIT_UNITY);
+    c.primary = true; c.estop = true; c.heartbeatActive = true; c.heartbeat = 10;
+    static const uint8_t ec[] = {0xff, 0x60, 0xfe, 0xdf, 0x7f, 0xff, 0xfd, 0xfd, 0xfd, 0xfd, 0xfd, 0xbd, 0x80, 0x2b};
+    check("control", &c, ec, sizeof(ec));
+
+    MPacket ps;
+    MStatePacket& s = ps.payload.state;
+    s.battStatus = Telemetry::STATUS_OK; s.driveStatus = Telemetry::STATUS_DEGRADED;
+    s.servoStatus = Telemetry::STATUS_ERROR; s.droidStatus = Telemetry::STATUS_NA;
+    s.driveMode = Telemetry::DRIVE_VEL; s.estopLatched = true;
+    s.speed = -1250; s.pitch = 28; s.roll = 967; s.heading = 256; s.battCurrent = 25; s.battVoltage = 96;
+    static const uint8_t es[] = {0xe4, 0x09, 0x1e, 0xcb, 0xc1, 0xf1, 0x00, 0x65, 0x60};
+    check("state", &s, es, sizeof(es));
+
+    MPacket pp;
+    MPairingPacket& d = pp.payload.pairing;
+    d.type = MPairingPacket::PAIRING_DISCOVERY_BROADCAST;
+    d.pairingPayload.discovery.builderId = 0x3e;
+    d.pairingPayload.discovery.isTransmitter = true;
+    d.pairingPayload.discovery.isConfigurator = true;
+    d.pairingPayload.discovery.protocolVersion = 1;
+    d.pairingPayload.discovery.name = "R";
+    static const uint8_t ed[] = {0x00, 0x3e, 0x00, 0x00, 0x0d, 'R', 0x00};
+    check("pairing", &d, ed, sizeof(ed));
+
+    MPacket pm;
+    MConfigPacket& m = pm.payload.config;
+    m.type = MConfigPacket::CONFIG_SET_MIX; m.reply = MConfigPacket::CONFIG_TRANSMIT_REPLY;
+    m.cfgPayload.mix.input = 3; m.cfgPayload.mix.i1_0 = -100; m.cfgPayload.mix.i2_100 = 100;
+    m.cfgPayload.mix.a1 = 0x2a; m.cfgPayload.mix.a2 = 0x55; m.cfgPayload.mix.m = (MixType)2;
+    static const uint8_t em[] = {0x47, 0x03, 0x9c, 0, 0, 0, 0, 0, 0, 0, 0, 0x64, 0xaa, 0xaa};
+    check("mix", &m, em, sizeof(em));
+
+    MPacket pi;
+    MConfigPacket& n = pi.payload.config;
+    n.type = MConfigPacket::CONFIG_GET_PARAM_INFO; n.reply = MConfigPacket::CONFIG_REPLY_OK;
+    n.cfgPayload.paramInfo.group = 1; n.cfgPayload.paramInfo.index = 2;
+    n.cfgPayload.paramInfo.type = 2; n.cfgPayload.paramInfo.hasMin = true; n.cfgPayload.paramInfo.secret = true;
+    n.cfgPayload.paramInfo.min = 0x11223344;
+    static const uint8_t ei[] = {0x8e, 0x01, 0x02, 0x4a, 0x44, 0x33, 0x22, 0x11};
+    check("parameter info", &n, ei, sizeof(ei));
+
+    MPacket pt;
+    MTelemetryPacket& t = pt.payload.telemetry;
+    t.timestamp = 0x1234; t.frame = 7; t.part = 3; t.parts = 5; t.values[0] = -2;
+    static const uint8_t et[] = {0x34, 0x12, 0x07, 0x53, 0xfe, 0xff};
+    check("telemetry", &t, et, sizeof(et));
+
+    result = ok ? 1 : 0;
+    return ok;
 }

@@ -1,5 +1,6 @@
 // Host unit tests for the BBRemotes core: wire format, mixes, failsafe and arming, the no-failsafe refusal,
-// builder ID filter, link statistics. No radio, no sockets: an in-memory transport records what is sent.
+// builder ID filter, link statistics, pairing, parameters, storage. No radio, no sockets: an in-memory transport
+// records what is sent, and a Bus connects several such nodes so they can answer each other.
 //
 //   make -C test/host check
 //   ./test/host/build/bbr_tests --print-golden     prints the current packet bytes (to update the golden values)
@@ -7,6 +8,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <string>
 #include <vector>
 
@@ -19,19 +21,58 @@ static int failures = 0, checks = 0;
 
 // ---------------------------------------------------------------------------------------------------------
 // In-memory transport
+class TestProtocol;
+
+//! Connects TestProtocols: what one sends is queued for the others and delivered when someone waits for a
+//! reply (waitForPacket()) or steps -- like a radio, but deterministic. `tap` sees every packet before it is
+//! delivered and can change it, or drop it by returning false.
+struct Bus {
+    struct Msg { TestProtocol* to; NodeAddr from; MPacket packet; };
+    std::vector<TestProtocol*> nodes;
+    std::deque<Msg> queue;
+    std::function<bool(Msg&)> tap;
+    void pump();                     //!< deliver everything queued, including what the deliveries send
+};
+
 class TestProtocol: public MProtocol {
 public:
     struct Sent { NodeAddr addr; MPacket packet; bool broadcast; };
     std::vector<Sent> sent;
+    Bus* bus = nullptr;
+    NodeAddr self;
+    bool pairingMode = true;
+    void join(Bus& b, const NodeAddr& a) { bus = &b; self = a; b.nodes.push_back(this); }
     virtual bool init(const std::string& name) override { nodeName_ = name; return true; }
-    virtual bool acceptsPairingRequests() override { return true; }
-    virtual bool transmitRaw(const NodeAddr& addr, const MPacket& p) override { sent.push_back({addr, p, false}); return true; }
-    virtual bool transmitRawBroadcast(const MPacket& p) override { sent.push_back({NodeAddr(), p, true}); return true; }
-    //! The answer to the next blocking request (pairing, config), if any; else it times out at once.
+    virtual bool acceptsPairingRequests() override { return pairingMode; }
+    virtual bool transmitRaw(const NodeAddr& addr, const MPacket& p) override {
+        sent.push_back({addr, p, false});
+        if(bus) for(auto n: bus->nodes) if(n->self == addr) bus->queue.push_back({n, self, p});
+        return true;
+    }
+    virtual bool transmitRawBroadcast(const MPacket& p) override {
+        sent.push_back({NodeAddr(), p, true});
+        if(bus) for(auto n: bus->nodes) if(n != this) bus->queue.push_back({n, self, p});
+        return true;
+    }
+    virtual bool step() override { if(bus) bus->pump(); return MProtocol::step(); }
+    void deliver(const NodeAddr& from, const MPacket& p) { incomingPacket(from, p); }
+    //! Without a bus: the answer to the next blocking request (pairing, config), if any; else it times out at once.
     bool haveAnswer = false;
     NodeAddr answerFrom;
     MPacket answer;
     virtual bool waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)> fn, NodeAddr& addr, MPacket& packet, bool, float) override {
+        if(bus) {
+            // Deliver until our reply comes by; others' packets (and ours that aren't the reply) are handled
+            // normally. An empty queue means nobody will answer: a timeout.
+            while(!bus->queue.empty()) {
+                Bus::Msg m = bus->queue.front();
+                bus->queue.pop_front();
+                if(bus->tap && !bus->tap(m)) continue;
+                if(m.to == this && fn(m.packet, m.from)) { addr = m.from; packet = m.packet; return true; }
+                m.to->deliver(m.from, m.packet);
+            }
+            return false;
+        }
         if(!haveAnswer || !fn(answer, answerFrom)) return false;
         haveAnswer = false;
         addr = answerFrom; packet = answer;
@@ -44,6 +85,15 @@ public:
         Protocol::pairWith(d);
     }
 };
+
+void Bus::pump() {
+    while(!queue.empty()) {
+        Msg m = queue.front();
+        queue.pop_front();
+        if(tap && !tap(m)) continue;
+        m.to->deliver(m.from, m.packet);
+    }
+}
 
 static NodeAddr addr(uint8_t last) { NodeAddr a = {}; for(int i = 0; i < 8; i++) a.byte[i] = 0x10 + i; a.byte[7] = last; return a; }
 
@@ -81,6 +131,7 @@ static void testWireFormat() {
     CHECK(sizeof(MControlPacket) == 14);
     CHECK(sizeof(NodeAddr) == 8);
     CHECK(sizeof(AxisMix) == 12);
+    CHECK(wireFormatOK());   // the self-check every protocol's init() runs
 
     TestProtocol p;
     p.init("Golden");
@@ -512,6 +563,296 @@ static void testLinkStats() {
     CHECK(!p.linkStats(addr(6)).valid);
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// Two nodes on a Bus: a remote (transmitter, pairs as configurator) and a droid (receiver)
+struct RemoteAndDroid {
+    Bus bus;
+    TestProtocol remote, droid;
+    Receiver* rx;
+    float speed = 0, turn = 0;
+    NodeDescription droidDescr = {};
+    RemoteAndDroid() {
+        remote.init("Remote"); remote.join(bus, addr(0x21)); remote.createTransmitter();
+        droid.init("Droid"); droid.join(bus, addr(0x22));
+        rx = droid.createReceiver();
+        rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);
+        rx->addInput(INPUT_NAME_TURN_RATE, turn, AXIS_JOY_H);
+    }
+    bool discoverAndPair() {
+        remote.discoverNodes(0.03f);
+        for(unsigned i = 0; i < remote.numDiscoveredNodes(); i++) {
+            const NodeDescription& n = remote.discoveredNode(i);
+            if(n.addr == droid.self) { droidDescr = n; return remote.pairWith(n); }
+        }
+        return false;
+    }
+};
+
+static const NodeDescription* pairedEntry(Protocol& p, const NodeAddr& a) {
+    for(auto& n: p.pairedNodes()) if(n.addr == a) return &n;
+    return nullptr;
+}
+
+static void testPairing() {
+    RemoteAndDroid t;
+    // Discovery: the droid answers, with name and roles
+    CHECK(t.discoverAndPair());
+    CHECK(std::string(t.droidDescr.name) == "Droid");
+    CHECK(t.droidDescr.isReceiver && !t.droidDescr.isTransmitter);
+    // Both sides store the other with the right roles: the remote is transmitter and configurator for the droid
+    const NodeDescription* r = pairedEntry(t.droid, t.remote.self);
+    const NodeDescription* d = pairedEntry(t.remote, t.droid.self);
+    CHECK(r != nullptr && r->isTransmitter && r->isConfigurator && !r->isReceiver);
+    CHECK(d != nullptr && d->isReceiver);
+    CHECK(std::string(r != nullptr ? std::string(r->name) : "") == "Remote");
+
+    // Now it drives: control packets reach the droid's inputs (after centering, see arming)
+    Transmitter* tx = t.remote.transmitter();
+    tx->setAxisValue(AXIS_JOY_V, 0, UNIT_UNITY_CENTERED); tx->transmit(); t.bus.pump();
+    tx->setAxisValue(AXIS_JOY_V, 0.6f, UNIT_UNITY_CENTERED); tx->transmit(); t.bus.pump();
+    CHECK_NEAR(t.speed, 0.6f);
+
+    // Pairing again: the droid says "already paired", which counts as success; nothing is duplicated
+    CHECK(t.remote.pairWith(t.droidDescr));
+    CHECK(t.droid.pairedNodes().size() == 1 && t.remote.pairedNodes().size() == 1);
+
+    // Unpair: the droid gets the info and drops the remote; its packets don't drive any more
+    CHECK(t.remote.unpairFrom(t.droidDescr, true, true, true));
+    t.bus.pump();
+    CHECK(!t.droid.isPaired(t.remote.self));
+    CHECK(!t.remote.isPaired(t.droid.self));
+    MPacket c = controlPacket(-0.7f, 0);
+    t.droid.deliver(t.remote.self, c);
+    CHECK_NEAR(t.speed, 0.6f);   // unchanged (the failsafe would act on the timeout, not tested here)
+
+    // Wrong secret: refused, nobody paired
+    t.remote.setPairingSecret(0x12345678);
+    CHECK(!t.remote.pairWith(t.droidDescr));
+    CHECK(t.remote.lastPairingError() == MProtocol::PAIRING_ERROR_REFUSED);
+    CHECK(!t.droid.isPaired(t.remote.self) && !t.remote.isPaired(t.droid.self));
+    t.remote.setPairingSecret(0xbabeface);
+
+    // Droid not in pairing mode: no discovery reply, no pairing reply
+    t.droid.pairingMode = false;
+    t.remote.discoverNodes(0.03f);
+    CHECK(t.remote.numDiscoveredNodes() == 0);
+    CHECK(!t.remote.pairWith(t.droidDescr));
+    CHECK(t.remote.lastPairingError() == MProtocol::PAIRING_ERROR_TIMEOUT);
+
+    // Re-pair after unpairing
+    t.droid.pairingMode = true;
+    CHECK(t.discoverAndPair());
+    CHECK(t.droid.isPaired(t.remote.self) && t.remote.isPaired(t.droid.self));
+
+    // A lost pairing reply: the remote gives up (timeout) although the droid paired; pairing again works,
+    // because "already paired" counts as success
+    t.remote.unpairFrom(t.droidDescr, true, true, true); t.bus.pump();
+    t.bus.tap = [](Bus::Msg& m) { return !(m.packet.type == MPacket::PACKET_TYPE_PAIRING &&
+                                           m.packet.payload.pairing.type == MPairingPacket::PAIRING_REPLY); };
+    CHECK(!t.remote.pairWith(t.droidDescr));
+    CHECK(t.droid.isPaired(t.remote.self));
+    t.bus.tap = nullptr;
+    CHECK(t.remote.pairWith(t.droidDescr));
+    CHECK(t.remote.isPaired(t.droid.self));
+}
+
+// ---------------------------------------------------------------------------------------------------------
+static void testParameters() {
+    RemoteAndDroid t;
+    static float maxSpeed = 1.0f;
+    static int count = 3;
+    static bool enabled = false;
+    static std::string label = "R2", password = "secret";
+    maxSpeed = 1.0f; count = 3; enabled = false; label = "R2"; password = "secret";
+    ParameterRegistry reg;
+    ParameterGroup& g = reg.group("Drive");
+    g.add("maxSpeed", maxSpeed).range(0, 2).step(0.1);
+    g.add("count", count).min(0);
+    g.add("enabled", enabled);
+    ParameterGroup& n = reg.group("Net");
+    n.add("label", label, 30);
+    n.add("password", password, 20).secret();
+    t.droid.setParameterRegistry(&reg);
+    CHECK(t.discoverAndPair());
+
+    // Retrieve: groups, names, types, bounds, values
+    CHECK(t.remote.retrieveParameters(t.droidDescr));
+    const std::vector<RemoteParameterGroup>& rp = t.remote.remoteParameters(t.droid.self);
+    CHECK(rp.size() == 2);
+    if(rp.size() != 2 || rp[0].parameters.size() != 3 || rp[1].parameters.size() != 2) { failures++; return; }
+    CHECK(rp[0].name == "Drive" && rp[1].name == "Net");
+    CHECK(rp[0].parameters[0].name == "maxSpeed" && rp[0].parameters[0].type == Parameter::TYPE_FLOAT);
+    CHECK(rp[0].parameters[0].hasMin && rp[0].parameters[0].hasMax);
+    CHECK_NEAR(rp[0].parameters[0].max.f, 2.0f);
+    CHECK_NEAR(rp[0].parameters[0].asDouble(), 1.0f);
+    CHECK(rp[0].parameters[1].type == Parameter::TYPE_INT && rp[0].parameters[1].value.i == 3);
+    CHECK(rp[0].parameters[2].type == Parameter::TYPE_BOOL && rp[0].parameters[2].value.i == 0);
+    CHECK(rp[1].parameters[0].type == Parameter::TYPE_STRING && rp[1].parameters[0].stringValue == "R2");
+    CHECK(rp[1].parameters[0].maxLength() == 30);
+    // Secret: known to exist, never read back
+    CHECK(rp[1].parameters[1].secret && rp[1].parameters[1].stringValue.empty());
+    for(auto& s: t.droid.sent) {
+        if(s.packet.type != MPacket::PACKET_TYPE_CONFIG) continue;
+        std::string bytes((const char*)&s.packet, sizeof(MPacket));
+        CHECK(bytes.find("secret") == std::string::npos);
+    }
+
+    // Set: in bounds, out of bounds, wrong type is checked by the droid
+    CHECK(t.remote.setRemoteParameter(t.droidDescr, 0, 0, 1.5));
+    CHECK_NEAR(maxSpeed, 1.5f);
+    CHECK(!t.remote.setRemoteParameter(t.droidDescr, 0, 0, 5.0));
+    CHECK_NEAR(maxSpeed, 1.5f);
+    CHECK(t.remote.setRemoteParameter(t.droidDescr, "Drive", "enabled", 1));
+    CHECK(enabled);
+    CHECK(!t.remote.setRemoteParameter(t.droidDescr, 0, 1, -1));   // min 0
+    CHECK(count == 3);
+
+    // Strings: several chunks, reassembled on the droid, applied after the last
+    std::string longLabel = "Bavarian_R2_with_long_name_27";
+    CHECK(t.remote.setRemoteStringParameter(t.droidDescr, 1, 0, longLabel));
+    CHECK(label == longLabel);
+    CHECK(t.remote.retrieveParameterValues(t.droidDescr));
+    CHECK(t.remote.remoteParameters(t.droid.self)[1].parameters[0].stringValue == longLabel);
+    CHECK(!t.remote.setRemoteStringParameter(t.droidDescr, 1, 0, std::string(31, 'x')));   // too long
+    CHECK(label == longLabel);
+
+    // A chunk corrupted on the way (the CRC wouldn't catch this): the checksum doesn't match, the value isn't applied
+    int chunk = 0;
+    t.bus.tap = [&chunk](Bus::Msg& m) {
+        MConfigPacket& c = m.packet.payload.config;
+        if(m.packet.type == MPacket::PACKET_TYPE_CONFIG && c.type == MConfigPacket::CONFIG_SET_PARAM_VALUE &&
+           c.reply == MConfigPacket::CONFIG_TRANSMIT_REPLY && c.cfgPayload.paramString.offset == 9 && chunk++ == 0) {
+            c.cfgPayload.paramString.data[0] ^= 0x20;
+            m.packet.crc = m.packet.calculateCRC();
+        }
+        return true;
+    };
+    CHECK(!t.remote.setRemoteStringParameter(t.droidDescr, 1, 0, "Corrupted_on_the_way"));
+    CHECK(label == longLabel);
+    t.bus.tap = nullptr;
+
+    // A lost chunk reply: the remote repeats the chunk, the droid acknowledges the repeat without appending it twice
+    int dropped = 0;
+    t.bus.tap = [&dropped](Bus::Msg& m) {
+        MConfigPacket& c = m.packet.payload.config;
+        return !(m.packet.type == MPacket::PACKET_TYPE_CONFIG && c.type == MConfigPacket::CONFIG_SET_PARAM_VALUE &&
+                 c.reply == MConfigPacket::CONFIG_REPLY_OK && c.cfgPayload.paramString.offset == 9 && dropped++ == 0);
+    };
+    CHECK(t.remote.setRemoteStringParameter(t.droidDescr, 1, 0, "Repeated_chunk_reply"));
+    CHECK(label == "Repeated_chunk_reply");
+    CHECK(dropped >= 1);
+    t.bus.tap = nullptr;
+
+    // The value changes on the droid while the remote reads it: the remote notices and reads it again
+    int changed = 0;
+    t.bus.tap = [&changed](Bus::Msg& m) {
+        MConfigPacket& c = m.packet.payload.config;
+        if(m.packet.type == MPacket::PACKET_TYPE_CONFIG && c.type == MConfigPacket::CONFIG_GET_PARAM_VALUE &&
+           c.reply == MConfigPacket::CONFIG_TRANSMIT_REPLY && c.cfgPayload.paramString.index == 0 &&
+           c.cfgPayload.paramString.offset == 9 && changed++ == 0)
+            label = "Changed_while_reading";
+        return true;
+    };
+    CHECK(t.remote.retrieveParameterValues(t.droidDescr));
+    CHECK(changed >= 1);
+    CHECK(t.remote.remoteParameters(t.droid.self)[1].parameters[0].stringValue == "Changed_while_reading");
+    t.bus.tap = nullptr;
+
+    // Only configurators may set: a node paired only as transmitter can read but not write
+    Bus bus2;
+    TestProtocol droid2, txOnly;
+    droid2.init("Droid2"); droid2.join(bus2, addr(0x31)); droid2.createReceiver(); droid2.setParameterRegistry(&reg);
+    txOnly.init("TxOnly"); txOnly.join(bus2, addr(0x32));
+    droid2.addPaired(txOnly.self, true, false, false);
+    NodeDescription d2 = {}; d2.addr = droid2.self; d2.isReceiver = true;
+    txOnly.addPaired(droid2.self, false, true, false);
+    CHECK(txOnly.retrieveParameters(d2));
+    CHECK(!txOnly.setRemoteParameter(d2, 0, 0, 0.5));
+    CHECK_NEAR(maxSpeed, 1.5f);
+}
+
+// ---------------------------------------------------------------------------------------------------------
+static void testStorage(const std::string& dir) {
+    // In-memory storage block: pairing, mixes and the packet source survive a "restart" (a new protocol object)
+    std::vector<uint8_t> block;
+    auto read = [&block](void* data, size_t size) { if(block.size() != size) return false; memcpy(data, block.data(), size); return true; };
+    auto write = [&block](const void* data, size_t size) { block.assign((const uint8_t*)data, (const uint8_t*)data + size); return true; };
+    AxisMix potMix(AXIS_POT1, INTERP_LIN_POSITIVE);
+    {
+        RemoteAndDroid t;
+        t.droid.setStorageFunctions(read, write);
+        t.droid.setPacketSource(MPacket::PACKET_SOURCE_DROID);
+        t.droid.setCommTimeoutWatchdog(5.0f, [](Protocol*, float) {});   // else step() refuses to run (no failsafe)
+        CHECK(t.discoverAndPair());
+        // The remote can read the inputs; a mix changes (here locally; a remote's SET_MIX lands in the same
+        // place). The droid saves SAVE_DELAY_MS after the last change, from step().
+        CHECK(t.remote.retrieveInputs(t.droidDescr));
+        t.rx->setMix(0, potMix);
+        t.droid.storedStateChanged();
+        delay(Protocol::SAVE_DELAY_MS + 20);
+        t.droid.step();
+        CHECK(block.size() == sizeof(StorageBlock));
+    }
+    {
+        TestProtocol droid;
+        droid.init("Droid");
+        Receiver* rx = droid.createReceiver();
+        float speed = 0, turn = 0;
+        rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);
+        rx->addInput(INPUT_NAME_TURN_RATE, turn, AXIS_JOY_H);
+        droid.setStorageFunctions(read, write);
+        CHECK(droid.restore());
+        const NodeDescription* r = pairedEntry(droid, addr(0x21));
+        CHECK(r != nullptr && r->isTransmitter && r->isConfigurator);
+        CHECK(rx->mixForInput(0).axis1 == AXIS_POT1);
+        CHECK(rx->mixForInput(1).axis1 == AXIS_JOY_H);
+    }
+    {
+        // Other inputs (another firmware): the pairing is restored, the mixes aren't
+        TestProtocol droid;
+        droid.init("Droid");
+        Receiver* rx = droid.createReceiver();
+        float a = 0, b = 0;
+        rx->addInput("Other", a, AXIS_JOY_V);
+        rx->addInput(INPUT_NAME_TURN_RATE, b, AXIS_JOY_H);
+        droid.setStorageFunctions(read, write);
+        CHECK(droid.restore());
+        CHECK(droid.isPaired(addr(0x21)));
+        CHECK(rx->mixForInput(0).axis1 == AXIS_JOY_V);
+    }
+    {
+        // A damaged block (CRC32-sealed) isn't restored: nothing paired
+        std::vector<uint8_t> saved = block;
+        block[block.size() / 2] ^= 0xff;
+        TestProtocol droid;
+        droid.init("Droid");
+        droid.createReceiver();
+        droid.setStorageFunctions(read, write);
+        CHECK(!droid.restore());
+        CHECK(droid.pairedNodes().empty());
+        block = saved;
+    }
+    {
+        // File storage on a host: written, read back
+        std::string path = dir + "/storage_test.bin";
+        remove(path.c_str());
+        TestProtocol droid;
+        droid.init("Droid");
+        droid.createReceiver();
+        useFileStorage(droid, path);
+        CHECK(!droid.restore());                // nothing stored yet
+        droid.addPaired(addr(0x41), true, false, true);
+        CHECK(droid.saveNow());
+        TestProtocol droid2;
+        droid2.init("Droid");
+        droid2.createReceiver();
+        useFileStorage(droid2, path);
+        CHECK(droid2.restore());
+        CHECK(droid2.isPaired(addr(0x41)));
+        remove(path.c_str());
+    }
+}
+
 int main(int argc, char** argv) {
     printGolden = argc > 1 && std::string(argv[1]) == "--print-golden";
     testWireFormat();
@@ -526,6 +867,11 @@ int main(int argc, char** argv) {
     testProtocolVersion();
     testBuilderId();
     testLinkStats();
+    testPairing();
+    testParameters();
+    std::string dir = argv[0];
+    dir = dir.find('/') == std::string::npos ? "." : dir.substr(0, dir.rfind('/'));
+    testStorage(dir);
     ::printf("%d checks, %d failed\n", checks, failures);
     if(failures == 0) ::printf("host tests PASSED\n");
     return failures == 0 ? 0 : 1;

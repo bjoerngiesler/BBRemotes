@@ -37,7 +37,8 @@ protected:
     void confirm();
     void showAxisMenu(bool first);
     void returnFromAxisMenu();
-    void commitAndLeave();
+    void commitAndLeave();   // asks first if a drive input's mix moves at rest
+    void commit();
     void leave();
 
     void layout();

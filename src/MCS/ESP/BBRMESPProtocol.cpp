@@ -44,6 +44,7 @@ MESPProtocol::~MESPProtocol() {
 }
 
 bool MESPProtocol::init(const std::string& nodeName) {
+    if(!wireFormatOK()) return false; // see BBRMPacket.h
     if(espNowInitialized_) {
         nodeName_ = nodeName;
         return true;

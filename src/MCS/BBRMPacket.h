@@ -4,11 +4,12 @@
 #include "../BBRTypes.h"
 #include "../BBRUtils.h"
 #include "../BBRParameters.h"
+#include <stddef.h>
 
 //
 // REALTIME PROTOCOL
 //
-// See https://github.com/bjoerngiesler/Droids/wiki/10-Remote-Control for documentation
+// Byte-level documentation: doc/Protocol.md. Keep it in step with this file.
 //
 
 namespace bb {
@@ -18,10 +19,12 @@ namespace rmt {
 
 /*
 	Pairing packets
-	- Discovery broadcasts are sent by discoverable nodes (i.e. in pairing mode)
+	- Discovery broadcasts are sent by a node that searches for others (a remote)
+	- Discovery replies are sent by nodes in pairing mode in answer to a discovery broadcast
 	- Pairing requests are sent from configurators to discovered nodes
 	- Pairing replies are sent from nodes receiving a pairing request
-	- Pairing introductions are sent from paired configurators to nodes to introduce them to other nodes
+	- Pairing introductions are reserved (not used in 1.0)
+	- Come-alive packets are broadcast after boot and after a channel change
 	- Unpair infos are sent to a paired node before unpairing from it, without a reply (see Protocol::unpairFrom())
 */
 
@@ -32,7 +35,7 @@ namespace rmt {
  */
 static const uint8_t MONACO_PROTOCOL_VERSION = 1;
 
-struct __attribute__ ((packed)) MPairingPacket {
+struct BBR_PACKED MPairingPacket {
 	enum PairingType {
 		PAIRING_DISCOVERY_BROADCAST = 0,
 		PAIRING_DISCOVERY_REPLY     = 1,
@@ -55,7 +58,7 @@ struct __attribute__ ((packed)) MPairingPacket {
 
 	PairingType      type : 8;          // byte 0
 
-	struct __attribute__ ((packed)) PairingDiscovery {
+	struct BBR_PACKED PairingDiscovery {
 		uint8_t      builderId;     // byte 1
 		uint8_t      stationId;     // byte 2
 		uint8_t      stationDetail; // byte 3
@@ -66,7 +69,7 @@ struct __attribute__ ((packed)) MPairingPacket {
 		MaxlenString name;           // byte 5..14
 	};
 
-	struct __attribute__ ((packed)) PairingRequest {
+	struct BBR_PACKED PairingRequest {
 		uint32_t pairingSecret;      // byte 1..4
 		bool pairAsConfigurator : 1; // byte 5 bit 0
 		bool pairAsTransmitter  : 1; // byte 5 bit 1
@@ -75,12 +78,12 @@ struct __attribute__ ((packed)) MPairingPacket {
 		MaxlenString name;           // byte 6..15
 	};
 
-	struct __attribute__ ((packed)) PairingReply {
+	struct BBR_PACKED PairingReply {
 		PairingReplyResult res: 8;
 		uint8_t protocolVersion;     // byte 2: MONACO_PROTOCOL_VERSION of the replying node (0 before 1.0)
 	};
 
-	struct __attribute__ ((packed)) UnpairInfo {
+	struct BBR_PACKED UnpairInfo {
 		bool asConfigurator : 1; // byte 1 bit 0 -- the sender's roles to lift, as in PairingRequest
 		bool asTransmitter  : 1; // byte 1 bit 1
 		bool asReceiver     : 1; // byte 1 bit 2
@@ -99,7 +102,7 @@ struct __attribute__ ((packed)) MPairingPacket {
 	- 19 axes (5x 10 bit, 5x 8 bit, 8x 1 bit, 1x 5 bit usually reserved for battery status)
 */
 
-struct __attribute__ ((packed)) MControlPacket {
+struct BBR_PACKED MControlPacket {
 	static const uint8_t BITDEPTH1 = 10;
 	static const uint8_t BITDEPTH2 = 8;
 	static const uint8_t BITDEPTH3 = 5;
@@ -240,9 +243,9 @@ struct __attribute__ ((packed)) MControlPacket {
 	}
 
 	void print() const { for(int i=0; i<19; i++) printf("%d:%.1f ", i, getAxis(i, UNIT_RAW)); printf("\n"); }
-};     // 13 bytes long
+};     // 14 bytes long
 
-struct __attribute__ ((packed)) MStatePacket {
+struct BBR_PACKED MStatePacket {
 	Telemetry::SubsysStatus battStatus 	: 2; // bit 0..1
 	Telemetry::SubsysStatus driveStatus : 2; // bit 2..3
 	Telemetry::SubsysStatus servoStatus : 2; // bit 4..5
@@ -264,7 +267,7 @@ struct __attribute__ ((packed)) MStatePacket {
 	// 37 bits still free -- could add another battStatus, battCurrent, and battVoltage, one more status, and still have 19 bits.
 };
 
-struct __attribute__ ((packed)) MConfigPacket {
+struct BBR_PACKED MConfigPacket {
 	static const uint64_t MAGIC = 0xbadeaffebabeface;
 
 	enum ConfigType {
@@ -307,16 +310,16 @@ struct __attribute__ ((packed)) MConfigPacket {
 		CONFIG_REPLY_ERROR            = 3  // Something went wrong
 	};
 
-	struct __attribute__ ((packed)) CountPacket {
+	struct BBR_PACKED CountPacket {
 		uint8_t count;
 	};
 
-	struct __attribute__ ((packed)) NamePacket {
+	struct BBR_PACKED NamePacket {
 		uint8_t index;
 		PackedName<NAME_MAXLEN> name;           // input names: up to MAX_INPUT_NAME_LEN (13) chars of [A-Za-z0-9_]
 	};
 
-	struct __attribute__ ((packed)) MixPacket {
+	struct BBR_PACKED MixPacket {
 		uint8_t input;
 		int8_t i1_0, i1_25, i1_50, i1_75, i1_100;
 		int8_t i2_0, i2_25, i2_50, i2_75, i2_100;
@@ -325,23 +328,23 @@ struct __attribute__ ((packed)) MConfigPacket {
 		MixType m : 2;
 	};
 
-	struct __attribute__ ((packed)) ParamCountPacket {
+	struct BBR_PACKED ParamCountPacket {
 		uint8_t group;
 		uint8_t count;
 	};
 
-	struct __attribute__ ((packed)) ParamGroupNamePacket {
+	struct BBR_PACKED ParamGroupNamePacket {
 		uint8_t group;
 		PackedName<GROUP_NAME_BYTES> name;      // 18 chars, 6 bits each; fills the packet
 	};
 
-	struct __attribute__ ((packed)) ParamNamePacket {
+	struct BBR_PACKED ParamNamePacket {
 		uint8_t group;
 		uint8_t index;
 		PackedName<PARAM_NAME_BYTES> name;      // 17 chars, 6 bits each; fills the packet
 	};
 
-	struct __attribute__ ((packed)) ParamInfoPacket {
+	struct BBR_PACKED ParamInfoPacket {
 		uint8_t group;
 		uint8_t index;
 		uint8_t type     : 3;                   // Parameter::Type
@@ -357,7 +360,7 @@ struct __attribute__ ((packed)) MConfigPacket {
 	// readers detect a value that changed between chunks, writers' chunks are collected and the value is applied
 	// only after the last one, if the checksum matches -- a parameter never holds half a string.
 	static const uint8_t STRING_CHUNK_LEN = 9;
-	struct __attribute__ ((packed)) ParamStringPacket {
+	struct BBR_PACKED ParamStringPacket {
 		uint8_t group;
 		uint8_t index;
 		uint8_t type;                           // Parameter::TYPE_STRING
@@ -367,14 +370,14 @@ struct __attribute__ ((packed)) MConfigPacket {
 		char data[STRING_CHUNK_LEN];            // up to 9 chars from offset, zero-padded
 	};
 
-	struct __attribute__ ((packed)) ParamValuePacket {
+	struct BBR_PACKED ParamValuePacket {
 		uint8_t group;
 		uint8_t index;
 		uint8_t type;                           // Parameter::Type; a SET with the wrong type is rejected
 		uint32_t value;                         // ParameterValue::raw
 	};
 
-	struct __attribute__ ((packed)) TelemInfoPacket {
+	struct BBR_PACKED TelemInfoPacket {
 		uint8_t group;
 		uint8_t index;
 		uint8_t unit;                           // TelemetryUnit
@@ -382,18 +385,18 @@ struct __attribute__ ((packed)) MConfigPacket {
 		uint8_t streamIndex;                    // position of the channel in the frames
 	};
 
-	struct __attribute__ ((packed)) TelemStreamPacket {
+	struct BBR_PACKED TelemStreamPacket {
 		uint8_t rateHz;                         // request: frames per second, 0 = stop
 		uint8_t channels;                       // reply: channels per frame
 		uint8_t parts;                          // reply: packets per frame
 	};
 
-	struct __attribute__ ((packed)) ModelPacket {
+	struct BBR_PACKED ModelPacket {
 		uint8_t droidType;                      // DroidType
 		PackedName<PARAM_NAME_BYTES> name;      // model name, 17 chars of [A-Za-z0-9_]; empty: none
 	};
 
-	struct __attribute__ ((packed)) ChannelPacket {
+	struct BBR_PACKED ChannelPacket {
 		uint8_t channel;
 		uint8_t timeoutTenths;                  // SET_CHANNEL: fall back to the old channel after this many 0.1 s
 	};
@@ -448,7 +451,7 @@ inline void mixPacketToAxisMix(const MConfigPacket::MixPacket& mp, InputID& inpu
 	A frame holds all channels of the sender's telemetry registry, six 16 bit values per packet, in stream order;
 	`parts` packets make a frame (up to 16, i.e. 96 channels).
 */
-struct __attribute__ ((packed)) MTelemetryPacket {
+struct BBR_PACKED MTelemetryPacket {
 	uint16_t timestamp;                         // sender's clock, ms (wraps every 65.5 s)
 	uint8_t frame;                              // frame counter (wraps)
 	uint8_t part  : 4;                          // packet number in the frame
@@ -456,7 +459,7 @@ struct __attribute__ ((packed)) MTelemetryPacket {
 	int16_t values[6];                          // channels part*6 .. part*6+5 (unused: 0)
 };
 
-struct __attribute__ ((packed)) MPacket {
+struct BBR_PACKED MPacket {
 	enum PacketType {
 		PACKET_TYPE_CONTROL  = 0,
 		PACKET_TYPE_STATE    = 1,
@@ -501,9 +504,34 @@ struct __attribute__ ((packed)) MPacket {
 
 // The packet size is part of the wire format of every transport (ESP-NOW, XBee, UDP, Sat). Payloads must fit
 // into the existing union; parameter packets are sized to fill a config payload exactly.
+// The sizes below are part of the wire format too. If they fail on Windows, the compiler uses Microsoft's bit
+// field layout: compile with -mno-ms-bitfields (see BBR_PACKED in BBRConfig.h). Bit positions within the
+// structs can't be checked here; wireFormatOK() checks them when a protocol starts, test/host in CI.
+#define BBR_LAYOUT_MSG "Monaco wire format: wrong struct layout (on Windows: compile with -mno-ms-bitfields)"
 static_assert(sizeof(MConfigPacket) <= 16, "MConfigPacket must fit into the MPacket payload");
-static_assert(sizeof(MPacket) == 18, "MPacket size is part of the wire format");
-static_assert(sizeof(MTelemetryPacket) == 16, "MTelemetryPacket must fill the MPacket payload");
+static_assert(sizeof(MPacket) == 18, BBR_LAYOUT_MSG);
+static_assert(sizeof(MTelemetryPacket) == 16, BBR_LAYOUT_MSG);
+static_assert(sizeof(MControlPacket) == 14, BBR_LAYOUT_MSG);
+static_assert(sizeof(MStatePacket) == 9, BBR_LAYOUT_MSG);
+static_assert(sizeof(MPairingPacket) == 16, BBR_LAYOUT_MSG);
+static_assert(sizeof(MPairingPacket::PairingDiscovery) == 14, BBR_LAYOUT_MSG);
+static_assert(sizeof(MPairingPacket::PairingRequest) == 15, BBR_LAYOUT_MSG);
+static_assert(sizeof(MConfigPacket::MixPacket) == 13, BBR_LAYOUT_MSG);
+static_assert(sizeof(MConfigPacket::ParamInfoPacket) == 15, BBR_LAYOUT_MSG);
+static_assert(sizeof(MConfigPacket::ParamStringPacket) == 15, BBR_LAYOUT_MSG);
+static_assert(sizeof(MConfigPacket::ParamValuePacket) == 7, BBR_LAYOUT_MSG);
+static_assert(sizeof(MConfigPacket::TelemInfoPacket) == 8, BBR_LAYOUT_MSG);
+static_assert(sizeof(NodeAddr) == 8, BBR_LAYOUT_MSG);
+static_assert(offsetof(MPacket, payload) == 1, BBR_LAYOUT_MSG);
+static_assert(offsetof(MConfigPacket, cfgPayload) == 1, BBR_LAYOUT_MSG);
+static_assert(offsetof(MPairingPacket, pairingPayload) == 1, BBR_LAYOUT_MSG);
+
+/**
+ * Checks once that packets with known field values come out as the bytes doc/Protocol.md says, i.e. that the
+ * compiler laid out the bit fields as expected. Prints what is wrong. Every Monaco protocol's init() calls it
+ * and fails if it fails: a node with a wrong layout would send packets that others misread.
+ */
+bool wireFormatOK();
 
 static const uint8_t MAX_SEQUENCE_NUMBER = 8;
 

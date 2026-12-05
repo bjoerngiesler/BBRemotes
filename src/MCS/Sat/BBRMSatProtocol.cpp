@@ -12,6 +12,7 @@ bool MSatProtocol::init(const std::string& nodeName) {
 }
 
 bool MSatProtocol::init(const std::string& nodeName, Stream* serial) {
+    if(!wireFormatOK()) return false; // see BBRMPacket.h
     nodeName_ = nodeName;
     ser_ = serial;
     return ser_ != nullptr;

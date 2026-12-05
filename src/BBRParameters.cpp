@@ -285,13 +285,13 @@ Parameter* ParameterRegistry::find(const std::string& group, const std::string& 
 static const uint32_t PARAM_STORAGE_MAGIC = 0x50524242; // "BBRP"
 static const uint8_t PARAM_STORAGE_VERSION = 2;
 
-struct __attribute__ ((packed)) ParamStorageHeader {
+struct BBR_PACKED ParamStorageHeader {
     uint32_t magic;
     uint8_t version;
     uint8_t count;
 };
 
-struct __attribute__ ((packed)) ParamStorageRecordHeader {
+struct BBR_PACKED ParamStorageRecordHeader {
     PackedName<PARAM_NAME_BYTES> name;
     uint8_t type;
     uint8_t length;

@@ -29,7 +29,7 @@ nodes (version 0) say OK without checking, so the requester checks the reply's v
 `MProtocol::lastPairingError()` / `pairingErrorText()`; Deck and remotes show "Droid firmware too old/new". README:
 "Compatibility" paragraph. Open: library.json / library.properties to 1.0.0 with the release.
 
-## V2. Wire format independent of the compiler
+## V2. Wire format independent of the compiler (done)
 
 The packets are packed bitfield structs, some with enum bitfields. Their layout is implementation-defined; it
 works with GCC/Clang on little-endian targets (ESP32, SAMD, x86, ARM Macs), but MSVC (Windows is announced)
@@ -41,7 +41,15 @@ packets.
 - add golden-byte tests (T1) that run on every compiler in CI, plus a `static_assert` per compiler where possible.
 - Decide before the Windows port, ideally before 1.0.
 
-## V3. Protocol specification
+Done (the structs stay; no explicit serializer): `BBR_PACKED` (BBRConfig.h) asks for GCC bit field layout with
+`gcc_struct` where the compiler knows it (GCC for MinGW); Clang for MinGW needs `-mno-ms-bitfields`, MSVC is
+refused with an #error. Size and offset `static_assert`s in BBRMPacket.h name the fix when they fail (checked by
+simulating `ms_struct`). `wireFormatOK()` checks the bit positions of every packet type against known bytes;
+every protocol's init() runs it and fails if it fails, so a wrong layout can't go unnoticed on any platform. CI
+runs the host tests (golden bytes) on Linux/GCC x86_64 and macOS/Clang arm64. Open: try a MinGW build when the
+Windows port starts.
+
+## V3. Protocol specification (done)
 
 - Write doc/Protocol.md: the wire format as a standalone spec, so others can implement clients (Python, ROS, ...)
   without reading the headers:
@@ -53,7 +61,10 @@ packets.
   - versioning rules (V1), and the safety behaviour from TODO-Safety.md (timeout, re-arm, E-stop, heartbeat).
 - src/MCS/BBRMPacket.h currently points to the old `bjoerngiesler/Droids` wiki: point to doc/Protocol.md instead.
 
-## T1. Host tests for the library core
+Done: doc/Protocol.md, with the golden packets as worked examples; the CRC and bit layout descriptions are
+checked against them. BBRMPacket.h points to it.
+
+## T1. Host tests for the library core (done)
 
 The core is covered only indirectly today (Deck loopback `make check`, the simulator test); test/hardware only
 has the NVS storage test. Add `test/host`, built and run in CI next to the existing checks
@@ -69,9 +80,11 @@ has the NVS storage test. Add `test/host`, built and run in CI next to the exist
 
 The safety tests (S8 in TODO-Safety.md) go into the same `test/host`.
 
-Partly done: test/host exists and runs in CI (golden bytes, Sat lines, mixes, safety, builder ID, link stats).
-Open: pairing state machine, parameters and string chunking, storage round trip. They need two nodes talking;
-the in-memory TestProtocol answers nothing yet (its waitForPacket() returns false at once).
+Done: test/host runs in CI (golden bytes, Sat lines, mixes, safety, builder ID, link stats). A `Bus` connects
+in-memory nodes so they answer each other, with a tap to drop or change packets on the way. Pairing (discovery,
+roles, already paired, unpair, wrong secret, not in pairing mode, lost reply, re-pair), parameters (types, bounds,
+secret never sent, configurator-only writes, string chunks: corrupted chunk, lost chunk reply, value changing
+while read) and storage (round trip, other inputs, damaged block, file storage).
 
 ## E1. Transport encryption
 

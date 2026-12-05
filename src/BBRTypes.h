@@ -13,7 +13,7 @@ namespace bb {
 namespace rmt {
 
 //! Node address struct. Handles 64bit XBee addresses, 48bit ESPnow or Bluetooth addresses, and 32bit IP addresses.
-struct __attribute__ ((packed)) NodeAddr {
+struct BBR_PACKED NodeAddr {
     uint8_t byte[8];
 
     uint32_t addrHi() const;
@@ -132,7 +132,7 @@ enum MixType {
 };
 
 //! Just five ints, and a comparator function.
-struct __attribute__ ((packed)) Interpolator {
+struct BBR_PACKED Interpolator {
     int8_t i0, i25, i50, i75, i100;
     bool operator==(const Interpolator& i) const { return i0 == i.i0 && i25 == i.i25 && i50 == i.i50 && i75 == i.i75 && i100 == i.i100; }
 };
@@ -149,7 +149,7 @@ static constexpr Interpolator INTERP_LIN_CENTERED = {-100, -50, 0, 50, 100};
 static constexpr Interpolator INTERP_LIN_CENTERED_INV = {100, 50, 0, -50, -100};
 
 //! Contains all the information (axis IDs, interpolators, mix type) to mix two axes into one input.
-struct __attribute__ ((packed)) AxisMix {
+struct BBR_PACKED AxisMix {
 public:
     Interpolator interp1 = INTERP_ZERO;  // byte 0..4
     Interpolator interp2 = INTERP_ZERO;  // byte 5..9
@@ -168,7 +168,7 @@ public:
     float compute(float a1, float min1, float max1, float a2, float min2, float max2) const;
 };
 
-struct __attribute__ ((packed)) NodeInputMixMapping {
+struct BBR_PACKED NodeInputMixMapping {
     NodeAddr addr;
     uint8_t input;
     AxisMix mix;
@@ -178,7 +178,7 @@ struct __attribute__ ((packed)) NodeInputMixMapping {
 static const uint8_t NAME_MAXLEN = 10;
 
 //! Container class to safely handle strings of a certain maximum length, without wasting space for trailing '\0'.
-struct __attribute__ ((packed)) MaxlenString {
+struct BBR_PACKED MaxlenString {
     char buf[NAME_MAXLEN];
     void zero();
     MaxlenString& operator=(const std::string& str);
@@ -213,7 +213,7 @@ bool isValidPackedName(const std::string& name, uint8_t maxLen);
  * N bytes hold N*8/6 characters. Assigning an invalid name (see isValidPackedName()) stores an empty one.
  * For identifiers (input and parameter names); node and storage names use MaxlenString, which allows any characters.
  */
-template<uint8_t N> struct __attribute__ ((packed)) PackedName {
+template<uint8_t N> struct BBR_PACKED PackedName {
     uint8_t bytes[N];
     static constexpr uint8_t capacity() { return N * 8 / 6; }
 
@@ -276,7 +276,7 @@ static const uint8_t MAX_INPUT_NAME_LEN = NAME_MAXLEN * 8 / 6; // 13
 uint32_t crc32(const uint8_t* data, size_t len);
 
 //! NodeDescription - 20 bytes
-struct __attribute__ ((packed)) NodeDescription {
+struct BBR_PACKED NodeDescription {
     NodeAddr addr;               // byte 0..7
     MaxlenString name;           // byte 8..17
     bool isTransmitter     : 1;  // byte 18 bit 0
@@ -398,7 +398,7 @@ struct Telemetry {
  * block at a time needs to be in RAM. The block carries its own CRC: a corrupted block only loses that
  * one protocol. Which slot holds which protocol is recorded in the `StorageDirectory`.
  */
-struct __attribute__ ((packed)) StorageBlock {
+struct BBR_PACKED StorageBlock {
     // Limits are configured per board in BBRConfig.h.
     static const uint8_t MAX_NUM_NODES = BBR_MAX_NUM_NODES;
     static const uint8_t MAX_NUM_MAPPINGS = BBR_MAX_NUM_MAPPINGS;
@@ -435,7 +435,7 @@ struct __attribute__ ((packed)) StorageBlock {
  * they contain changes.** The size fields catch most such changes, but not all (e.g. reordering
  * fields of equal size).
  */
-struct __attribute__ ((packed)) StorageDirectory {
+struct BBR_PACKED StorageDirectory {
     static const uint32_t STORAGE_MAGIC = 0x53524242;   // "BBRS" in memory (little endian)
     static const uint16_t STORAGE_VERSION = 3;          // 2: per-block storage, 3: receiver mixes + version in blocks
     static const uint8_t MAX_NUM_PROTOCOLS = BBR_MAX_NUM_PROTOCOLS;

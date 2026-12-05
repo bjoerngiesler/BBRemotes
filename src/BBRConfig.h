@@ -103,4 +103,29 @@
 #  define BBR_MAX_NUM_PROTOCOLS BBR_DEFAULT_MAX_NUM_PROTOCOLS
 #endif
 
+// ---------------------------------------------------------------------------
+// Struct layout
+// ---------------------------------------------------------------------------
+
+/**
+ * For the structs that make up the Monaco wire format and stored data: packed, with GCC/Clang bit field
+ * layout (fields LSB first, crossing byte boundaries; see doc/Protocol.md). Microsoft's layout, used by MSVC,
+ * clang-cl and MinGW (which defaults to -mms-bitfields), puts the bit fields elsewhere. Where the compiler
+ * knows `gcc_struct` (GCC for MinGW) we ask for the GCC layout; otherwise (Clang for MinGW) compile with
+ * -mno-ms-bitfields. The size checks in BBRMPacket.h and wireFormatOK() catch a wrong layout.
+ */
+#if !defined(BBR_PACKED)
+#  if defined(__has_attribute)
+#    if __has_attribute(gcc_struct)
+#      define BBR_PACKED __attribute__((packed, gcc_struct))
+#    endif
+#  endif
+#endif
+#if !defined(BBR_PACKED)
+#  define BBR_PACKED __attribute__((packed))
+#endif
+#if defined(_MSC_VER) && !defined(__clang__)
+#  error "BBRemotes needs GCC or Clang (on Windows: MinGW-w64, or Clang with -mno-ms-bitfields). MSVC can't lay out the Monaco packets."
+#endif
+
 #endif // BBRCONFIG_H
