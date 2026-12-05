@@ -12,6 +12,7 @@
   BBR_UNPAIRED=1 makes it an intruder for tests: it discovers the receiver but does not pair, then sends
   control packets (full deflection) and tries to change a mix. A receiver must ignore all of it.
   BBR_INVERT_VEL=1 (test): after pairing, inverts the receiver's "vel" mix (input 1).
+  BBR_DEFLECT=1 (test): holds vel fully deflected for the first 1.5 s, centers it for 0.5 s, then the sine.
 */
 #include <LibBBRemotes.h>
 #include "Transport.h"
@@ -128,6 +129,7 @@ int main(int argc, char** argv) {
     }
 
     unsigned long sendStart = millis();
+    bool deflect = getenv("BBR_DEFLECT") != nullptr;
     while(seconds <= 0 || millis() - start < seconds * 1000) {
         if(telem && millis() - lastRenew > 2000) {
             lastRenew = millis();
@@ -136,7 +138,9 @@ int main(int argc, char** argv) {
             if(frames == 0) Serial.printf("TX telemetry stream requested: %s, %d channels in %d packets\n", ok ? "ok" : "failed", ch, parts);
         }
         float t = (millis() - sendStart) / 1000.0f;
-        tx->setAxisValue(verAxis, 0.8f * sinf(t), UNIT_UNITY_CENTERED);
+        if(deflect && t < 1.5f) tx->setAxisValue(verAxis, 0.8f, UNIT_UNITY_CENTERED);      // stick held: must not drive
+        else if(deflect && t < 2.0f) tx->setAxisValue(verAxis, 0, UNIT_UNITY_CENTERED);    // centered: arms
+        else tx->setAxisValue(verAxis, 0.8f * sinf(t), UNIT_UNITY_CENTERED);
         tx->setAxisValue(horAxis, 0.5f * cosf(t), UNIT_UNITY_CENTERED);
         protocol.step();
         delay(2);

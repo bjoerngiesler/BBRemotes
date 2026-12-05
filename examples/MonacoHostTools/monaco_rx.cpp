@@ -110,7 +110,13 @@ int main(int argc, char** argv) {
     }
     Receiver* rx = protocol.createReceiver();
     rx->addInput("turn", turn, AXIS_JOY_H);
-    InputID velI = rx->addInput("vel", vel, AXIS_JOY_V);
+    static InputID velI = rx->addInput("vel", vel, AXIS_JOY_V);
+    // Custom names, so arming isn't automatic (see Receiver): vel only moves once the stick was centered. turn
+    // is left as is -- the test transmitter starts it fully deflected.
+    rx->setRequiresNeutralToArm(velI, true);
+    static Receiver* srx = rx;
+    static bool armCheck = getenv("BBR_ARM_CHECK") != nullptr;
+    static unsigned long disarmedPackets = 0, violations = 0;
     rx->addInput("headPitch", headPitch, AXIS_ROT_R);
     rx->addInput("sound", sound, {AXIS_BTN1, INTERP_LIN_POSITIVE});
     // Pairing and mixes (also those a remote sets) survive a restart; the protocol saves them when they change.
@@ -123,11 +129,18 @@ int main(int argc, char** argv) {
     }
 
     rx->setDataFinishedCallback([](const NodeAddr& addr, uint8_t seqnum) {
+        if(armCheck && !srx->isArmed(velI)) { // disarmed: vel must stay at its failsafe value (neutral, 0)
+            disarmedPackets++;
+            if(fabsf(vel) > 0.001f) violations++;
+        }
         if(fabsf(turn) > maxTurn) maxTurn = fabsf(turn);
         if(fabsf(vel) > maxVel) maxVel = fabsf(vel);
         if(packets++ % 25 == 0) Serial.printf("RX from %s: vel=%.3f turn=%.3f (%lu packets)\n", addr.toString().c_str(), vel, turn, packets);
     });
-    protocol.setCommTimeoutWatchdog(0.25, [](Protocol*, float s) { Serial.printf("RX timeout (%.1f s without data)\n", s); });
+    // The library has set the inputs to their failsafe values (neutral) before it calls this
+    protocol.setCommTimeoutWatchdog(0.25, [](Protocol*, float s) {
+        Serial.printf("RX timeout (%.1f s without data): vel=%.3f turn=%.3f\n", s, vel, turn);
+    });
     protocol.setUnpairingCallback([](Protocol* p, const NodeDescription& n) {
         Serial.printf("Unpaired from \"%s\"\n", std::string(n.name).c_str());
     });
@@ -153,6 +166,7 @@ int main(int argc, char** argv) {
         delay(2);
     }
     Serial.printf("RX done: %lu packets, max |vel| %.2f, max |turn| %.2f\n", packets, maxVel, maxTurn);
+    if(armCheck) Serial.printf("RX arm check: %lu packets while vel was disarmed, %lu with vel != 0\n", disarmedPackets, violations);
     // The transmitter sends vel = 0.8 sin(t), turn = 0.5 cos(t); with timed runs, check that this arrived.
     if(seconds > 0 && (packets < 10 || maxTurn < 0.45f || maxTurn > 0.55f)) return 2;
     return 0;

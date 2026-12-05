@@ -265,6 +265,8 @@ bool Protocol::pairWith(const NodeDescription& node) {
 
     pairedNodes_.push_back(node);
     storedStateChanged();
+    // A new transmitter must bring its sticks to neutral before it drives us (see Receiver, arming)
+    if(node.isTransmitter && receiver_ != nullptr) receiver_->disarm();
     if(pairingCB_ != nullptr) pairingCB_(this, node);
     return true;
 }
@@ -316,6 +318,7 @@ bool Protocol::removePairedNodeRoles(const NodeAddr& addr, bool clearTransmitter
             auto in = inputs_.find(addr);
             if(in != inputs_.end()) in->second.clear();
             remoteParameters_.erase(addr);
+            linkCounters_.erase(addr);
         } else {
             printf("Partly unpaired from %s (configurator: %s receiver: %s transmitter: %s)\n", addr.toString().c_str(),
                    it->isConfigurator ? "yes" : "no", it->isReceiver ? "yes" : "no", it->isTransmitter ? "yes" : "no");
@@ -357,6 +360,7 @@ bool Protocol::step() {
     float secondsSinceLastComm = float(WRAPPEDDIFF(millis(), lastCommHappenedMS_, ULONG_MAX)) / 1000.0f;
     if(secondsSinceLastComm > commTimeoutSeconds_) {
         if(commTimeoutWD_ != nullptr && commTimeoutWDCalled_ == false) {
+            if(receiver_ != nullptr) receiver_->applyFailsafe(); // inputs first, then the user's callback
             commTimeoutWD_(this, secondsSinceLastComm);
             commTimeoutWDCalled_ = true;
         }
@@ -598,4 +602,43 @@ void Protocol::setCommTimeoutWatchdog(float seconds, std::function<void(Protocol
 
 void Protocol::commHappened() {
     lastCommHappenedMS_ = millis();
+}
+
+void Protocol::noteIncoming(const NodeAddr& addr) {
+    unsigned long now = millis();
+    LinkCounter& c = linkCounters_[addr];
+    if(!c.valid) {
+        c.valid = true;
+        c.secondStartMS = c.gapWindowStartMS = now;
+    } else {
+        unsigned long gap = WRAPPEDDIFF(now, c.lastMS, ULONG_MAX);
+        if(gap > c.maxGap) c.maxGap = gap;
+    }
+    c.lastMS = now;
+    c.count++;
+    if(WRAPPEDDIFF(now, c.secondStartMS, ULONG_MAX) >= 1000) {
+        c.lastSecondCount = c.count;
+        c.count = 0;
+        c.secondStartMS = now;
+    }
+    if(WRAPPEDDIFF(now, c.gapWindowStartMS, ULONG_MAX) >= 2000) { // max gap over this and the previous window
+        c.prevMaxGap = c.maxGap;
+        c.maxGap = 0;
+        c.gapWindowStartMS = now;
+    }
+}
+
+LinkStats Protocol::linkStats(const NodeAddr& addr) const {
+    LinkStats s;
+    auto it = linkCounters_.find(addr);
+    if(it == linkCounters_.end() || !it->second.valid) return s;
+    const LinkCounter& c = it->second;
+    unsigned long now = millis();
+    s.valid = true;
+    s.ageMS = WRAPPEDDIFF(now, c.lastMS, ULONG_MAX);
+    // A silent node: its last second had no packets, and the gap it is in now counts too
+    s.packetsPerSecond = s.ageMS >= 1000 ? 0 : c.lastSecondCount;
+    s.maxGapMS = c.maxGap > c.prevMaxGap ? c.maxGap : c.prevMaxGap;
+    if(s.ageMS > s.maxGapMS) s.maxGapMS = s.ageMS;
+    return s;
 }

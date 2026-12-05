@@ -1,4 +1,5 @@
 #include "BBRReceiver.h"
+#include <math.h>
 
 using namespace bb;
 using namespace bb::rmt;
@@ -20,6 +21,7 @@ InputID Receiver::addInput(const std::string& name, std::function<void(float)> c
     Input input;
     input.name = name;
     input.callback = callback;
+    input.requiresNeutralToArm = isDriveInputName(name);
     inputs_.push_back(input);
     return inputs_.size()-1;
 }
@@ -57,4 +59,90 @@ uint32_t Receiver::inputsHash() {
     std::string all;
     for(auto& in: inputs_) { all += in.name; all += '\n'; }
     return crc32((const uint8_t*)all.data(), all.size());
+}
+
+bool Receiver::setFailsafe(InputID input, float value) {
+    if(input >= inputs_.size()) return false;
+    inputs_[input].failsafeMode = FAILSAFE_VALUE;
+    inputs_[input].failsafe = value;
+    return true;
+}
+
+bool Receiver::setFailsafeHold(InputID input) {
+    if(input >= inputs_.size()) return false;
+    inputs_[input].failsafeMode = FAILSAFE_HOLD;
+    return true;
+}
+
+bool Receiver::setFailsafeNeutral(InputID input) {
+    if(input >= inputs_.size()) return false;
+    inputs_[input].failsafeMode = FAILSAFE_NEUTRAL;
+    return true;
+}
+
+bool Receiver::setRequiresNeutralToArm(InputID input, bool on) {
+    if(input >= inputs_.size()) return false;
+    inputs_[input].requiresNeutralToArm = on;
+    return true;
+}
+
+bool Receiver::requiresNeutralToArm(InputID input) const {
+    return input < inputs_.size() && inputs_[input].requiresNeutralToArm;
+}
+
+bool Receiver::isArmed(InputID input) const {
+    if(input >= inputs_.size()) return false;
+    return !inputs_[input].requiresNeutralToArm || inputs_[input].armed;
+}
+
+float Receiver::neutralValue(InputID input) const {
+    if(input >= inputs_.size() || !hasMixForInput(input)) return 0;
+    const AxisMix& mix = mixForInput(input);
+    float a1 = mix.axis1 == AXIS_INVALID ? 0 : neutralAxisValue(mix.axis1);
+    float a2 = mix.axis2 == AXIS_INVALID ? 0 : neutralAxisValue(mix.axis2);
+    return mix.compute(a1, 0, 1, a2, 0, 1);
+}
+
+float Receiver::failsafeValue(InputID input) const {
+    if(input >= inputs_.size()) return 0;
+    if(inputs_[input].failsafeMode == FAILSAFE_VALUE) return inputs_[input].failsafe;
+    return neutralValue(input);
+}
+
+void Receiver::applyFailsafe() {
+    for(InputID i=0; i<inputs_.size(); i++) {
+        Input& inp = inputs_[i];
+        if(inp.failsafeMode == FAILSAFE_HOLD) continue;
+        if(inp.failsafeMode == FAILSAFE_NEUTRAL && !hasMixForInput(i)) continue; // never set by the library
+        inp.callback(failsafeValue(i));
+    }
+    disarm();
+}
+
+void Receiver::disarm() {
+    for(auto& inp: inputs_) inp.armed = false;
+}
+
+bool Receiver::deliver(InputID input, float value) {
+    Input& inp = inputs_[input];
+    if(inp.requiresNeutralToArm && !inp.armed) {
+        float neutral = neutralValue(input);
+        if(fabsf(value - neutral) > armingDeadband_) return false; // stays at its failsafe value
+        inp.armed = true;
+        bb::rmt::printf("Input \"%s\" armed\n", inp.name.c_str());
+    }
+    inp.callback(value);
+    return true;
+}
+
+bool Receiver::setMix(InputID input, const AxisMix& mix) {
+    if(!MixManager::setMix(input, mix)) return false;
+    // A drive input whose mix isn't 0 at rest moves the droid with the sticks centered -- and keeps it moving
+    // after a link loss, since the failsafe value is the mix's rest value. Accepted (the remote asked for it), but
+    // loudly. Remotes and Monaco Deck ask before they send such a mix.
+    if(input < inputs_.size() && inputs_[input].requiresNeutralToArm && mixMovesAtRest(mix, armingDeadband_)) {
+        bb::rmt::printf("Warning: the mix for \"%s\" gives %.2f with the controls at rest -- the droid will move "
+                        "with the sticks centered and on link loss\n", inputs_[input].name.c_str(), mix.restValue());
+    }
+    return true;
 }

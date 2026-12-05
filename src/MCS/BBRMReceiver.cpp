@@ -9,7 +9,6 @@ bool MReceiver::incomingControlPacket(const NodeAddr& addr, MPacket::PacketSourc
 
     for(uint8_t i = 0; i<inputs_.size(); i++) {
         if(!hasMixForInput(i)) continue;
-        Input& inp = inputs_[i];
 
         const AxisMix& mix = mixForInput(i);
         AxisID axis1 = mix.axis1;
@@ -38,10 +37,14 @@ bool MReceiver::incomingControlPacket(const NodeAddr& addr, MPacket::PacketSourc
 
         float out = mix.compute(val1, 0, 1, val2, 0, 1);
 
-        inp.callback(out);
+        deliver(i, out); // honours arming (see Receiver)
     }
     if(dataFinishedCB_ != nullptr) dataFinishedCB_(addr, seqnum);
     return true;
+}
+
+float MReceiver::neutralAxisValue(AxisID axis) const {
+    return defaultAxisRestValue(axis); // MControlPacket axes 11..18 are 1 bit: buttons, at rest 0
 }
 
 bool MReceiver::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, const MStatePacket& packet) {

@@ -42,7 +42,7 @@ receive. With the line in: works as before.
 Done: `Protocol::failsafeMissing()`, checked first in every `step()`. Verified on the host with monaco_rx. The
 Simulator and the left remote's inter-remote link got watchdogs (they had none).
 
-## S2. The library sets inputs to failsafe values itself
+## S2. The library sets inputs to failsafe values itself (done)
 
 - On a timeout, before calling the user's callback, the library sets every input to its failsafe value: `float&`
   inputs are written, callback inputs are called once with the value.
@@ -53,7 +53,10 @@ Simulator and the left remote's inter-remote link got watchdogs (they had none).
 
 Verify: unit test (see S8) and the loopback test.
 
-## S3. Re-arm only after neutral
+Done: `Receiver::applyFailsafe()`, called from `Protocol::step()` before the watchdog callback; `setFailsafe()`,
+`setFailsafeHold()`, `setFailsafeNeutral()`. Inputs without a mix are left alone.
+
+## S3. Re-arm only after neutral (done)
 
 After a timeout, inputs marked as arming-relevant stay at their failsafe value until a control packet arrives in
 which their mixed value is neutral (inside the deadband). Only then do they follow the transmitter again.
@@ -64,6 +67,9 @@ which their mixed value is neutral (inside the deadband). Only then do they foll
 - Print once when re-armed.
 
 Verify: loopback test (S8) with the stick deflected when the link comes back.
+
+Done: `setRequiresNeutralToArm()`, `isArmed()`, `setArmingDeadband()` (default 0.05). Disarmed on boot, timeout
+and when a transmitter is paired. SimBridge and monaco_rx opt in their custom-named drive inputs.
 
 ## S4. Emergency stop bit (wire format)
 
@@ -89,15 +95,22 @@ Verify: loopback test (S8) with the stick deflected when the link comes back.
 - Examples and docs use 0.5 s today (12 packets at 25 Hz; a 100 kg R2 at 1.5 m/s moves 75 cm before braking).
 - (done) Change examples to 0.25 s and document the trade-off (README, "A minimal droid"). Still open: before settling, measure false timeouts on ESP-NOW and
   XBee with a busy 2.4 GHz band (Björn).
-- Expose packet loss / last-packet age in the API, so the connection status line in Deck and remotes can warn
-  before the link drops.
+- (done) Expose link quality in the API: `Protocol::linkStats(addr)` (last-packet age, packets per second, longest
+  gap in the last 2..4 s). Deck warns "weak link" in its status line. Not a loss percentage: the 3-bit sequence
+  number wraps too fast and counts packets to all nodes; S5's per-frame counter will give exact loss. The remotes
+  already have their own signal widgets (UI.cpp); switching them to linkStats() is optional.
 
-## S7. Mix sanity check
+## S7. Mix sanity check (done, except the remotes)
 
 When a mix is edited (Deck, remotes, `MixManager::setMix()`): if an arming-relevant input's mix does not give a
 neutral value with all axes centered, warn before saving. Deck: dialog; remotes: confirmation on the display.
 
-## S8. Tests
+Done: `AxisMix::restValue()`, `mixMovesAtRest()`, `isDriveInputName()`; the droid warns on its console
+(`Receiver::setMix()`), Deck shows the warning in the editor and asks before applying. Open: the confirmation on
+the remotes' display. Note: "neutral" here means 0, not the mix's rest value -- a drive input whose mix gives 0.5
+at rest would use 0.5 as its failsafe value and arm at half speed.
+
+## S8. Tests (done for S1-S3; S4/S5 with the wire-format change)
 
 - Host unit tests for the library core (new `test/host`, built in CI):
   - failsafe values written on timeout, callback order (S2),
@@ -110,7 +123,12 @@ neutral value with all axes centered, warn before saving. Deck: dialog; remotes:
 - Golden-byte tests for `MPacket`: known packets serialize to exactly these 18 bytes (also guards the bitfield
   layout, see V2).
 
-## S9. Examples and docs
+Done: test/host (`make -C test/host check`, in CI): golden bytes for control, pairing, config and state packets,
+Sat lines and the reader's resync, mixes, S1 refusal, failsafe and arming, builder ID filter, link stats. The
+loopback test went into examples/MonacoHostTools `make check` ("failsafe check"), not Deck's, since it is
+monaco_tx -> monaco_rx.
+
+## S9. Examples and docs (done)
 
 - All examples: failsafe callbacks that do something sensible (they now get neutral inputs from the library;
   the callback stops motors / logs).

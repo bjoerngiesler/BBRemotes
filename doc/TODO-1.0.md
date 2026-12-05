@@ -64,6 +64,10 @@ has the NVS storage test. Add `test/host`, built and run in CI next to the exist
 
 The safety tests (S8 in TODO-Safety.md) go into the same `test/host`.
 
+Partly done: test/host exists and runs in CI (golden bytes, Sat lines, mixes, safety, builder ID, link stats).
+Open: pairing state machine, parameters and string chunking, storage round trip. They need two nodes talking;
+the in-memory TestProtocol answers nothing yet (its waitForPacket() returns false at once).
+
 ## E1. Transport encryption
 
 Use the encryption the transports already have; the Monaco packets stay unchanged.

@@ -23,6 +23,19 @@ class Receiver;
 class Configurator;
 
 //! Abstract protocol superclass. Cannot be instantiated directly.
+/**
+ * Link quality towards one paired node, as measured from the packets we get from it: control packets on a
+ * droid, telemetry and replies on a remote. For a status line that warns before the link drops, compare maxGapMS
+ * with the comm timeout. (An exact loss figure needs a per-frame counter on the wire; the 3-bit sequence number
+ * wraps too fast and counts packets to all nodes.)
+ */
+struct LinkStats {
+    bool valid = false;              //!< false until a packet arrived from the node
+    unsigned long ageMS = 0;         //!< time since the last packet
+    unsigned packetsPerSecond = 0;   //!< packets in the last full second
+    unsigned long maxGapMS = 0;      //!< longest time between two packets in the last 2..4 seconds
+};
+
 class Protocol {
 public:
     //! Return the protocol type.
@@ -268,8 +281,16 @@ public:
      * Register a watchdog to be called if communication has timed out (no primary control packet for `seconds`).
      * Required for every protocol that has a receiver (createReceiver()): without one, or with `seconds` <= 0,
      * step() prints an error and refuses to operate (no packet processing, no transmitting, no storage).
+     *
+     * Order on a timeout: first the receiver sets every input to its failsafe value (neutral by default, see
+     * Receiver::setFailsafe()) and disarms the drive inputs, then `commTimeoutWD` is called. So the callback
+     * already sees neutral inputs; use it to stop motors, brake, or log. It is called once per timeout, from
+     * step() -- if the droid's loop blocks, it never fires (use the motor controller's own timeout as well).
      */
     virtual void setCommTimeoutWatchdog(float seconds, std::function<void(Protocol*,float)> commTimeoutWD);
+
+    //! Link quality towards a paired node (see LinkStats). Invalid for unknown nodes.
+    LinkStats linkStats(const NodeAddr& addr) const;
 
     //! Register a callback this protocol will call as it's being destroyed.
     virtual void addDestroyCB(std::function<void(Protocol*)> fn);
@@ -370,6 +391,15 @@ protected:
     //! True (and prints a rate-limited error) if this protocol has a receiver but no comm timeout watchdog. Every
     //! step() calls it first and returns false without doing anything else if it's true.
     bool failsafeMissing();
+    //! Protocols call this for every packet from a paired node; feeds linkStats().
+    void noteIncoming(const NodeAddr& addr);
+    struct LinkCounter {
+        unsigned long lastMS = 0, secondStartMS = 0, gapWindowStartMS = 0;
+        unsigned count = 0, lastSecondCount = 0;
+        unsigned long maxGap = 0, prevMaxGap = 0;
+        bool valid = false;
+    };
+    std::map<NodeAddr, LinkCounter> linkCounters_;
 
     std::vector<NodeDescription> discoveredNodes_;
     std::vector<NodeDescription> pairedNodes_;

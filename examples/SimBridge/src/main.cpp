@@ -84,7 +84,13 @@ void setup() {
     simbridge::formatInputs(line, sizeof(line));
     Serial.println(line);
   });
-  protocol.setCommTimeoutWatchdog(0.25, [](Protocol*, float) { Serial.printf("BBR timeout\n"); });
+  // The library has set the inputs to neutral before calling this: pass them on, so the simulation stops too
+  protocol.setCommTimeoutWatchdog(0.25, [](Protocol*, float) {
+    Serial.printf("BBR timeout\n");
+    char line[400];
+    simbridge::formatInputs(line, sizeof(line));
+    Serial.println(line);
+  });
   Serial.printf("SimBridge ready -- pair your remote with \"SimBridge\".\n");
 }
 

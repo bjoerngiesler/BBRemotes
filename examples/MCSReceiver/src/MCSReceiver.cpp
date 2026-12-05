@@ -27,10 +27,12 @@ void dataFinishedCB(const NodeAddr& addr, uint8_t seqnum) {
   //bb::rmt::printf("Speed: %f Turn: %f Seqnum: %d\n", speed, turn, seqnum);
 }
 
-// Called whenever nothing was received for a certain time (default: 0.5s).
+// Called once when nothing was received for the timeout set below. The library has already set speed and turn
+// to their failsafe values (neutral, i.e. 0), and they stay there until the stick was centered again. Use this
+// to bring the droid to a controlled stop: brake with a limited ramp, or for a balancing droid keep balancing
+// with a zero setpoint -- "motors off" is not always the safe choice. See doc/Safety.md.
 void timeoutCB(Protocol* proto, float timeout) {
-  bb::rmt::printf("Timeout! No data received in %.2f seconds\n", timeout);
-  // Would stop the drive motors here
+  bb::rmt::printf("Timeout! No data received in %.2f seconds -- stopping\n", timeout);
 }
 
 void setup() {

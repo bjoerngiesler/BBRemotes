@@ -624,6 +624,16 @@ void Link::run() {
         }
         applyInput(in); // default-constructed = neutral
 
+        // Link quality, for the status line (from the droid's telemetry and replies)
+        if(protocol_ != nullptr && !protocol_->pairedNodes().empty()) {
+            NodeAddr from;
+            { std::lock_guard<std::mutex> l(mutex_); from = telemetryFrom_; }
+            if(from.isZero()) from = protocol_->pairedNodes()[0].addr;
+            LinkStats ls = protocol_->linkStats(from);
+            std::lock_guard<std::mutex> l(mutex_);
+            status_.link = ls;
+        }
+
         // Once paired (also from storage): ask for the model and the telemetry channels, then keep the stream up
         // (Asked the wrong one -- an old pairing that isn't on? Then ask the node whose telemetry comes in.)
         bool askAgain = false;

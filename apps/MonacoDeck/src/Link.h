@@ -63,6 +63,7 @@ struct LinkStatus {
     bool haveTelemetry = false;
     bb::rmt::Telemetry telemetry;
     unsigned long telemetryAgeMs = 0;
+    bb::rmt::LinkStats link;         // from the packets the (first) paired droid sends us (telemetry, replies)
     bool inputStale = true;          // no fresh input from the UI: sending neutral values
     std::string message;             // last notable event, for the UI
 

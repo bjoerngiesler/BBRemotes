@@ -61,6 +61,10 @@ inline void setupInputs(Receiver* rx) {
         if(INPUTS[i].axis == AXIS_INVALID) rx->addInput(INPUTS[i].name, inputValues[i]);
         else rx->addInput(INPUTS[i].name, inputValues[i], {INPUTS[i].axis, INPUTS[i].interp});
     }
+    // Drive inputs only follow the remote once its stick was centered (after boot, a timeout or pairing).
+    // The standard input names (INPUT_NAME_SPEED, ...) get this automatically; ours are custom.
+    rx->setRequiresNeutralToArm(rx->inputWithName("vel"), true);
+    rx->setRequiresNeutralToArm(rx->inputWithName("turn"), true);
 }
 
 //! Value of an input by name (0 if unknown).

@@ -53,6 +53,55 @@ public:
      * @}
      */
 
+    /** \defgroup failsafe Failsafe and arming
+     * @{
+     *
+     * **Failsafe.** When the protocol's comm timeout fires (see Protocol::setCommTimeoutWatchdog()), the library
+     * first sets every input to its failsafe value -- `float&` inputs are written, callback inputs are called once
+     * with the value -- and then calls the watchdog callback. The default failsafe value is **neutral**: the
+     * input's mix evaluated with all axes centered and all buttons released (see neutralAxisValue()). Inputs
+     * without a mix are left alone.
+     *
+     * **Arming.** An input that requires neutral to arm ignores the transmitter after boot, after a timeout and
+     * after a transmitter was paired, until a control packet arrives in which its mixed value is neutral (within
+     * the arming deadband). Only then does it follow the transmitter again. So a droid never starts moving
+     * because a stick was already deflected when the link came up. On by default for the drive inputs
+     * (INPUT_NAME_SPEED, INPUT_NAME_TURN_RATE, INPUT_NAME_X, INPUT_NAME_Y, INPUT_NAME_SPEEDY, INPUT_NAME_DOME_RATE),
+     * off for all others.
+     */
+
+    //! Failsafe value of an input: a fixed value instead of neutral. Returns false for an invalid input.
+    bool setFailsafe(InputID input, float value);
+    //! Failsafe: keep the input's last value on a timeout (e.g. for a dome angle or lights).
+    bool setFailsafeHold(InputID input);
+    //! Failsafe: neutral (the default).
+    bool setFailsafeNeutral(InputID input);
+    //! Whether the input must see a neutral value before it follows the transmitter (after boot, timeout, pairing).
+    bool setRequiresNeutralToArm(InputID input, bool on);
+    bool requiresNeutralToArm(InputID input) const;
+    //! True if the input currently follows the transmitter (always true for inputs that don't require arming).
+    bool isArmed(InputID input) const;
+    //! Largest distance from the neutral value that still counts as neutral for arming. Default 0.05.
+    void setArmingDeadband(float deadband) { armingDeadband_ = deadband; }
+    float armingDeadband() const { return armingDeadband_; }
+
+    //! The input's neutral value: its mix evaluated at neutral axis values. 0 for inputs without a mix.
+    float neutralValue(InputID input) const;
+    //! The value the input gets on a timeout (its fixed failsafe value or neutral). Undefined for hold inputs.
+    float failsafeValue(InputID input) const;
+
+    //! Sets the mix; warns if it's a drive input's mix that isn't 0 at rest (see mixMovesAtRest()).
+    virtual bool setMix(InputID input, const AxisMix& mix) override;
+
+    //! Called by the protocol on a comm timeout: sets all inputs to their failsafe values and disarms them.
+    virtual void applyFailsafe();
+    //! Disarms all inputs that require neutral to arm (called on a timeout and when a transmitter was paired).
+    virtual void disarm();
+
+    /**
+     * @}
+     */
+
     //! Set a callback to be called when all data has been processed by the framework (all floats set / callbacks called).
     virtual void setDataFinishedCallback(std::function<void(const NodeAddr&, uint8_t)> cb) { dataFinishedCB_ = cb; }
 
@@ -60,10 +109,24 @@ public:
     virtual void setDataReceivedCallback(std::function<void(const NodeAddr&, uint8_t, const void*, uint8_t)> cb) { dataReceivedCB_ = cb; }
 
 protected:
+    enum FailsafeMode { FAILSAFE_NEUTRAL, FAILSAFE_VALUE, FAILSAFE_HOLD };
     struct Input {
         std::string name;
         std::function<void(float)> callback;
+        FailsafeMode failsafeMode = FAILSAFE_NEUTRAL;
+        float failsafe = 0;
+        bool requiresNeutralToArm = false;
+        bool armed = false;
     };
+
+    //! Value of an axis with the stick centered / the button released, in UNIT_UNITY (0..1). The default: 0.5,
+    //! i.e. centered. Protocols with buttons override this (Monaco: 1-bit axes are buttons, neutral 0).
+    virtual float neutralAxisValue(AxisID axis) const { return 0.5f; }
+    //! Feeds a freshly computed value to an input, honouring arming: returns false (and doesn't call the input)
+    //! while the input is disarmed and the value isn't neutral. Arms the input once it is.
+    bool deliver(InputID input, float value);
+
+    float armingDeadband_ = 0.05f;
 
     std::vector<Input> inputs_;
     std::function<void(const NodeAddr&, uint8_t, const void*, uint8_t)> dataReceivedCB_ = nullptr;

@@ -135,8 +135,12 @@ See [`apps/Simulator`](apps/Simulator).
   reassemble or retransmit. A lost packet is simply superseded by the next one.
 - **38 live axes per transmitter pair:** 19 per remote (5 × 10 bit, 5 × 8 bit, 1 × 5 bit, 8 × 1 bit), from a
   primary and a secondary remote, or the two sides of a handheld.
-- **Safe by design:** only paired nodes may control or configure a droid, all packets are checksummed, and a communication watchdog tells
-  the droid when packets stop, so it can stop its motors.
+- **Designed with safety in mind:** only paired nodes control or configure a droid, and all packets are
+  checksummed. A receiver refuses to run without a failsafe. On link loss the library sets the inputs to neutral
+  (or a value you choose), and drive inputs only follow the remote again once its stick was centered. What this
+  covers and what it doesn't: [doc/Safety.md](doc/Safety.md).
+- **Security is weak, and we say so:** no encryption yet, and pairing protects against accidents, not against
+  attackers. Fine for droids at home and at conventions; details and plans in [doc/Security.md](doc/Security.md).
 - One protocol over **XBee**, **ESP-NOW**, **UDP** (Wi-Fi, LAN and loopback), **Bluetooth LE**, and
   **Satellite**: through a USB radio bridge, which is a SatBridge board or a Monaco remote in bridge mode.
 
@@ -184,7 +188,7 @@ void setup() {
   rx->addInput(INPUT_NAME_TURN_RATE, turn, AXIS_JOY_H);
   useNVSStorage(protocol);                                // keep pairing and mixes across restarts
   protocol.restore();
-  protocol.setCommTimeoutWatchdog(0.25, [](Protocol*, float) { speed = turn = 0; });  // required
+  protocol.setCommTimeoutWatchdog(0.25, [](Protocol*, float) { /* stop */ });  // required
 }
 
 void loop() {
@@ -195,7 +199,9 @@ void loop() {
 Pair it from a Monaco remote or from Monaco Deck, and drive. The full example is in
 [`examples/MCSReceiver`](examples/MCSReceiver).
 
-The comm timeout watchdog is required: a receiver without one refuses to operate. Choose the timeout as a
+The comm timeout watchdog is required: a receiver without one refuses to operate. When it fires, the library
+has already set `speed` and `turn` to 0, and they stay there until the remote's stick was centered; the callback
+brings the droid to a controlled stop (see [doc/Safety.md](doc/Safety.md)). Choose the timeout as a
 trade-off between stopping distance and false alarms. At 25 control packets per second, 0.25 s is about 6 lost
 packets in a row; a 100 kg R2 at 1.5 m/s still covers 38 cm before it starts braking (75 cm at 0.5 s). Shorter
 timeouts stop sooner, but on a busy 2.4 GHz band (conventions) a short burst of interference can then stop the

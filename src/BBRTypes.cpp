@@ -280,6 +280,29 @@ const char* bb::rmt::defaultAxisName(AxisID axis) {
     return axis < NUM_DEFAULT_AXES ? DEFAULT_AXIS_NAMES[axis] : "";
 }
 
+float bb::rmt::defaultAxisRestValue(AxisID axis) {
+    if(axis == AXIS_INVALID) return 0;
+    if(axis >= SECONDARY_ADD) axis -= SECONDARY_ADD;
+    return (axis >= AXIS_BTN1 && axis <= AXIS_BTN_CONF) ? 0.0f : 0.5f;
+}
+
+bool bb::rmt::isDriveInputName(const std::string& name) {
+    for(const char* drive: {INPUT_NAME_SPEED, INPUT_NAME_TURN_RATE, INPUT_NAME_X, INPUT_NAME_Y, INPUT_NAME_SPEEDY, INPUT_NAME_DOME_RATE}) {
+        if(name == drive) return true;
+    }
+    return false;
+}
+
+bool bb::rmt::mixMovesAtRest(const AxisMix& mix, float tolerance) {
+    if(!mix.isValid()) return false;
+    float v = mix.restValue();
+    return v > tolerance || v < -tolerance;
+}
+
+float AxisMix::restValue() const {
+    return compute(defaultAxisRestValue(axis1), 0, 1, defaultAxisRestValue(axis2), 0, 1);
+}
+
 AxisMix::AxisMix() { 
     interp1 = INTERP_ZERO;
     interp2 = INTERP_ZERO;

@@ -118,6 +118,7 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 	MPacket packet2 = packet;
 
 	if(packetReceivedCB_ != nullptr) packetReceivedCB_(addr, packet);
+	if(isPaired(addr)) noteIncoming(addr); // link quality (see linkStats())
 
 	switch(packet.type) {
 	case MPacket::PACKET_TYPE_CONTROL:

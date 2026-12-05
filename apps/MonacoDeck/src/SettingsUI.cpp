@@ -611,6 +611,16 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
         if(curveEditor("c2", S.edit.interp2, liveValue(S.edit.axis2), scale)) S.dirty = true;
     }
 
+    // A drive input should give 0 with the controls at rest: else the droid moves with the sticks centered, and
+    // keeps moving on link loss (the droid's failsafe value is the mix's rest value)
+    bool movesAtRest = isDriveInputName(di.name) && mixMovesAtRest(S.edit);
+    if(movesAtRest) {
+        ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(240, 170, 60, 255));
+        ImGui::TextWrapped("With the controls at rest this gives %+.2f: the droid would move with the sticks centered, "
+                           "and keep moving when the link drops.", S.edit.restValue());
+        ImGui::PopStyleColor();
+    }
+
     float out = S.edit.compute(liveValue(S.edit.axis1), 0, 1, liveValue(S.edit.axis2), 0, 1);
     ImGui::Text("Output now: %+.2f", out);
     ImGui::SameLine();
@@ -621,10 +631,23 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
 
     ImGui::Separator();
     ImGui::BeginDisabled(st.busy || !S.dirty);
-    if(ImGui::Button("Apply to droid")) { link.requestSetMix((uint8_t)S.selected, S.edit); S.dirty = false; }
+    if(ImGui::Button("Apply to droid")) {
+        if(movesAtRest) ImGui::OpenPopup("Moves at rest");
+        else { link.requestSetMix((uint8_t)S.selected, S.edit); S.dirty = false; }
+    }
     ImGui::SameLine();
     if(ImGui::Button("Revert")) S.editValid = false;
     ImGui::EndDisabled();
+    if(ImGui::BeginPopupModal("Moves at rest", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("\"%s\" gives %+.2f with the controls at rest.", di.name.c_str(), S.edit.restValue());
+        ImGui::Text("The droid would move with the sticks centered, and keep moving when the link drops.");
+        ImGui::Text("Usually the curve should pass through 0 in the middle (e.g. centered instead of positive).");
+        ImGui::Separator();
+        if(ImGui::Button("Apply anyway")) { link.requestSetMix((uint8_t)S.selected, S.edit); S.dirty = false; ImGui::CloseCurrentPopup(); }
+        ImGui::SameLine();
+        if(ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     ImGui::SameLine();
     if(ImGui::Button("Reload from droid")) { link.requestInputs(); S.editValid = false; }
     touchScroll();

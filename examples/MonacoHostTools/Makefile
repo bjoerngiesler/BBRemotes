@@ -77,6 +77,17 @@ check: monaco_rx monaco_tx
 	if ! grep -q "vel mix: axis 1, inverted" $(BUILD)/rx2.log; then echo "check FAILED: mix not kept across a restart"; exit 1; fi; \
 	echo "check PASSED"
 	@rm -f monaco_rx_CheckRx_udp_state.bin
+	@# Failsafe and arming: a transmitter drives, then stops -- the timeout sets vel and turn to neutral. A
+	@# transmitter that comes back with the stick deflected doesn't move vel until the stick was centered.
+	@rm -f monaco_rx_FsRx_udp_state.bin; BBR_UDP_PORT=7735 BBR_ARM_CHECK=1 ./monaco_rx FsRx 10 > $(BUILD)/rxf.log 2>&1 & rxpid=$$!; \
+	BBR_UDP_PORT=7736 ./monaco_tx FsRx 3 > $(BUILD)/txf1.log 2>&1; sleep 1; \
+	BBR_UDP_PORT=7736 BBR_DEFLECT=1 ./monaco_tx FsRx 5 > $(BUILD)/txf2.log 2>&1; wait $$rxpid; \
+	grep -hE "timeout|armed|arm check" $(BUILD)/rxf.log; \
+	if grep "RX timeout" $(BUILD)/rxf.log | grep -qv "vel=0.000 turn=0.000"; then echo "failsafe check FAILED: inputs not neutral on timeout"; exit 1; fi; \
+	if [ $$(grep -c 'Input "vel" armed' $(BUILD)/rxf.log) -lt 2 ]; then echo "failsafe check FAILED: vel not re-armed"; exit 1; fi; \
+	if ! grep -qE "arm check: [1-9][0-9]+ packets while vel was disarmed, 0 with" $(BUILD)/rxf.log; then echo "failsafe check FAILED: vel moved while disarmed"; exit 1; fi; \
+	echo "failsafe check PASSED"
+	@rm -f monaco_rx_FsRx_udp_state.bin
 
 clean:
 	rm -rf $(BUILD) monaco_rx monaco_tx monaco_simbridge

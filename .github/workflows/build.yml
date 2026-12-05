@@ -66,6 +66,7 @@ jobs:
 
       - name: Tests
         run: |
+          make -C test/host check
           make -C examples/MonacoHostTools check
           PKG_CONFIG_PATH="$HOME/sdl3/lib/pkgconfig" make -C apps/MonacoDeck check STATIC=1
           PKG_CONFIG_PATH="$HOME/sdl3/lib/pkgconfig" make -C apps/Simulator check STATIC=1

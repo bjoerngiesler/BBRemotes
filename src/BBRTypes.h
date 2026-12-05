@@ -113,6 +113,8 @@ static const AxisID NUM_DEFAULT_AXES = 19;
 static const AxisID SECONDARY_ADD = 19;
 //! Short name of an axis in the default layout ("JoyH", "Pot1", ...); IDs from SECONDARY_ADD on get the same names. "" for others.
 const char* defaultAxisName(AxisID axis);
+//! Value of an axis at rest, in UNIT_UNITY (0..1): 0 for the buttons (released), 0.5 (centered) for all others.
+float defaultAxisRestValue(AxisID axis);
 /** @} */
 
 //! Struct that defines an axis: Name, bitdepth, (current) value.
@@ -161,6 +163,8 @@ public:
             MixType mix=MIX_NONE);
     //! Returns true if the mix uses at least one axis.
     bool isValid() const;
+    //! The mix's output with all axes at rest (defaultAxisRestValue()): sticks centered, buttons released.
+    float restValue() const;
     float compute(float a1, float min1, float max1, float a2, float min2, float max2) const;
 };
 
@@ -309,6 +313,13 @@ static constexpr const char* INPUT_NAME_EMOTE_3_INC  = "Emote3Inc";  // next sou
 static constexpr const char* INPUT_NAME_EMOTE_4      = "Emote4";     // sound or other emotion
 static constexpr const char* INPUT_NAME_EMOTE_4_RND  = "Emote4Rnd";  // random sound from the 4 group
 static constexpr const char* INPUT_NAME_EMOTE_4_INC  = "Emote4Inc";  // next sound from the 4 group
+
+//! True for the inputs that move the droid (Speed, TurnRate, X, Y, SpeedY, DomeRate): they require neutral to
+//! arm by default, and their mix should give 0 with the controls at rest (see mixMovesAtRest()).
+bool isDriveInputName(const std::string& name);
+//! True if a drive input with this mix would move with the controls at rest: |restValue()| > tolerance. Such a mix
+//! also keeps the droid moving after a link loss, because the failsafe value is the mix's rest value.
+bool mixMovesAtRest(const AxisMix& mix, float tolerance = 0.05f);
 
 struct Telemetry {
     enum SubsysStatus {

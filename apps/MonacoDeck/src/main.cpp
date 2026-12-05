@@ -982,9 +982,13 @@ int main(int argc, char** argv) {
         const float rightEdge = 1280 - 24 - 52 - 20;   // the link and input lines end left of the info button
         std::string linkText = st.error.empty() ? st.transport : st.error;
         bool live = st.haveTelemetry && st.telemetryAgeMs < 1000;
+        // Weak link: the droid still answers, but with gaps -- 4 lost telemetry packets in a row at the usual
+        // 10 Hz. Warns before the link drops (the droid's own failsafe acts on the control packets).
+        bool weak = st.error.empty() && st.link.valid && st.link.ageMS < 1000 && st.link.maxGapMS > 400;
+        if(weak) linkText += "  -  weak link (" + std::to_string(st.link.maxGapMS) + " ms gap)";
         float rightW = rightEdge - (pillX + pillW + 24);   // what's left of the top bar for the link and input lines
         float ls = fitSize(c, 22, rightW - 24, linkText.c_str());
-        c.circle(rightEdge - c.textWidth(ls, linkText.c_str()) - 18, 33, 7, !st.error.empty() ? ui::WARN : live ? ui::OK : ui::MUTED);
+        c.circle(rightEdge - c.textWidth(ls, linkText.c_str()) - 18, 33, 7, !st.error.empty() || weak ? ui::WARN : live ? ui::OK : ui::MUTED);
         c.text(rightEdge - c.textWidth(ls, linkText.c_str()), 22, ls, ui::MUTED, linkText.c_str());
         std::string scriptText = "Script: " + (scriptRunning ? script.lastSet() : std::string("waiting for pairing"));
         const char* inputText = scripted ? scriptText.c_str() : opt.demo ? "Demo signal" : pad ? SDL_GetGamepadName(pad) : "Keyboard (no gamepad)";

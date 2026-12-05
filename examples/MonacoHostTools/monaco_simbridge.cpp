@@ -383,7 +383,13 @@ int main(int argc, char** argv) {
         simbridge::formatInputs(line, sizeof(line));
         wsBroadcast(line);
     });
-    protocol->setCommTimeoutWatchdog(0.25, [](Protocol*, float) { wsBroadcast("BBR timeout"); });
+    // The library has set the inputs to neutral before calling this: pass them on, so the simulation stops too
+    protocol->setCommTimeoutWatchdog(0.25, [](Protocol*, float) {
+        wsBroadcast("BBR timeout");
+        char line[400];
+        simbridge::formatInputs(line, sizeof(line));
+        wsBroadcast(line);
+    });
     protocol->setUnpairingCallback([](Protocol* p, const NodeDescription& n) {
         Serial.printf("Unpaired from \"%s\"\n", std::string(n.name).c_str());
     });
