@@ -93,6 +93,19 @@ public:
     //! Sets the mix; warns if it's a drive input's mix that isn't 0 at rest (see mixMovesAtRest()).
     virtual bool setMix(InputID input, const AxisMix& mix) override;
 
+    /**
+     * Emergency stop. A transmitter's E-stop bit latches: the inputs go to their failsafe values, the callback
+     * is called once, and control packets are ignored until resetEstop() -- from the droid's code, or from a
+     * remote if setRemoteEstopReset(true). After a reset the drive inputs must see neutral again to arm.
+     */
+    void setEstopCallback(std::function<void()> cb) { estopCB_ = cb; }
+    bool estopLatched() const { return estopLatched_; }
+    virtual void triggerEstop();
+    virtual void resetEstop();
+    //! Allow paired transmitters and configurators to reset the E-stop (CONFIG_RESET_ESTOP). Default: no.
+    void setRemoteEstopReset(bool allowed) { remoteEstopReset_ = allowed; }
+    bool remoteEstopReset() const { return remoteEstopReset_; }
+
     //! Called by the protocol on a comm timeout: sets all inputs to their failsafe values and disarms them.
     virtual void applyFailsafe();
     //! Disarms all inputs that require neutral to arm (called on a timeout and when a transmitter was paired).
@@ -127,6 +140,8 @@ protected:
     bool deliver(InputID input, float value);
 
     float armingDeadband_ = 0.05f;
+    bool estopLatched_ = false, remoteEstopReset_ = false;
+    std::function<void()> estopCB_ = nullptr;
 
     std::vector<Input> inputs_;
     std::function<void(const NodeAddr&, uint8_t, const void*, uint8_t)> dataReceivedCB_ = nullptr;

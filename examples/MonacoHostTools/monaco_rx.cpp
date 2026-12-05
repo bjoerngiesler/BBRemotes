@@ -115,8 +115,12 @@ int main(int argc, char** argv) {
     // is left as is -- the test transmitter starts it fully deflected.
     rx->setRequiresNeutralToArm(velI, true);
     static Receiver* srx = rx;
+    // E-stop: the library has set the inputs to their failsafe values. This test droid lets a remote reset it.
+    rx->setEstopCallback([]() { Serial.printf("RX E-stop: vel=%.3f turn=%.3f\n", vel, turn); });
+    rx->setRemoteEstopReset(true);
     static bool armCheck = getenv("BBR_ARM_CHECK") != nullptr;
     static unsigned long disarmedPackets = 0, violations = 0;
+    static float maxVelAfterEstop = 0;
     rx->addInput("headPitch", headPitch, AXIS_ROT_R);
     rx->addInput("sound", sound, {AXIS_BTN1, INTERP_LIN_POSITIVE});
     // Pairing and mixes (also those a remote sets) survive a restart; the protocol saves them when they change.
@@ -129,6 +133,7 @@ int main(int argc, char** argv) {
     }
 
     rx->setDataFinishedCallback([](const NodeAddr& addr, uint8_t seqnum) {
+        if(srx->estopLatched() && fabsf(vel) > maxVelAfterEstop) maxVelAfterEstop = fabsf(vel);
         if(armCheck && !srx->isArmed(velI)) { // disarmed: vel must stay at its failsafe value (neutral, 0)
             disarmedPackets++;
             if(fabsf(vel) > 0.001f) violations++;
@@ -166,6 +171,7 @@ int main(int argc, char** argv) {
         delay(2);
     }
     Serial.printf("RX done: %lu packets, max |vel| %.2f, max |turn| %.2f\n", packets, maxVel, maxTurn);
+    if(srx->estopLatched()) Serial.printf("RX E-stop still latched at the end, max |vel| after it %.2f\n", maxVelAfterEstop);
     if(armCheck) Serial.printf("RX arm check: %lu packets while vel was disarmed, %lu with vel != 0\n", disarmedPackets, violations);
     // The transmitter sends vel = 0.8 sin(t), turn = 0.5 cos(t); with timed runs, check that this arrived.
     if(seconds > 0 && (packets < 10 || maxTurn < 0.45f || maxTurn > 0.55f)) return 2;

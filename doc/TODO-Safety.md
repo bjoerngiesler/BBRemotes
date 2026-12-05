@@ -71,7 +71,7 @@ Verify: loopback test (S8) with the stick deflected when the link comes back.
 Done: `setRequiresNeutralToArm()`, `isArmed()`, `setArmingDeadband()` (default 0.05). Disarmed on boot, timeout
 and when a transmitter is paired. SimBridge and monaco_rx opt in their custom-named drive inputs.
 
-## S4. Emergency stop bit (wire format)
+## S4. Emergency stop bit (wire format) (done)
 
 - `MControlPacket` (src/MCS/BBRMPacket.h) uses bits 0..103 of its 16-byte payload; bits 104..127 are free. Add
   an `estop : 1` bit.
@@ -82,13 +82,25 @@ and when a transmitter is paired. SimBridge and monaco_rx opt in their custom-na
   E-STOP button plus a gamepad combination.
 - Show the latched state in the base telemetry, so Deck and remotes can display it.
 
-## S5. Transmitter heartbeat (wire format)
+Done: control packet bit 104 (`estop`), state packet bit 11 (`estopLatched`), `CONFIG_RESET_ESTOP`.
+`Receiver::setEstopCallback()`, `triggerEstop()`, `resetEstop()`, `setRemoteEstopReset()`;
+`Transmitter::setEstop()` (sent for at least 500 ms); `MProtocol::resetRemoteEstop()`. Remotes: both top
+buttons + Confirm on either remote (Björn); they show "E-STOP latched". Deck: E-STOP button, L1+R1+Start, banner
+and reset. Note: the combo also presses Confirm and the top buttons, which have their own functions on the
+remote -- check on the hardware that nothing unwanted happens.
+
+## S5. Transmitter heartbeat (wire format) (done)
 
 - Add a small counter (e.g. 4 bits) in the free control-packet bits, incremented once per cycle of the
   transmitter's own control loop (not by the radio code).
 - The receiver treats a counter that stops changing for longer than the comm timeout like a timeout: the radio
   still sends, but the transmitter's loop is stuck.
 - Monaco Remotes: increment from the main loop. Deck: from the UI thread's `setInput()`.
+
+Done: bits 105 (`heartbeatActive`) and 106..109 (`heartbeat`). `Transmitter::heartbeat()` marks the loop alive;
+the wire counter steps once per packet if it was called since the last one (a counter per loop cycle could
+alias: a loop at 16x the packet rate would look frozen). Remotes: `Input::updateTransmitter()`; Deck: while its
+UI delivers input; MCSTransmitter and monaco_tx too.
 
 ## S6. Shorter default timeout, link quality
 
@@ -110,7 +122,7 @@ Done: `AxisMix::restValue()`, `mixMovesAtRest()`, `isDriveInputName()`; the droi
 the remotes' display. Note: "neutral" here means 0, not the mix's rest value -- a drive input whose mix gives 0.5
 at rest would use 0.5 as its failsafe value and arm at half speed.
 
-## S8. Tests (done for S1-S3; S4/S5 with the wire-format change)
+## S8. Tests (done)
 
 - Host unit tests for the library core (new `test/host`, built in CI):
   - failsafe values written on timeout, callback order (S2),

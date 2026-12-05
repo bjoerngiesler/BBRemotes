@@ -27,8 +27,15 @@ public:
     virtual bool acceptsPairingRequests() override { return true; }
     virtual bool transmitRaw(const NodeAddr& addr, const MPacket& p) override { sent.push_back({addr, p, false}); return true; }
     virtual bool transmitRawBroadcast(const MPacket& p) override { sent.push_back({NodeAddr(), p, true}); return true; }
-    virtual bool waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)>, NodeAddr&, MPacket&, bool, float) override {
-        return false; // nobody answers: blocking requests (pairing handshake, config) time out at once
+    //! The answer to the next blocking request (pairing, config), if any; else it times out at once.
+    bool haveAnswer = false;
+    NodeAddr answerFrom;
+    MPacket answer;
+    virtual bool waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)> fn, NodeAddr& addr, MPacket& packet, bool, float) override {
+        if(!haveAnswer || !fn(answer, answerFrom)) return false;
+        haveAnswer = false;
+        addr = answerFrom; packet = answer;
+        return true;
     }
     //! Pair without the handshake (the base class part: adds the node, disarms the receiver, calls back).
     void addPaired(const NodeAddr& addr, bool transmitter, bool receiver, bool configurator) {
@@ -71,7 +78,7 @@ static void checkGolden(const char* what, const MPacket& p, const char* expected
 
 static void testWireFormat() {
     CHECK(sizeof(MPacket) == 18);
-    CHECK(sizeof(MControlPacket) == 13);
+    CHECK(sizeof(MControlPacket) == 14);
     CHECK(sizeof(NodeAddr) == 8);
     CHECK(sizeof(AxisMix) == 12);
 
@@ -120,6 +127,31 @@ static void testWireFormat() {
     CHECK_NEAR(rc.payload.control.getAxis(AXIS_JOY_H, UNIT_UNITY_CENTERED), -0.5f);
     CHECK(rc.payload.control.getAxis(AXIS_BTN1, UNIT_UNITY) > 0.5f);
     CHECK(std::string(p.sent[1].packet.payload.pairing.pairingPayload.discovery.name) == "Remote");
+
+    // Since protocol version 1: E-stop and heartbeat bits, version in discovery
+    Transmitter* tx = p.createTransmitter();
+    p.addPaired(to, false, true, false);
+    tx->setAxisValue(AXIS_JOY_V, 0, UNIT_UNITY_CENTERED);
+    tx->setEstop(true);
+    tx->heartbeat();
+    p.sent.clear();
+    tx->transmit();                                         // seqnum 4
+    checkGolden("estop", p.sent.back().packet, "48fffdf7df7ffffdfdfdfdfd3d80070000c6");
+    CHECK(p.sent.back().packet.payload.control.estop);
+    CHECK(p.sent.back().packet.payload.control.heartbeatActive);
+    CHECK(p.sent.back().packet.payload.control.heartbeat == 1);
+    tx->transmit();                                         // no heartbeat() since: the counter stays
+    CHECK(p.sent.back().packet.payload.control.heartbeat == 1);
+    tx->setEstop(false);
+    tx->transmit();                                         // released, but less than ESTOP_MIN_MS ago: still sent
+    CHECK(p.sent.back().packet.payload.control.estop);
+    delay(Transmitter::ESTOP_MIN_MS + 20);
+    tx->transmit();
+    CHECK(!p.sent.back().packet.payload.control.estop);
+
+    d.payload.pairing.pairingPayload.discovery.protocolVersion = MONACO_PROTOCOL_VERSION;
+    p.sendPacket(to, d);
+    checkGolden("pairing1", p.sent.back().packet, "0b003e00000952656d6f74650000000000d8");
 }
 
 static void testSatLine() {
@@ -289,6 +321,150 @@ static void testMovesAtRestMix() {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// S4: E-stop latches, independent of the mixes; reset from the droid, or from a remote if allowed
+static void testEstop() {
+    TestProtocol p;
+    p.init("Droid");
+    Receiver* rx = p.createReceiver();
+    static float speed = 0, dome = 0;
+    static int estops = 0;
+    InputID speedI = rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);
+    rx->addInput(INPUT_NAME_DOME_RATE, dome, AXIS_JOY_H);
+    rx->setEstopCallback([]() { estops++; });
+    p.setCommTimeoutWatchdog(1.0f, [](Protocol*, float) {});
+    NodeAddr remote = addr(8), other = addr(9);
+    p.addPaired(remote, true, false, false);
+    p.incomingPacket(remote, controlPacket(0, 0));
+    p.incomingPacket(remote, controlPacket(0.6f, 0.4f));
+    CHECK_NEAR(speed, 0.6f);
+
+    MPacket e = controlPacket(0.6f, 0.4f);
+    e.payload.control.estop = true;
+    e.payload.control.primary = false;                      // also from a secondary packet
+    p.incomingPacket(remote, e);
+    CHECK(rx->estopLatched());
+    CHECK(estops == 1);
+    CHECK_NEAR(speed, 0);
+    CHECK_NEAR(dome, 0);
+    p.incomingPacket(remote, controlPacket(0.6f, 0.4f));    // ignored while latched
+    CHECK_NEAR(speed, 0);
+
+    // Telemetry carries the latched state
+    p.addPaired(other, false, false, true);
+    Telemetry t = {};
+    p.sent.clear();
+    p.sendTelemetry(other, t);
+    CHECK(p.sent.back().packet.payload.state.estopLatched);
+
+    // Remote reset: refused unless the droid allows it
+    MPacket r = {};
+    r.type = MPacket::PACKET_TYPE_CONFIG;
+    r.payload.config.type = MConfigPacket::CONFIG_RESET_ESTOP;
+    r.payload.config.reply = MConfigPacket::CONFIG_TRANSMIT_REPLY;
+    p.sent.clear();
+    p.incomingPacket(remote, r);
+    CHECK(rx->estopLatched());
+    rx->setRemoteEstopReset(true);
+    p.incomingPacket(addr(10), r);                          // not paired: refused
+    CHECK(rx->estopLatched());
+    p.incomingPacket(remote, r);
+    CHECK(!rx->estopLatched());
+
+    // After a reset the drive inputs must see neutral again
+    p.incomingPacket(remote, controlPacket(0.6f, 0));
+    CHECK_NEAR(speed, 0);
+    p.incomingPacket(remote, controlPacket(0, 0));
+    p.incomingPacket(remote, controlPacket(0.6f, 0));
+    CHECK_NEAR(speed, 0.6f);
+
+    rx->triggerEstop();                                     // from the droid's own code
+    CHECK(rx->estopLatched());
+    rx->resetEstop();
+    CHECK(!rx->estopLatched());
+    CHECK(!rx->isArmed(speedI));
+}
+
+// S5: a transmitter whose radio keeps sending while its control loop is stuck counts as a lost link
+static void testHeartbeat() {
+    TestProtocol p;
+    p.init("Droid");
+    Receiver* rx = p.createReceiver();
+    static float speed = 0;
+    static int timeouts = 0;
+    rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);
+    p.setCommTimeoutWatchdog(0.1f, [](Protocol*, float) { timeouts++; });
+    NodeAddr remote = addr(11);
+    p.addPaired(remote, true, false, false);
+    auto hb = [](float v, uint8_t counter) {
+        MPacket c = controlPacket(v, 0);
+        c.payload.control.heartbeatActive = true;
+        c.payload.control.heartbeat = counter;
+        return c;
+    };
+    p.incomingPacket(remote, hb(0, 1));
+    p.incomingPacket(remote, hb(0.5f, 2));
+    CHECK_NEAR(speed, 0.5f);
+    // The counter stops changing; the radio keeps sending every 20 ms
+    for(int i = 0; i < 10; i++) { p.incomingPacket(remote, hb(0.5f, 2)); p.step(); delay(20); }
+    CHECK(timeouts == 1);
+    CHECK_NEAR(speed, 0);
+    // Counter moves again: link alive, but the stick has to come back to neutral first
+    p.incomingPacket(remote, hb(0.5f, 3));
+    CHECK_NEAR(speed, 0);
+    p.incomingPacket(remote, hb(0, 4));
+    p.incomingPacket(remote, hb(0.5f, 5));
+    CHECK_NEAR(speed, 0.5f);
+
+    // Without heartbeatActive there is no supervision (transmitters that don't call heartbeat())
+    timeouts = 0;
+    for(int i = 0; i < 10; i++) { p.incomingPacket(remote, controlPacket(0.5f, 0)); p.step(); delay(20); }
+    CHECK(timeouts == 0);
+}
+
+// V1: nodes with different protocol versions don't pair
+static void testProtocolVersion() {
+    TestProtocol droid;
+    droid.init("Droid");
+    MPacket req = {};
+    req.type = MPacket::PACKET_TYPE_PAIRING;
+    req.payload.pairing.type = MPairingPacket::PAIRING_REQUEST;
+    req.payload.pairing.pairingPayload.request.pairingSecret = 0xbabeface;
+    req.payload.pairing.pairingPayload.request.pairAsTransmitter = true;
+    req.payload.pairing.pairingPayload.request.protocolVersion = 0; // firmware from before 1.0
+    droid.incomingPacket(addr(12), req);
+    CHECK(!droid.isPaired(addr(12)));
+    CHECK(droid.sent.back().packet.payload.pairing.pairingPayload.reply.res == MPairingPacket::PAIRING_REPLY_INCOMPATIBLE_VERSION);
+    CHECK(droid.sent.back().packet.payload.pairing.pairingPayload.reply.protocolVersion == MONACO_PROTOCOL_VERSION);
+    req.payload.pairing.pairingPayload.request.protocolVersion = MONACO_PROTOCOL_VERSION;
+    droid.incomingPacket(addr(12), req);
+    CHECK(droid.isPaired(addr(12)));
+    CHECK(droid.sent.back().packet.payload.pairing.pairingPayload.reply.res == MPairingPacket::PAIRING_REPLY_OK);
+
+    // Requester side: an old droid says OK with version 0 -- we don't pair
+    TestProtocol remote;
+    remote.init("Remote");
+    remote.createTransmitter();
+    NodeDescription d = {};
+    d.addr = addr(13); d.isReceiver = true; d.name = "OldDroid";
+    MPacket rep = {};
+    rep.type = MPacket::PACKET_TYPE_PAIRING;
+    rep.payload.pairing.type = MPairingPacket::PAIRING_REPLY;
+    rep.payload.pairing.pairingPayload.reply.res = MPairingPacket::PAIRING_REPLY_OK;
+    rep.payload.pairing.pairingPayload.reply.protocolVersion = 0;
+    remote.haveAnswer = true; remote.answerFrom = d.addr; remote.answer = rep;
+    CHECK(!remote.pairWith(d));
+    CHECK(remote.lastPairingError() == MProtocol::PAIRING_ERROR_PEER_TOO_OLD);
+    CHECK(remote.sent.back().packet.payload.pairing.pairingPayload.request.protocolVersion == MONACO_PROTOCOL_VERSION);
+    rep.payload.pairing.pairingPayload.reply.res = MPairingPacket::PAIRING_REPLY_INCOMPATIBLE_VERSION;
+    rep.payload.pairing.pairingPayload.reply.protocolVersion = MONACO_PROTOCOL_VERSION + 1;
+    remote.haveAnswer = true; remote.answer = rep;
+    CHECK(!remote.pairWith(d));
+    CHECK(remote.lastPairingError() == MProtocol::PAIRING_ERROR_PEER_TOO_NEW);
+    CHECK(!remote.pairWith(d));                             // nobody answers
+    CHECK(remote.lastPairingError() == MProtocol::PAIRING_ERROR_TIMEOUT);
+}
+
+// ---------------------------------------------------------------------------------------------------------
 static void testBuilderId() {
     TestProtocol droid;
     droid.init("Droid");
@@ -345,6 +521,9 @@ int main(int argc, char** argv) {
     testRefuseWithoutFailsafe();
     testFailsafeAndArming();
     testMovesAtRestMix();
+    testEstop();
+    testHeartbeat();
+    testProtocolVersion();
     testBuilderId();
     testLinkStats();
     ::printf("%d checks, %d failed\n", checks, failures);

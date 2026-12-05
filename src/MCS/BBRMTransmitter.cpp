@@ -36,6 +36,12 @@ bool MTransmitter::transmit(){
         p.setAxis(i, axes_[i].value, UNIT_RAW);
     }
     p.primary = primary_;
+    // E-stop and heartbeat. The counter steps once per packet if heartbeat() was called since the last one, so
+    // it can't alias however fast the loop runs.
+    if(heartbeatPending_) { heartbeatCounter_ = (heartbeatCounter_ + 1) & 0xf; heartbeatPending_ = false; }
+    p.estop = estopToSend();
+    p.heartbeatActive = heartbeatActive_;
+    p.heartbeat = heartbeatCounter_;
 
     //printf("We have %d paired nodes\n", protocol_->pairedNodes().size());
     for(auto& n: protocol_->pairedNodes()) {
@@ -52,6 +58,9 @@ bool MTransmitter::transmit(){
         packet2.type = MPacket::PACKET_TYPE_CONTROL;
         for(uint8_t i=0; i<NUM_SECONDARY; i++) packet2.payload.control.setAxis(i, secondary_[i], UNIT_UNITY);
         packet2.payload.control.primary = false;
+        packet2.payload.control.estop = p.estop;
+        packet2.payload.control.heartbeatActive = p.heartbeatActive;
+        packet2.payload.control.heartbeat = p.heartbeat;
         for(auto& n: protocol_->pairedNodes()) {
             if(n.isReceiver) protocol_->sendPacket(n.addr, packet2, false);
         }

@@ -126,9 +126,34 @@ public:
      * @}
      */
 
+    /** \defgroup tx_safety Emergency stop and heartbeat
+     * @{
+     */
+    //! Emergency stop. While set -- and for at least ESTOP_MIN_MS after it was set, so a single click survives
+    //! packet loss -- every control packet carries the E-stop bit. The receiver latches it until it is reset.
+    virtual void setEstop(bool on) { if(on && !estop_) { estopSetMS_ = millis(); estopEverSet_ = true; } estop_ = on; }
+    bool estop() const { return estop_; }
+    //! Whether the E-stop bit goes into the packet now (set, or set less than ESTOP_MIN_MS ago).
+    bool estopToSend() const { return estop_ || (estopEverSet_ && millis() - estopSetMS_ < ESTOP_MIN_MS); }
+    static const unsigned long ESTOP_MIN_MS = 500;
+
+    /**
+     * Call once per cycle of your control loop (where you read the sticks), not from radio code. Receivers then
+     * treat a transmitter whose loop stopped -- while its radio still sends -- like a lost link. Transmitters
+     * that never call it aren't supervised this way.
+     */
+    virtual void heartbeat() { heartbeatPending_ = true; heartbeatActive_ = true; }
+    /**
+     * @}
+     */
+
 protected:
     std::vector<Axis> axes_;
     bool primary_ = true;
+    bool estop_ = false, estopEverSet_ = false;
+    unsigned long estopSetMS_ = 0;
+    bool heartbeatActive_ = false, heartbeatPending_ = false;
+    uint8_t heartbeatCounter_ = 0;
 };
 
 template <typename P> class TransmitterBase: public Transmitter {

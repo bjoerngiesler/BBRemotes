@@ -42,6 +42,11 @@ void Link::setInput(const ControlInput& input) {
     inputMs_ = millis();
 }
 
+void Link::requestResetEstop() {
+    std::lock_guard<std::mutex> l(mutex_);
+    commands_.push_back({RESET_ESTOP, {}});
+}
+
 void Link::requestDiscovery() {
     std::lock_guard<std::mutex> l(mutex_);
     commands_.push_back({DISCOVER, {}});
@@ -518,6 +523,14 @@ void Link::run() {
                 std::lock_guard<std::mutex> l(mutex_);
                 status_.busy = false;
                 status_.message = ok ? "Paired with " + cmd.node.name : "Pairing with " + cmd.node.name + " failed";
+                // e.g. "Droid firmware too old" -- a droid with another Monaco protocol version
+                if(!ok && protocol_ != nullptr && protocol_->lastPairingError() != MProtocol::PAIRING_ERROR_NONE)
+                    status_.message += std::string(": ") + MProtocol::pairingErrorText(protocol_->lastPairingError());
+            } else if(cmd.type == RESET_ESTOP) {
+                NodeDescription droid;
+                bool ok = protocol_ != nullptr && currentDroid(droid) && protocol_->resetRemoteEstop(droid);
+                std::lock_guard<std::mutex> l(mutex_);
+                status_.message = ok ? "E-stop reset -- center the sticks to drive" : "E-stop reset refused (the droid must allow remote reset)";
             } else if(cmd.type == GET_MODEL) {
                 NodeDescription droid;
                 if(protocol_ != nullptr && currentDroid(droid)) {
@@ -622,6 +635,15 @@ void Link::run() {
             if(!stale) in = input_;
             status_.inputStale = stale;
         }
+        // E-stop: the button (one click: sent for at least ESTOP_MIN_MS) or L1+R1+Start (while held). While it
+        // is on we also send neutral values -- commercial droids don't know the E-stop bit.
+        bool combo = in.buttons[ControlInput::L1] && in.buttons[ControlInput::R1] && in.buttons[ControlInput::START];
+        if(estopClick_.exchange(false)) tx_->setEstop(true);
+        tx_->setEstop(combo);
+        if(tx_->estopToSend()) in = ControlInput();
+        { std::lock_guard<std::mutex> l(mutex_); status_.estopSending = tx_->estopToSend(); }
+        // Heartbeat: only while the UI delivers input, so a hung UI counts as a lost link on the droid
+        if(!stale) tx_->heartbeat();
         applyInput(in); // default-constructed = neutral
 
         // Link quality, for the status line (from the droid's telemetry and replies)

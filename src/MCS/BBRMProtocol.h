@@ -114,8 +114,23 @@ public:
     virtual bool requestTelemetryStream(const NodeDescription& node, uint8_t rateHz, uint8_t* channels = nullptr, uint8_t* parts = nullptr) override;
 
 
+    //! Asks a droid to reset its latched E-stop (only works if the droid allows it, see Receiver::setRemoteEstopReset()).
+    bool resetRemoteEstop(const NodeDescription& node);
+
+    //! Why the last pairWith() failed (PAIRING_ERROR_NONE if it succeeded).
+    enum PairingError { PAIRING_ERROR_NONE, PAIRING_ERROR_TIMEOUT, PAIRING_ERROR_REFUSED, PAIRING_ERROR_PEER_TOO_OLD, PAIRING_ERROR_PEER_TOO_NEW };
+    PairingError lastPairingError() const { return lastPairingError_; }
+    static const char* pairingErrorText(PairingError e);
+    //! The Monaco protocol version a node announced in discovery (MONACO_PROTOCOL_VERSION for BLE, which doesn't say).
+    uint8_t discoveredProtocolVersion(const NodeAddr& addr) const { auto it = discoveredVersions_.find(addr); return it == discoveredVersions_.end() ? 0 : it->second; }
+
 protected:
     bool isPairedAsConfigurator(const NodeAddr& addr);
+    bool isPairedAsTransmitter(const NodeAddr& addr);
+    PairingError lastPairingError_ = PAIRING_ERROR_NONE;
+    std::map<NodeAddr, uint8_t> discoveredVersions_;
+    struct HeartbeatState { uint8_t value = 0; unsigned long changedMS = 0; bool valid = false; };
+    std::map<NodeAddr, HeartbeatState> heartbeats_;
     //! How long pairWith() waits for the pairing reply, in seconds.
     virtual float pairingReplyTimeout() { return 0.5f; }
 

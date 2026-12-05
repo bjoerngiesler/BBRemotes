@@ -8,7 +8,7 @@ compatibility once, not three times. Do V1 together with S4/S5.
 
 ---
 
-## V1. Protocol version (wire format)
+## V1. Protocol version (wire format) (done, except the 1.0.0 version bump at release)
 
 Today neither the packet header nor the pairing packets carry a version, while the README says the protocol can
 still change between versions. A remote with old firmware and a droid with new firmware fail silently.
@@ -23,6 +23,11 @@ still change between versions. A remote with old firmware and a droid with new f
 
 Verify: host test pairing two nodes with different versions gets `PAIRING_REPLY_INCOMPATIBLE_VERSION`; Deck shows
 the message.
+
+Done: `MONACO_PROTOCOL_VERSION` = 1 (5 bits in discovery byte 4 and request byte 5, a byte in the reply). Old
+nodes (version 0) say OK without checking, so the requester checks the reply's version too.
+`MProtocol::lastPairingError()` / `pairingErrorText()`; Deck and remotes show "Droid firmware too old/new". README:
+"Compatibility" paragraph. Open: library.json / library.properties to 1.0.0 with the release.
 
 ## V2. Wire format independent of the compiler
 

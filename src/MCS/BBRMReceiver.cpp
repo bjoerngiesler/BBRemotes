@@ -7,6 +7,13 @@ using namespace bb::rmt;
 bool MReceiver::incomingControlPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, const MControlPacket& packet) {
     if(dataReceivedCB_ != nullptr) dataReceivedCB_(addr, seqnum, &packet, sizeof(packet));
 
+    // E-stop: from any paired transmitter, primary or secondary packet, independent of the mixes. Latches.
+    if(packet.estop) triggerEstop();
+    if(estopLatched_) {
+        if(dataFinishedCB_ != nullptr) dataFinishedCB_(addr, seqnum);
+        return true;
+    }
+
     for(uint8_t i = 0; i<inputs_.size(); i++) {
         if(!hasMixForInput(i)) continue;
 

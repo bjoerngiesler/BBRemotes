@@ -1138,7 +1138,32 @@ int main(int argc, char** argv) {
             float x = 16 + i * 156 + (i >= 4 ? 8 : 0);
             drawActionButton(c, x, 616, 148, keys[i], badgeBg[i], badgeFg[i], label(prefs.buttonLabel[i], names[i]), in.buttons[buttonOf[i]]);
         }
-        if(st.inputStale || menuNeutral) c.textCentered(640, 560, 24, ui::WARN, menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values");
+        if(st.inputStale || menuNeutral) c.textCentered(640, 488, 24, ui::WARN, menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values");
+
+        // E-STOP: always visible at the bottom of the stage. When the droid reports it latched, a banner and
+        // the button resets it instead (if the droid allows remote reset).
+        {
+            bool latched = st.haveTelemetry && st.telemetryAgeMs < 2000 && st.telemetry.estopLatched;
+            if(latched) {
+                c.rect(stageX + 20, 250, stageW - 40, 70, IM_COL32(120, 20, 20, 235), 16);
+                c.textCentered(640, 266, 34, ui::TEXT, "E-STOP LATCHED");
+            }
+            const float bw = 260, bh = 64, bx = 640 - bw / 2, by = 520;
+            ImU32 bg = latched ? IM_COL32(60, 66, 78, 255) : st.estopSending ? IM_COL32(255, 70, 60, 255) : IM_COL32(200, 30, 30, 255);
+            c.rect(bx, by, bw, bh, bg, 14);
+            c.frame(bx, by, bw, bh, IM_COL32(255, 220, 210, 255), 14);
+            const char* btext = latched ? "Reset E-stop" : st.estopSending ? "E-STOP sent" : "E-STOP";
+            c.textCentered(640, by + 14, 30, ui::TEXT, btext);
+            c.textCentered(640, by + bh + 2, 14, ui::MUTED, "or L1 + R1 + Start");
+            ImGui::SetNextWindowPos(c.P(bx, by)); ImGui::SetNextWindowSize(ImVec2(bw * s, bh * s));
+            ImGui::Begin("##estop", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+            ImGui::SetCursorPos(ImVec2(0, 0));
+            if(ImGui::InvisibleButton("estop", ImVec2(bw * s, bh * s))) {
+                if(latched) link.requestResetEstop();
+                else link.triggerEstop();
+            }
+            ImGui::End();
+        }
 
         // Settings window (connection, mappings, parameters)
         if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s, prefs);

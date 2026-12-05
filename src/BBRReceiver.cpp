@@ -146,3 +146,18 @@ bool Receiver::setMix(InputID input, const AxisMix& mix) {
     }
     return true;
 }
+
+void Receiver::triggerEstop() {
+    if(estopLatched_) return;
+    estopLatched_ = true;
+    bb::rmt::printf("E-STOP latched\n");
+    applyFailsafe();
+    if(estopCB_ != nullptr) estopCB_();
+}
+
+void Receiver::resetEstop() {
+    if(!estopLatched_) return;
+    estopLatched_ = false;
+    disarm(); // the sticks must come back to neutral before the droid moves again
+    bb::rmt::printf("E-STOP reset\n");
+}

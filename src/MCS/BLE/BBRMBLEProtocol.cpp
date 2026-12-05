@@ -381,6 +381,7 @@ bool MBLEProtocol::handleEvent(const MBLEEvent& e, NodeAddr& addr, MPacket& pack
             MPairingPacket& p = packet.payload.pairing;
             p.type = p.PAIRING_DISCOVERY_REPLY;
             p.pairingPayload.discovery.builderId = builder;
+            p.pairingPayload.discovery.protocolVersion = MONACO_PROTOCOL_VERSION; // not advertised: the pairing reply decides
             p.pairingPayload.discovery.isTransmitter = (roles & ROLE_TRANSMITTER) != 0;
             p.pairingPayload.discovery.isReceiver = (roles & ROLE_RECEIVER) != 0;
             p.pairingPayload.discovery.isConfigurator = (roles & ROLE_CONFIGURATOR) != 0;

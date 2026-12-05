@@ -476,7 +476,16 @@ void UI::populateDiscoveredDroids(Menu* menu, ProtocolType type) {
             showMessage("Pairing...");
             bb::Runloop::runloop.excuseOverrun();
             if(p != inter) p->setStorageName(uniqueSetupName(std::string(n.name)));   // the pairing stores it under this name
-            if(!p->pairWith(n)) { showMessage("Pairing failed", 2000, Display::LIGHTRED1); return; }
+            if(!p->pairWith(n)) {
+                // A droid with another Monaco protocol version: say which side needs an update
+                bb::rmt::ProtocolType t = p->protocolType();
+                bool monaco = t == MONACO_XBEE || t == MONACO_ESPNOW || t == MONACO_BLE || t == MONACO_UDP || t == MONACO_SAT;
+                MProtocol::PairingError e = monaco ? ((MProtocol*)p)->lastPairingError() : MProtocol::PAIRING_ERROR_NONE;
+                if(e == MProtocol::PAIRING_ERROR_PEER_TOO_OLD) showMessage("Pairing failed\nDroid firmware\ntoo old", 3000, Display::LIGHTRED1);
+                else if(e == MProtocol::PAIRING_ERROR_PEER_TOO_NEW) showMessage("Pairing failed\nUpdate this\nremote", 3000, Display::LIGHTRED1);
+                else showMessage("Pairing failed", 2000, Display::LIGHTRED1);
+                return;
+            }
             *paired = true;
             menu->setBackCallback(nullptr);
             if(p == inter) {
@@ -1052,6 +1061,17 @@ void UI::visualizeFromTelemetry(Protocol* proto, const NodeAddr& addr, uint8_t s
     lastDroidSeqnum_ = seqnum;
 
     droidVis_->visualizeFromTelemetry(telem);
+
+    // The droid's E-stop is latched: say so, and again every few seconds (no delay: the loop must keep running)
+    static bool wasLatched = false;
+    static unsigned long lastShown = 0;
+    if(telem.estopLatched && (!wasLatched || millis() - lastShown > 3000)) {
+        showMessage("E-STOP\nlatched", 0, Display::LIGHTRED1);
+        lastShown = millis();
+    } else if(!telem.estopLatched && wasLatched) {
+        setNeedsFullRedrawAll();
+    }
+    wasLatched = telem.estopLatched;
 }
 
 void UI::reportMissed() {

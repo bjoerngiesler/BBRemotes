@@ -65,6 +65,7 @@ struct LinkStatus {
     unsigned long telemetryAgeMs = 0;
     bb::rmt::LinkStats link;         // from the packets the (first) paired droid sends us (telemetry, replies)
     bool inputStale = true;          // no fresh input from the UI: sending neutral values
+    bool estopSending = false;       // our control packets carry the E-stop bit (button, or L1+R1+Start)
     std::string message;             // last notable event, for the UI
 
     // Configuration of the (first) paired droid, retrieved on request
@@ -98,6 +99,11 @@ public:
     void stop();
 
     void setInput(const ControlInput& input);
+    //! E-STOP button: sends the E-stop bit (for at least Transmitter::ESTOP_MIN_MS). L1+R1+Start does the same
+    //! for as long as they are held -- the same buttons as the remotes' top buttons + Confirm.
+    void triggerEstop() { estopClick_ = true; }
+    //! Asks the droid to reset its latched E-stop (works only if the droid allows remote reset).
+    void requestResetEstop();
     void requestDiscovery();
     void requestPairing(const DiscoveredNode& node);
     void requestUnpairAll();
@@ -144,11 +150,12 @@ private:
     LinkOptions options_;
     std::thread thread_;
     std::atomic<bool> stop_{false};
+    std::atomic<bool> estopClick_{false};
 
     std::mutex mutex_;               // guards everything below
     ControlInput input_;
     unsigned long inputMs_ = 0;
-    enum CommandType { DISCOVER, PAIR, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS, GET_MODEL };
+    enum CommandType { DISCOVER, PAIR, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS, GET_MODEL, RESET_ESTOP };
     struct Command {
         CommandType type;
         DiscoveredNode node;

@@ -25,6 +25,13 @@ namespace rmt {
 	- Unpair infos are sent to a paired node before unpairing from it, without a reply (see Protocol::unpairFrom())
 */
 
+/**
+ * Version of the Monaco wire format. Carried in discovery, pairing requests and pairing replies; nodes with
+ * different versions don't pair (PAIRING_REPLY_INCOMPATIBLE_VERSION). 0: firmware from before 1.0, which
+ * zeroes these bits. 1: BBRemotes 1.0 (E-stop and heartbeat in the control packet, E-stop state in telemetry).
+ */
+static const uint8_t MONACO_PROTOCOL_VERSION = 1;
+
 struct __attribute__ ((packed)) MPairingPacket {
 	enum PairingType {
 		PAIRING_DISCOVERY_BROADCAST = 0,
@@ -42,7 +49,8 @@ struct __attribute__ ((packed)) MPairingPacket {
 		PAIRING_REPLY_INVALID_ARGUMENT = 2,
 		PAIRING_REPLY_UNKNOWN_NODE     = 3,
 		PAIRING_REPLY_ALREADY_PAIRED   = 4,
-		PAIRING_REPLY_OTHER_ERROR      = 5
+		PAIRING_REPLY_OTHER_ERROR      = 5,
+		PAIRING_REPLY_INCOMPATIBLE_VERSION = 6  // the reply's protocolVersion says which version the node speaks
 	};
 
 	PairingType      type : 8;          // byte 0
@@ -54,6 +62,7 @@ struct __attribute__ ((packed)) MPairingPacket {
 		bool		 isTransmitter  : 1; // byte 4
 		bool		 isReceiver     : 1; // byte 4
 		bool         isConfigurator : 1; // byte 4
+		uint8_t      protocolVersion : 5; // byte 4 bit 3..7: MONACO_PROTOCOL_VERSION (0 before 1.0)
 		MaxlenString name;           // byte 5..14
 	};
 
@@ -62,11 +71,13 @@ struct __attribute__ ((packed)) MPairingPacket {
 		bool pairAsConfigurator : 1; // byte 5 bit 0
 		bool pairAsTransmitter  : 1; // byte 5 bit 1
 		bool pairAsReceiver     : 1; // byte 5 bit 2
+		uint8_t protocolVersion : 5; // byte 5 bit 3..7: MONACO_PROTOCOL_VERSION (0 before 1.0)
 		MaxlenString name;           // byte 6..15
 	};
 
 	struct __attribute__ ((packed)) PairingReply {
 		PairingReplyResult res: 8;
+		uint8_t protocolVersion;     // byte 2: MONACO_PROTOCOL_VERSION of the replying node (0 before 1.0)
 	};
 
 	struct __attribute__ ((packed)) UnpairInfo {
@@ -115,6 +126,10 @@ struct __attribute__ ((packed)) MControlPacket {
 	uint8_t axis17 : BITDEPTH4; // bit 101
 	uint8_t axis18 : BITDEPTH4; // bit 102
 	bool primary    : 1; // bit 103
+	// Since protocol version 1:
+	bool estop           : 1; // bit 104: emergency stop. Latches on the receiver, independent of any mix.
+	bool heartbeatActive : 1; // bit 105: the transmitter's control loop calls Transmitter::heartbeat()
+	uint8_t heartbeat    : 4; // bit 106..109: steps once per packet if the loop ran since the last one
 
 	void setAxis(uint8_t num, float value, Unit unit=UNIT_UNITY_CENTERED) {
 		uint16_t multiplier = 0;
@@ -235,7 +250,8 @@ struct __attribute__ ((packed)) MStatePacket {
 
 	// byte 2
 	Telemetry::DriveMode driveMode     : 3; // bit 8..10
-	uint8_t reserved1       : 5; // bit 11..15 -- add another two status thingies?
+	bool estopLatched       : 1; // bit 11: the droid's E-stop is latched (since protocol version 1)
+	uint8_t reserved1       : 4; // bit 12..15
 
 	// byte 3
 	int16_t speed           : 12; // bit 16..27, unit mm/s, range -2048..2047 (about +/-7.4 km/h)
@@ -279,6 +295,8 @@ struct __attribute__ ((packed)) MConfigPacket {
 		CONFIG_TELEM_STREAM             = 23, // TelemStreamPacket    rate (0 = stop) -> channels, packets per frame. The
 		                                      //   stream goes to the requester and stops after 5 s unless renewed.
 		CONFIG_GET_MODEL                = 24, // ModelPacket          -> droid type, model name (e.g. of a URDF model)
+		CONFIG_RESET_ESTOP              = 25, // (no payload)         -> OK if the droid allows remote reset and it was
+		                                      //   reset (paired transmitters and configurators), else ERROR
 		CONFIG_FACTORY_RESET            = 63  // L->R - parameter: MAGIC
 	};
 

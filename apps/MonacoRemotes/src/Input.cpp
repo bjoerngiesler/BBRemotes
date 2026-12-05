@@ -664,6 +664,12 @@ Result Input::updateTransmitter(bb::rmt::Transmitter* trans) {
   trans->setAxisValue(btnRAxis, buttons[BUTTON_RIGHT], bb::rmt::UNIT_RAW);
   trans->setAxisValue(btnConfirmAxis, buttons[BUTTON_CONFIRM], bb::rmt::UNIT_RAW);
 
+  // E-stop: both top buttons + Confirm. On the right remote too -- the left one forwards its packets unchanged,
+  // E-stop bit included. The droid latches it until it is reset there (or from the Deck, if the droid allows).
+  trans->setEstop(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]);
+  // Called once per main loop cycle: the droid treats a remote whose loop hangs (radio still sending) as lost.
+  trans->heartbeat();
+
   return RES_OK;
 }
 

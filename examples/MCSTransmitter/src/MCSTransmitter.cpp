@@ -137,6 +137,10 @@ void loop() {
   //Serial.println("Set axis values");
   tx->setAxisValue(JOY_VER_AXIS, joyVer, UNIT_UNITY);
   tx->setAxisValue(JOY_HOR_AXIS, joyHor, UNIT_UNITY);
+  // Tell the receivers our loop is alive: if it hangs while the radio keeps sending, they stop the droid
+  tx->heartbeat();
+  // An E-stop button, if you have one: the droid latches it until it is reset there.
+  // tx->setEstop(digitalRead(ESTOP_PIN) == LOW);
   //Serial.println("Transmitting");
   protocol->step();
   delay(10);

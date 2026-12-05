@@ -346,6 +346,7 @@ struct Telemetry {
     float batteryCurrent;                // Unit: amps
     float batteryVoltage;                // Unit: volts
     float posX, posY;                    // Unit: meters -- leave 0 if not applicable
+    bool estopLatched;                   // the droid's E-stop is latched (the library fills this in when sending)
 };
 
 /**

@@ -141,7 +141,26 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 			}
 			return false;
 		}
-		if(packet.payload.control.primary) commHappened();
+		if(packet.payload.control.primary) {
+			// Transmitter heartbeat: a radio that keeps sending while the transmitter's control loop is stuck
+			// counts as a lost link. The packets aren't used then, and the comm timeout fires as usual.
+			const MControlPacket& c = packet.payload.control;
+			if(c.heartbeatActive) {
+				HeartbeatState& hb = heartbeats_[addr];
+				unsigned long now = millis();
+				if(!hb.valid || c.heartbeat != hb.value) { hb.value = c.heartbeat; hb.changedMS = now; hb.valid = true; }
+				else if(commTimeoutSeconds_ > 0 && WRAPPEDDIFF(now, hb.changedMS, ULONG_MAX) > (unsigned long)(commTimeoutSeconds_ * 1000)) {
+					static unsigned long lastWarning = 0;
+					if(lastWarning == 0 || WRAPPEDDIFF(now, lastWarning, ULONG_MAX) > 5000) {
+						lastWarning = now | 1;
+						printf("Transmitter %s still sends, but its control loop has stopped: ignoring it\n", addr.toString().c_str());
+					}
+					if(c.estop) receiver_->triggerEstop(); // an E-stop still counts
+					return true;
+				}
+			}
+			commHappened();
+		}
 
 		return ((MReceiver*)receiver_)->incomingControlPacket(addr, packet.source, packet.seqnum, packet.payload.control);
 		break;
@@ -197,6 +216,20 @@ bool MProtocol::incomingConfigPacket(const NodeAddr& addr, MPacket::PacketSource
 	// Parameters: anyone paired may read, only configurators may set or save (checked in the handler).
 	if(packet.type >= MConfigPacket::CONFIG_GET_NUM_PARAMS && packet.type <= MConfigPacket::CONFIG_SAVE_PARAMS) {
 		return handleParameterRequest(addr, packet);
+	}
+
+	// E-stop reset: paired transmitters and configurators, if the droid allows it
+	if(packet.type == MConfigPacket::CONFIG_RESET_ESTOP) {
+		if(receiver_ == nullptr || !receiver_->remoteEstopReset()) {
+			printf("Rejecting E-stop reset from %s: not allowed on this droid\n", addr.toString().c_str());
+			return false;
+		}
+		if(!isPairedAsConfigurator(addr) && !isPairedAsTransmitter(addr)) {
+			printf("Rejecting E-stop reset from %s: not paired\n", addr.toString().c_str());
+			return false;
+		}
+		receiver_->resetEstop();
+		return true;
 	}
 
 	// Inputs and mixes: only for paired configurators
@@ -748,6 +781,7 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 		p.pairingPayload.discovery.isTransmitter = (transmitter_ != nullptr);
 		p.pairingPayload.discovery.isReceiver = (receiver_ != nullptr);
 		p.pairingPayload.discovery.isConfigurator = (configurator_ != nullptr);
+		p.pairingPayload.discovery.protocolVersion = MONACO_PROTOCOL_VERSION;
 		p.pairingPayload.discovery.name = nodeName_;
 
 		bb::rmt::printf("Broadcasting PAIRING_DISCOVERY_REPLY packet\n");
@@ -791,6 +825,10 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 					descr.isTransmitter ? "yes" : "no");
 		discoveredNodes_.push_back(descr);
 		discoveredTypes_[addr] = packet.pairingPayload.discovery.stationDetail;   // the droid type (DroidType)
+		discoveredVersions_[addr] = packet.pairingPayload.discovery.protocolVersion;
+		if(packet.pairingPayload.discovery.protocolVersion != MONACO_PROTOCOL_VERSION)
+			bb::rmt::printf("\"%s\" speaks Monaco protocol version %d, we speak %d: pairing won't work\n", std::string(descr.name).c_str(),
+			                packet.pairingPayload.discovery.protocolVersion, MONACO_PROTOCOL_VERSION);
 		return true;
 	}
 
@@ -808,7 +846,17 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 		reply.source = source_;
 		reply.type = MPacket::PACKET_TYPE_PAIRING;
 		reply.payload.pairing.type = MPairingPacket::PAIRING_REPLY;
-		
+		reply.payload.pairing.pairingPayload.reply.protocolVersion = MONACO_PROTOCOL_VERSION;
+
+		// Other protocol version? ==> error (the reply tells the requester which version we speak)
+		if(r.protocolVersion != MONACO_PROTOCOL_VERSION) {
+			printf("Pairing request from %s with protocol version %d, we speak %d. Refusing.\n", addr.toString().c_str(),
+			       r.protocolVersion, MONACO_PROTOCOL_VERSION);
+			reply.payload.pairing.pairingPayload.reply.res = MPairingPacket::PAIRING_REPLY_INCOMPATIBLE_VERSION;
+			sendPacket(addr, reply);
+			return true;
+		}
+
 		// Secret invalid? ==> error
 		if(r.pairingSecret != pairingSecret_) {
 			printf("Invalid secret.\n");
@@ -884,6 +932,7 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 	telem.servoStatus = s.servoStatus;
 	telem.overallStatus = s.droidStatus;
 	telem.driveMode = s.driveMode;
+	telem.estopLatched = s.estopLatched;
 
 	telem.speed = float(s.speed)/1000.0f;
 	// pitch and roll in (-180, 180] (so a slight lean back is -0.4, not 359.6), heading in [0, 360)
@@ -913,6 +962,7 @@ bool MProtocol::discoverNodes(float timeout) {
 	p.pairingPayload.discovery.isTransmitter = (transmitter_ != nullptr);
 	p.pairingPayload.discovery.isReceiver = (receiver_ != nullptr);
 	p.pairingPayload.discovery.isConfigurator = (configurator_ != nullptr);
+	p.pairingPayload.discovery.protocolVersion = MONACO_PROTOCOL_VERSION;
 	p.pairingPayload.discovery.name = nodeName_;
 
 	std::vector<uint8_t> channels = supportsChannelChange() ? availableChannels() : std::vector<uint8_t>();
@@ -1015,7 +1065,9 @@ bool MProtocol::pairWithOnCurrentChannel(const NodeDescription& descr) {
 	p.pairingPayload.request.pairAsConfigurator = true;
 	p.pairingPayload.request.pairAsReceiver = (receiver_ != nullptr);
 	p.pairingPayload.request.pairAsTransmitter = (transmitter_ != nullptr);
+	p.pairingPayload.request.protocolVersion = MONACO_PROTOCOL_VERSION;
 	p.pairingPayload.request.name = nodeName_;
+	lastPairingError_ = PAIRING_ERROR_NONE;
 
 	printf("Sending PAIRING_REQUEST packet to %s\n", descr.addr.toString().c_str());
 	sendPacket(descr.addr, packet);
@@ -1030,17 +1082,28 @@ bool MProtocol::pairWithOnCurrentChannel(const NodeDescription& descr) {
 	};
 	if(waitForPacket(fn, pairingReplyAddr, pairingReplyPacket, true, pairingReplyTimeout()) == false) {
 		printf("Timed out waiting for pairing reply.\n");
+		lastPairingError_ = PAIRING_ERROR_TIMEOUT;
 		return false;
 	}
 
 	printf("Received PACKET_TYPE_PAIRING reply from %s.\n", addr.toString().c_str());
 	const MPairingPacket::PairingReply& r = pairingReplyPacket.payload.pairing.pairingPayload.reply;
 
+	// A node with another protocol version: one from before 1.0 doesn't check and says OK (with version 0),
+	// newer ones refuse. Either way we don't pair.
+	if(r.protocolVersion != MONACO_PROTOCOL_VERSION) {
+		printf("%s speaks Monaco protocol version %d, we speak %d. Not pairing.\n", addr.toString().c_str(),
+		       r.protocolVersion, MONACO_PROTOCOL_VERSION);
+		lastPairingError_ = r.protocolVersion < MONACO_PROTOCOL_VERSION ? PAIRING_ERROR_PEER_TOO_OLD : PAIRING_ERROR_PEER_TOO_NEW;
+		return false;
+	}
+
 	if(r.res == MPairingPacket::PAIRING_REPLY_ALREADY_PAIRED) {
 		// The node already has us paired (e.g. we lost our storage, it didn't). Treat as success.
 		printf("Node reports it is already paired with us.\n");
 	} else if(r.res != MPairingPacket::PAIRING_REPLY_OK) {
 		printf("Pairing reply: Error %d.\n", r.res);
+		lastPairingError_ = PAIRING_ERROR_REFUSED;
 		return false;
 	}
 
@@ -1245,6 +1308,7 @@ bool MProtocol::sendTelemetry(const NodeAddr& configuratorAddr, const Telemetry&
 	s.servoStatus = telem.servoStatus;
 	s.droidStatus = telem.overallStatus;
 	s.driveMode = telem.driveMode;
+	s.estopLatched = telem.estopLatched || (receiver_ != nullptr && receiver_->estopLatched());
 
 	s.speed = int16_t(clampRound(telem.speed*1000.0f, -2048, 2047));      // 12 bit signed, mm/s
 	s.pitch = encodeAngle10(telem.imuPitch);
@@ -1255,6 +1319,30 @@ bool MProtocol::sendTelemetry(const NodeAddr& configuratorAddr, const Telemetry&
 
 	//bb::rmt::printf("Sending telemetry to %s\n", configuratorAddr.toString().c_str());
 	return sendPacket(configuratorAddr, packet);
+}
+
+bool MProtocol::isPairedAsTransmitter(const NodeAddr& addr) {
+	for(auto& d: pairedNodes_) {
+		if(d.addr == addr && d.isTransmitter == true) return true;
+	}
+	return false;
+}
+
+bool MProtocol::resetRemoteEstop(const NodeDescription& node) {
+	MConfigPacket req = {}, rep = {};
+	req.type = MConfigPacket::CONFIG_RESET_ESTOP;
+	return configRequest(node.addr, req, [](const MConfigPacket&) { return true; }, rep);
+}
+
+const char* MProtocol::pairingErrorText(PairingError e) {
+	switch(e) {
+	case PAIRING_ERROR_NONE: return "";
+	case PAIRING_ERROR_TIMEOUT: return "No answer";
+	case PAIRING_ERROR_REFUSED: return "Pairing refused";
+	case PAIRING_ERROR_PEER_TOO_OLD: return "Droid firmware too old -- update it to BBRemotes 1.0 or later";
+	case PAIRING_ERROR_PEER_TOO_NEW: return "Droid firmware too new -- update this remote";
+	}
+	return "";
 }
 
 bool MProtocol::isPairedAsConfigurator(const NodeAddr& addr) {
@@ -1278,6 +1366,7 @@ MPacket MProtocol::makeComealivePacket() {
 	p.pairingPayload.discovery.isTransmitter = (transmitter_ != nullptr);
 	p.pairingPayload.discovery.isReceiver = (receiver_ != nullptr);
 	p.pairingPayload.discovery.isConfigurator = (configurator_ != nullptr);
+	p.pairingPayload.discovery.protocolVersion = MONACO_PROTOCOL_VERSION;
 	p.pairingPayload.discovery.name = nodeName_;
 	return packet;
 }

@@ -40,6 +40,12 @@ rx->setFailsafeNeutral(input);   // back to the default
 
 Inputs without a mix are never written by the library, also not on a timeout.
 
+**Watch your drive mixes.** "Neutral" is whatever the mix gives at rest. A drive input mapped to a 0..1 curve
+(e.g. `INTERP_LIN_POSITIVE` on a stick) gives 0.5 with the stick centered: the droid moves with the sticks
+centered, its failsafe value is half speed, and it arms at half speed. Map drive inputs with a curve that passes
+through 0 in the middle. The droid prints a warning when it gets such a mix, and Monaco Deck asks before it
+sends one.
+
 **Drive inputs re-arm only at neutral.** After boot, after a timeout and after a transmitter was paired, an input
 that requires arming stays at its failsafe value until a control packet arrives in which its mixed value is
 neutral (within `armingDeadband()`, default 0.05). Only then does it follow the transmitter again, and the
@@ -48,9 +54,33 @@ the link came up. Arming is on by default for the inputs with the standard drive
 `INPUT_NAME_TURN_RATE`, `INPUT_NAME_X`, `INPUT_NAME_Y`, `INPUT_NAME_SPEEDY`, `INPUT_NAME_DOME_RATE`); for any
 other input call `rx->setRequiresNeutralToArm(input, true)`.
 
-The host test `make -C examples/MonacoHostTools check` verifies both: inputs are neutral when the watchdog
-callback runs, and a transmitter that comes back with the stick deflected does not move the input until the
-stick was centered.
+**Emergency stop.** Every control packet has an E-stop bit, evaluated by the library before any mix, so it can't
+be mapped away. When a paired transmitter sets it (in a primary or a secondary packet), the droid latches: the
+inputs go to their failsafe values, the callback set with `rx->setEstopCallback()` is called once, and control
+packets are ignored until the E-stop is reset. Reset it from the droid's code with `rx->resetEstop()`; remotes
+can reset it only if the droid allows it (`rx->setRemoteEstopReset(true)`). After a reset the drive inputs must
+see neutral again. The latched state goes back to the remotes in the base telemetry.
+
+- Monaco Remotes: both top buttons + Confirm, on either remote of a pair.
+- Monaco Deck: the E-STOP button on the drive screen, or L1 + R1 + Start (the same buttons). Deck shows when
+  the droid reports the E-stop latched, and offers the reset.
+- Your own transmitter: `tx->setEstop(true)`. A single call is enough: the bit is sent for at least 0.5 s, so a
+  short press survives lost packets.
+
+**Transmitter heartbeat.** A transmitter that calls `tx->heartbeat()` once per cycle of its control loop marks
+its packets as supervised. If its radio keeps sending but the loop has stopped (the counter in the packets no
+longer moves) for longer than the comm timeout, the droid treats it like a lost link: failsafe values, then the
+watchdog callback. Monaco Remotes call it from their main loop, Monaco Deck while its UI delivers input.
+Transmitters that never call it are not supervised this way.
+
+**Protocol version.** Discovery and pairing carry the Monaco protocol version. Nodes with different versions
+don't pair, and remotes and Deck say which side needs an update -- a droid with older firmware wouldn't know the
+E-stop bit.
+
+The host tests check all of this: `make -C test/host check` (unit tests) and
+`make -C examples/MonacoHostTools check` (two programs over loopback: inputs are neutral when the watchdog
+callback runs, a transmitter that comes back with the stick deflected doesn't move the input until it was
+centered, an E-stop latches and holds the inputs at their failsafe values).
 
 ## Choosing the timeout
 
@@ -79,18 +109,13 @@ up to your code:
 secondary (right) remote of a pair goes silent while the primary keeps sending, there is no timeout, and inputs
 mixed from secondary axes keep their last value. Map drive inputs to the primary remote.
 
-**The transmitter side.** Monaco Deck sends neutral values when its UI thread stops delivering input (see
-apps/MonacoDeck/src/Link.h). The Monaco Remotes don't have an equivalent yet: a remote whose main loop hangs
-while its radio keeps sending would keep sending its last values.
+**Commercial droids.** Sphero and Droid Depot droids know nothing of the failsafe, the E-stop or the heartbeat;
+their own firmware decides what happens on link loss. Monaco Deck sends neutral values while its E-stop is on;
+the Monaco Remotes don't, and those droids don't latch.
 
 ## Not there yet
 
-Planned for 1.0 (see doc/TODO-Safety.md and doc/TODO-1.0.md):
-
-- **Emergency stop:** a latching E-stop bit in the control packet, independent of any mix.
-- **Transmitter heartbeat:** a counter from the transmitter's control loop, so a receiver notices a transmitter
-  whose loop is stuck while its radio still sends.
-- **Exact packet loss:** today `Protocol::linkStats()` gives the last-packet age, packets per second and the
-  longest recent gap (Monaco Deck warns with it); an exact loss figure comes with the heartbeat counter.
+- **Exact packet loss:** `Protocol::linkStats()` gives the last-packet age, packets per second and the longest
+  recent gap (Monaco Deck warns with it), not a loss percentage.
 
 Transport encryption is a security matter; see [Security.md](Security.md).
