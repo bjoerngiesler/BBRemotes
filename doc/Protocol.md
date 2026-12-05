@@ -132,7 +132,10 @@ read and change (config packets, below).
 **Primary and secondary.** A pair of remotes (left and right) sends as one transmitter: the left
 remote's axes go in the primary packet, the right remote's in a secondary packet right after it, with
 `primary` = 0. Receivers see the secondary packet's axes as axis IDs 19..37 (axis *n* + 19,
-`SECONDARY_ADD`). Only the primary packet counts for the link timeout and the heartbeat.
+`SECONDARY_ADD`). The primary packets carry the link: the link timeout watches them, and secondary
+packets reach the inputs only while it is up. Secondary packets have a timeout of their own: if they
+stop while the primary ones keep coming, only the inputs mixed from secondary axes go to their failsafe
+values.
 
 **E-stop** (bit 104). While set, the receiver latches its emergency stop: all inputs go to their
 failsafe values, independent of the mixes, and stay there until the droid resets it (locally, or on a
@@ -144,9 +147,21 @@ secondary packets carry it, and it is honoured from either.
 4-bit counter; the counter steps at most once per packet. If the counter in a sender's primary packets
 doesn't change for longer than the receiver's link timeout, the receiver treats the link as lost (its
 radio is still sending, but the program behind it has hung) and ignores the packets, except for the
-E-stop bit. If `heartbeatActive` is 0, the receiver doesn't check the counter.
+E-stop bit. Secondary packets are checked the same way, apart from the primary ones (a left remote
+forwards its right half's packets with the right remote's own counter); a stalled counter there counts
+as silent secondary packets. If `heartbeatActive` is 0, the receiver doesn't check the counter.
 
 Control packets from nodes that are not paired with the receiver are ignored.
+
+**One active transmitter.** Several transmitters may be paired with a receiver, but it takes control packets
+from one only, its *active* transmitter: the first one it hears after boot. It stays active through a lost
+link (the receiver waits for it, inputs at failsafe). Another paired transmitter takes over by holding any
+button (axes 11..18, in its primary or its secondary packets) for 2 s; packets with the E-stop bit set don't
+count. On a takeover all inputs go to their failsafe values, and the new active transmitter's packets reach
+the inputs only once all buttons in them are released. Inactive transmitters' packets are ignored, except for
+the E-stop bit. The receiver tells each node in its state packets whether it is the active transmitter
+(`activeTransmitter`), so a remote can show that it isn't and how to take over. Unpairing the active
+transmitter makes the next one heard active.
 
 ## State packets (type 1)
 
@@ -163,7 +178,8 @@ rate the droid chooses. Payload bits, within packet bytes 1..9:
 | 6..7 | droidStatus | 2 | as above (overall) |
 | 8..10 | driveMode | 3 | 0 off, 1 velocity, 2 auto position, 3 position, 4 autonomous, 5..7 custom |
 | 11 | estopLatched | 1 | the droid's E-stop is latched (since version 1) |
-| 12..15 | | 4 | unused |
+| 12 | activeTransmitter | 1 | the node this packet is sent to is the droid's active transmitter (since version 1; see below) |
+| 13..15 | | 3 | unused |
 | 16..27 | speed | 12 | signed (two's complement), mm/s, −2048..2047 |
 | 28..37 | pitch | 10 | 360/1024° steps, 0..1023; values above 180° mean negative angles |
 | 38..47 | roll | 10 | as pitch |

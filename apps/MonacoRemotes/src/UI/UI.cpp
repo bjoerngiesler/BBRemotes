@@ -1072,6 +1072,17 @@ void UI::visualizeFromTelemetry(Protocol* proto, const NodeAddr& addr, uint8_t s
         setNeedsFullRedrawAll();
     }
     wasLatched = telem.estopLatched;
+
+    // Another remote drives the droid: we are ignored until we take over by holding any button (2 s)
+    static bool wasInactive = false;
+    static unsigned long lastInactiveShown = 0;
+    if(!telem.activeTransmitter && !telem.estopLatched && (!wasInactive || millis() - lastInactiveShown > 5000)) {
+        showMessage("Not active\nHold any\nbutton 2s", 0, Display::YELLOW);
+        lastInactiveShown = millis();
+    } else if(telem.activeTransmitter && wasInactive) {
+        setNeedsFullRedrawAll();
+    }
+    wasInactive = !telem.activeTransmitter;
 }
 
 void UI::reportMissed() {

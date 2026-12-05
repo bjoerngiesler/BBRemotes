@@ -1148,6 +1148,13 @@ int main(int argc, char** argv) {
                 c.rect(stageX + 20, 250, stageW - 40, 70, IM_COL32(120, 20, 20, 235), 16);
                 c.textCentered(640, 266, 34, ui::TEXT, "E-STOP LATCHED");
             }
+            // Another transmitter drives the droid: ours is ignored until we take over (any button, 2 s)
+            bool inactive = st.haveTelemetry && st.telemetryAgeMs < 2000 && !st.telemetry.activeTransmitter;
+            if(inactive && !latched) {
+                c.rect(stageX + 20, 250, stageW - 40, 86, IM_COL32(110, 84, 20, 235), 16);
+                c.textCentered(640, 258, 30, ui::TEXT, "NOT ACTIVE: another remote drives");
+                c.textCentered(640, 296, 22, ui::TEXT, "Hold any button for 2 s to take over");
+            }
             const float bw = 260, bh = 64, bx = 640 - bw / 2, by = 520;
             ImU32 bg = latched ? IM_COL32(60, 66, 78, 255) : st.estopSending ? IM_COL32(255, 70, 60, 255) : IM_COL32(200, 30, 30, 255);
             c.rect(bx, by, bw, bh, bg, 14);

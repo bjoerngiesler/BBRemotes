@@ -286,8 +286,29 @@ public:
      * Receiver::setFailsafe()) and disarms the drive inputs, then `commTimeoutWD` is called. So the callback
      * already sees neutral inputs; use it to stop motors, brake, or log. It is called once per timeout, from
      * step() -- if the droid's loop blocks, it never fires (use the motor controller's own timeout as well).
+     *
+     * Secondary control packets (the right remote of a pair) are supervised separately: they only reach the
+     * inputs while the primary link is up, and if they stop for `seconds` while the primary keeps going, the
+     * inputs mixed from secondary axes go to their failsafe values (the callback isn't called for that).
      */
     virtual void setCommTimeoutWatchdog(float seconds, std::function<void(Protocol*,float)> commTimeoutWD);
+
+    //! True while primary control packets arrive: one has come since boot, and the last is at most the comm
+    //! timeout old.
+    bool controlLinkUp() const;
+
+    /**
+     * One transmitter drives at a time. Several may be paired, but a receiver only takes control packets from its
+     * active transmitter: the first one it hears after boot. It stays active through a lost link (the droid
+     * waits for it, with the inputs at failsafe) until another paired transmitter takes over by holding any
+     * button for the takeover hold time (default 2 s). On a takeover all inputs go to their failsafe values,
+     * and the new transmitter's packets reach the inputs only once all its buttons are released (and the drive
+     * inputs arm at neutral, as always). Inactive transmitters' E-stop is honoured. Each transmitter learns
+     * whether it is the active one from the base telemetry (Telemetry::activeTransmitter).
+     */
+    bool hasActiveTransmitter() const { return hasActiveTx_; }
+    const NodeAddr& activeTransmitter() const { return activeTx_; }
+    void setTakeoverHoldTime(float seconds) { takeoverHoldMS_ = (unsigned long)(seconds * 1000); }
 
     //! Link quality towards a paired node (see LinkStats). Invalid for unknown nodes.
     LinkStats linkStats(const NodeAddr& addr) const;
@@ -388,6 +409,8 @@ protected:
     //! False while the node only relays others' packets (e.g. a SatBridge): step() then doesn't run its transmitter.
     virtual bool transmitsOwnPackets() { return true; }
     virtual void commHappened();
+    //! A secondary control packet arrived (Monaco: the right remote's half of a pair); see setCommTimeoutWatchdog().
+    void secondaryCommHappened();
     //! True (and prints a rate-limited error) if this protocol has a receiver but no comm timeout watchdog. Every
     //! step() calls it first and returns false without doing anything else if it's true.
     bool failsafeMissing();
@@ -429,6 +452,12 @@ protected:
     std::function<void(Protocol*, const NodeAddr&, uint8_t seqnum, const Telemetry&)> telemReceivedCB_;
     float commTimeoutSeconds_ = 0;
     unsigned long lastCommHappenedMS_ = 0;
+    bool commEverHappened_ = false;
+    unsigned long lastSecondaryMS_ = 0;
+    bool secondarySeen_ = false, secondaryTimeoutHandled_ = false;
+    NodeAddr activeTx_ = {};
+    bool hasActiveTx_ = false;
+    unsigned long takeoverHoldMS_ = 2000;
     unsigned long usLastTransmit_ = 0;
 
     bool commTimeoutWDCalled_;

@@ -152,6 +152,49 @@ monaco_tx -> monaco_rx.
   - Stop is not "motors off": a balancing droid (BB-8) must keep balancing with a zero setpoint; a heavy droid
     needs a limited braking ramp so it doesn't tip forward.
 
+## S10. Supervise the secondary remote (done)
+
+Before: only primary packets reset the timeout. A silent right remote left its inputs at their last value, and
+after a primary timeout the right remote's packets still reached the inputs, so a drive input on the right stick
+(DomeRate) re-armed and drove with no timeout watching it.
+
+Done: secondary packets feed the inputs only while the primary link is up (`Protocol::controlLinkUp()`); the
+E-stop bit and the raw data callback (the left remote forwards its right half) still work. A separate timeout
+for secondary packets (`secondaryCommHappened()`, checked in `Protocol::step()`) calls
+`Receiver::applyFailsafeSecondary()`: inputs whose mix uses a secondary axis go to failsafe and disarm; the
+user's callback isn't called. The heartbeat is checked separately for secondary packets. Host test
+`testSecondary()`.
+
+## S11. A changed mix disarms (done)
+
+Before: a remote could change an armed drive input's mix while driving, and the input followed the new mix at
+once (e.g. onto an axis that was deflected). Done: `Receiver::setMix()` sets such an input to its failsafe value
+and disarms it when the mix actually changes (`AxisMix::operator==`). Host test `testMixChange()`.
+
+## S12. One active transmitter (done; displays to check on the hardware)
+
+Before: several paired transmitters all drove at once, and any of them kept the timeout from firing (e.g. your
+remotes and a friend's both paired and switched on). Design (Björn): several transmitters may be paired, but
+the droid takes input from one at a time; it tells each remote in the base telemetry whether it is the active
+one; an inactive remote takes over by holding any button.
+
+Done: `Protocol::activeTransmitter()`: the first transmitter heard after boot; stays active through a lost link;
+another takes over by holding any button for `setTakeoverHoldTime()` (default 2 s; packets with the E-stop bit
+don't count). On a takeover all inputs go to failsafe, and the new transmitter's packets reach the inputs once
+its buttons are released. Inactive transmitters' E-stop counts. State packet bit 12 (`activeTransmitter`), per
+destination; `Telemetry::activeTransmitter`. Unpairing the active one makes the next one heard active. Host
+test `testActiveTransmitter()`. Also: a stopped heartbeat now counts as lost from when the counter stopped (it
+took two timeouts before).
+
+Monaco Deck shows a "NOT ACTIVE" banner, the left remote a "Not active / Hold any button 2s" message (again
+every 5 s). Check on the hardware: the message on the remote's display, and that holding a button on the inactive
+remote doesn't trigger anything unwanted on the remote itself.
+
+## Later
+
+- Won't fix: mix outputs aren't clamped to ±1. Turning a curve up past 100 % to overdrive is by design (Björn).
+  Droid code should clamp to its own limits.
+
 ---
 
 Protocol version (V1), compiler-independent wire format (V2), transport encryption (E1) and the release

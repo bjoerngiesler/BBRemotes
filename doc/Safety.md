@@ -46,6 +46,9 @@ centered, its failsafe value is half speed, and it arms at half speed. Map drive
 through 0 in the middle. The droid prints a warning when it gets such a mix, and Monaco Deck asks before it
 sends one.
 
+Input values can go beyond ±1: a curve can be turned up to 127 % to overdrive, and an additive mix of two axes
+adds up. That's by design; clamp the values to what your motors and servos can take.
+
 **Drive inputs re-arm only at neutral.** After boot, after a timeout and after a transmitter was paired, an input
 that requires arming stays at its failsafe value until a control packet arrives in which its mixed value is
 neutral (within `armingDeadband()`, default 0.05). Only then does it follow the transmitter again, and the
@@ -72,6 +75,26 @@ its packets as supervised. If its radio keeps sending but the loop has stopped (
 longer moves) for longer than the comm timeout, the droid treats it like a lost link: failsafe values, then the
 watchdog callback. Monaco Remotes call it from their main loop, Monaco Deck while its UI delivers input.
 Transmitters that never call it are not supervised this way.
+
+**The right remote is supervised too.** With a pair of remotes, the left one carries the link: the timeout
+watches its packets. The right remote's packets reach the inputs only while that link is up, so after a link
+loss a drive input on the right stick (e.g. the dome) can't re-arm and drive on its own. If the right remote
+goes silent, or its control loop stops, while the left one keeps sending, the inputs mixed from its axes go to
+their failsafe values and must see neutral again; the others keep working, and your watchdog callback isn't
+called (the droid is still under control).
+
+**One remote drives at a time.** Several remotes can be paired with a droid (yours, a spare, a friend's), but
+the droid follows only its *active* transmitter: the first one it hears after boot. The others' sticks and
+buttons are ignored; their E-stop still works. The active remote stays active through a lost link: the droid
+stops and waits for it, and a spare lying on the table doesn't take over by itself. To take over, hold any
+button on the other remote for 2 s (`setTakeoverHoldTime()` changes that). The droid then sets all inputs to
+their failsafe values; the new remote drives once its buttons are released and its sticks centered. The
+droid tells each remote in its telemetry whether it is the active one, so the remotes and Monaco Deck can show
+it. (That needs telemetry: the droid's code has to call `sendTelemetry()`.)
+
+**A changed mix disarms.** When a remote changes the mix of an armed drive input, the input goes to its failsafe
+value and follows again only once it is neutral with the new mix. (A new mix could put it on an axis that is
+deflected right now, or turn it around.) Sending the same mix again changes nothing.
 
 **Protocol version.** Discovery and pairing carry the Monaco protocol version. Nodes with different versions
 don't pair, and remotes and Deck say which side needs an update -- a droid with older firmware wouldn't know the
@@ -105,9 +128,6 @@ up to your code:
 - a balancing droid (BB-8, D-O) must keep balancing with a zero setpoint; cutting the motors makes it fall over;
 - a heavy droid needs a limited braking ramp, so it doesn't tip forward or skid.
 
-**Only primary control packets reset the timeout.** The timeout watches the primary (left) remote. If the
-secondary (right) remote of a pair goes silent while the primary keeps sending, there is no timeout, and inputs
-mixed from secondary axes keep their last value. Map drive inputs to the primary remote.
 
 **Commercial droids.** Sphero and Droid Depot droids know nothing of the failsafe, the E-stop or the heartbeat;
 their own firmware decides what happens on link loss. Monaco Deck sends neutral values while its E-stop is on;

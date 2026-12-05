@@ -130,7 +130,15 @@ protected:
     PairingError lastPairingError_ = PAIRING_ERROR_NONE;
     std::map<NodeAddr, uint8_t> discoveredVersions_;
     struct HeartbeatState { uint8_t value = 0; unsigned long changedMS = 0; bool valid = false; };
-    std::map<NodeAddr, HeartbeatState> heartbeats_;
+    std::map<NodeAddr, HeartbeatState> heartbeats_, secondaryHeartbeats_; // primary and secondary packets apart
+    //! Takeover (see Protocol::activeTransmitter()): since when an inactive transmitter holds a button, in its
+    //! primary and its secondary packets. True once it has been held for the takeover hold time.
+    std::map<NodeAddr, unsigned long> holdStartPrimary_, holdStartSecondary_;
+    bool takeoverHeld(const NodeAddr& addr, const MControlPacket& c);
+    //! After a takeover: the new transmitter's packets don't reach the inputs while buttons are still held.
+    bool releasePendingPrimary_ = false, releasePendingSecondary_ = false;
+    //! True if the packet's heartbeat counter hasn't changed for longer than the comm timeout (see S5).
+    bool heartbeatStalled(std::map<NodeAddr, HeartbeatState>& states, const NodeAddr& addr, const MControlPacket& c);
     //! How long pairWith() waits for the pairing reply, in seconds.
     virtual float pairingReplyTimeout() { return 0.5f; }
 

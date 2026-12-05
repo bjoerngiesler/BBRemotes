@@ -109,14 +109,26 @@ float Receiver::failsafeValue(InputID input) const {
     return neutralValue(input);
 }
 
+void Receiver::failsafeInput(InputID input) {
+    Input& inp = inputs_[input];
+    inp.armed = false;
+    if(inp.failsafeMode == FAILSAFE_HOLD) return;
+    if(inp.failsafeMode == FAILSAFE_NEUTRAL && !hasMixForInput(input)) return; // never set by the library
+    inp.callback(failsafeValue(input));
+}
+
 void Receiver::applyFailsafe() {
+    for(InputID i=0; i<inputs_.size(); i++) failsafeInput(i);
+}
+
+static bool isSecondaryAxis(AxisID a) { return a != AXIS_INVALID && a >= SECONDARY_ADD; }
+
+void Receiver::applyFailsafeSecondary() {
     for(InputID i=0; i<inputs_.size(); i++) {
-        Input& inp = inputs_[i];
-        if(inp.failsafeMode == FAILSAFE_HOLD) continue;
-        if(inp.failsafeMode == FAILSAFE_NEUTRAL && !hasMixForInput(i)) continue; // never set by the library
-        inp.callback(failsafeValue(i));
+        if(!hasMixForInput(i)) continue;
+        const AxisMix& mix = mixForInput(i);
+        if(isSecondaryAxis(mix.axis1) || isSecondaryAxis(mix.axis2)) failsafeInput(i);
     }
-    disarm();
 }
 
 void Receiver::disarm() {
@@ -136,7 +148,14 @@ bool Receiver::deliver(InputID input, float value) {
 }
 
 bool Receiver::setMix(InputID input, const AxisMix& mix) {
+    bool changed = !hasMixForInput(input) || !(mixForInput(input) == mix);
     if(!MixManager::setMix(input, mix)) return false;
+    // An armed drive input whose mix changes: stop it and wait for neutral with the new mix. (The new mix could
+    // put it on an axis that is deflected right now, or turn it around.)
+    if(changed && input < inputs_.size() && inputs_[input].requiresNeutralToArm && inputs_[input].armed) {
+        failsafeInput(input);
+        bb::rmt::printf("Input \"%s\": mix changed, disarmed until neutral\n", inputs_[input].name.c_str());
+    }
     // A drive input whose mix isn't 0 at rest moves the droid with the sticks centered -- and keeps it moving
     // after a link loss, since the failsafe value is the mix's rest value. Accepted (the remote asked for it), but
     // loudly. Remotes and Monaco Deck ask before they send such a mix.

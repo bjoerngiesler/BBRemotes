@@ -89,8 +89,8 @@ check: monaco_rx monaco_tx
 	echo "failsafe check PASSED"
 	@rm -f monaco_rx_FsRx_udp_state.bin
 	@# E-stop: the transmitter sets it while driving; the receiver latches, vel goes to 0 and stays there
-	@rm -f monaco_rx_EsRx_udp_state.bin; BBR_UDP_PORT=7737 ./monaco_rx EsRx 6 > $(BUILD)/rxe.log 2>&1 & rxpid=$$!; \
-	BBR_UDP_PORT=7738 BBR_ESTOP=1 ./monaco_tx EsRx 4 > $(BUILD)/txe.log 2>&1; wait $$rxpid; \
+	@rm -f monaco_rx_EsRx_udp_state.bin; BBR_UDP_PORT=7737 ./monaco_rx EsRx 8 > $(BUILD)/rxe.log 2>&1 & rxpid=$$!; \
+	BBR_UDP_PORT=7738 BBR_ESTOP=1 ./monaco_tx EsRx 6 > $(BUILD)/txe.log 2>&1; wait $$rxpid; \
 	grep -hE "E-stop|E-STOP" $(BUILD)/txe.log $(BUILD)/rxe.log; \
 	if ! grep -q "RX E-stop: vel=0.000" $(BUILD)/rxe.log; then echo "estop check FAILED: no E-stop, or inputs not at failsafe"; exit 1; fi; \
 	if ! grep -q "still latched at the end, max |vel| after it 0.00" $(BUILD)/rxe.log; then echo "estop check FAILED: not latched, or vel moved"; exit 1; fi; \

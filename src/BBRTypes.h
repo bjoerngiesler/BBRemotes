@@ -161,6 +161,9 @@ public:
     AxisMix(AxisID ax1, Interpolator ip1 = INTERP_LIN_CENTERED, 
             AxisID ax2=AXIS_INVALID, Interpolator ip2 = INTERP_ZERO, 
             MixType mix=MIX_NONE);
+    bool operator==(const AxisMix& m) const {
+        return interp1 == m.interp1 && interp2 == m.interp2 && axis1 == m.axis1 && axis2 == m.axis2 && mixType == m.mixType;
+    }
     //! Returns true if the mix uses at least one axis.
     bool isValid() const;
     //! The mix's output with all axes at rest (defaultAxisRestValue()): sticks centered, buttons released.
@@ -347,6 +350,7 @@ struct Telemetry {
     float batteryVoltage;                // Unit: volts
     float posX, posY;                    // Unit: meters -- leave 0 if not applicable
     bool estopLatched;                   // the droid's E-stop is latched (the library fills this in when sending)
+    bool activeTransmitter;              // the receiving node is the droid's active transmitter (filled in when sending)
 };
 
 /**

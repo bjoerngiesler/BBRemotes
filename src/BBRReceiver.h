@@ -90,7 +90,9 @@ public:
     //! The value the input gets on a timeout (its fixed failsafe value or neutral). Undefined for hold inputs.
     float failsafeValue(InputID input) const;
 
-    //! Sets the mix; warns if it's a drive input's mix that isn't 0 at rest (see mixMovesAtRest()).
+    //! Sets the mix; warns if it's a drive input's mix that isn't 0 at rest (see mixMovesAtRest()). If the mix of
+    //! an armed input that requires arming changes, the input goes to its failsafe value and must see neutral
+    //! with the new mix before it follows again (a new mix could map it to an axis that is deflected right now).
     virtual bool setMix(InputID input, const AxisMix& mix) override;
 
     /**
@@ -108,6 +110,9 @@ public:
 
     //! Called by the protocol on a comm timeout: sets all inputs to their failsafe values and disarms them.
     virtual void applyFailsafe();
+    //! Called by the protocol when secondary control packets stop while primary ones keep coming: the same for
+    //! the inputs whose mix uses a secondary axis (SECONDARY_ADD and up) only.
+    virtual void applyFailsafeSecondary();
     //! Disarms all inputs that require neutral to arm (called on a timeout and when a transmitter was paired).
     virtual void disarm();
 
@@ -138,6 +143,8 @@ protected:
     //! Feeds a freshly computed value to an input, honouring arming: returns false (and doesn't call the input)
     //! while the input is disarmed and the value isn't neutral. Arms the input once it is.
     bool deliver(InputID input, float value);
+    //! One input to its failsafe value (unless hold, or neutral without a mix) and disarmed.
+    void failsafeInput(InputID input);
 
     float armingDeadband_ = 0.05f;
     bool estopLatched_ = false, remoteEstopReset_ = false;

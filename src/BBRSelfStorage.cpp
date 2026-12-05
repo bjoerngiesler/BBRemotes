@@ -29,6 +29,26 @@ void bb::rmt::useNVSStorage(Protocol& protocol, const char* key) {
             return ok;
         });
 }
+
+void bb::rmt::useNVSStorage(ParameterRegistry& registry, const char* nameSpace) {
+    std::string ns = nameSpace;
+    registry.setStorageFunctions(
+        [ns](const std::string& key, void* data, size_t maxSize) {
+            Preferences prefs;
+            if(!prefs.begin(ns.c_str(), true)) return -1;   // nothing stored yet
+            size_t len = prefs.getBytesLength(key.c_str());
+            int n = (len == 0 || len > maxSize) ? -1 : int(prefs.getBytes(key.c_str(), data, len));
+            prefs.end();
+            return n;
+        },
+        [ns](const std::string& key, const void* data, size_t size) {
+            Preferences prefs;
+            if(!prefs.begin(ns.c_str(), false)) return false;
+            bool ok = prefs.putBytes(key.c_str(), data, size) == size;
+            prefs.end();
+            return ok;
+        });
+}
 #endif
 
 #if defined(BBR_HOST)

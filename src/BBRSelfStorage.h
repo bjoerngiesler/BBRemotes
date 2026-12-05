@@ -26,6 +26,16 @@ namespace rmt {
 #if defined(ESP32)
 //! Stores the state in the ESP32's NVS (Preferences namespace "bbremotes") under the given key (max. 15 chars).
 void useNVSStorage(Protocol& protocol, const char* key = "self");
+/**
+ * Stores a parameter registry's values in the ESP32's NVS, one entry per group, in the given Preferences
+ * namespace (max. 15 chars). Then register the parameters and call `registry.load()`. The registry saves when a
+ * remote asks it to (SAVE_PARAMS), or when the app calls `save()`:
+ *
+ *     bb::rmt::useNVSStorage(bb::rmt::ParameterRegistry::global());
+ *     // ... group("Drive").add("maxSpeed", maxSpeed).range(0, 90) ...
+ *     bb::rmt::ParameterRegistry::global().load();
+ */
+void useNVSStorage(ParameterRegistry& registry, const char* nameSpace = "bbrparams");
 #endif
 
 #if defined(BBR_HOST)

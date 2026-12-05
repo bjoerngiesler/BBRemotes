@@ -141,28 +141,62 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 			}
 			return false;
 		}
-		if(packet.payload.control.primary) {
-			// Transmitter heartbeat: a radio that keeps sending while the transmitter's control loop is stuck
-			// counts as a lost link. The packets aren't used then, and the comm timeout fires as usual.
+		{
 			const MControlPacket& c = packet.payload.control;
-			if(c.heartbeatActive) {
-				HeartbeatState& hb = heartbeats_[addr];
+			bool primary = c.primary;
+			// Transmitter heartbeat: a radio that keeps sending while the transmitter's control loop is stuck
+			// counts as a lost link. The packets aren't used then, and the timeout fires as usual.
+			bool stalled = heartbeatStalled(primary ? heartbeats_ : secondaryHeartbeats_, addr, c);
+
+			// One transmitter drives at a time: the first one heard, until another takes over by holding a button.
+			if(!hasActiveTx_) {
+				activeTx_ = addr;
+				hasActiveTx_ = true;
+				printf("Active transmitter: %s\n", addr.toString().c_str());
+			}
+			if(addr != activeTx_) {
+				if(c.estop) receiver_->triggerEstop(); // anyone's E-stop counts
+				if(!stalled && takeoverHeld(addr, c)) {
+					printf("Transmitter %s takes over from %s\n", addr.toString().c_str(), activeTx_.toString().c_str());
+					activeTx_ = addr;
+					receiver_->applyFailsafe();
+					releasePendingPrimary_ = releasePendingSecondary_ = true;
+				}
+				return true; // not for the inputs
+			}
+
+			if(stalled) {
+				static unsigned long lastWarning = 0;
 				unsigned long now = millis();
-				if(!hb.valid || c.heartbeat != hb.value) { hb.value = c.heartbeat; hb.changedMS = now; hb.valid = true; }
-				else if(commTimeoutSeconds_ > 0 && WRAPPEDDIFF(now, hb.changedMS, ULONG_MAX) > (unsigned long)(commTimeoutSeconds_ * 1000)) {
-					static unsigned long lastWarning = 0;
-					if(lastWarning == 0 || WRAPPEDDIFF(now, lastWarning, ULONG_MAX) > 5000) {
-						lastWarning = now | 1;
-						printf("Transmitter %s still sends, but its control loop has stopped: ignoring it\n", addr.toString().c_str());
-					}
+				if(lastWarning == 0 || WRAPPEDDIFF(now, lastWarning, ULONG_MAX) > 5000) {
+					lastWarning = now | 1;
+					printf("Transmitter %s still sends, but its control loop has stopped: ignoring its %s packets\n",
+					       addr.toString().c_str(), primary ? "primary" : "secondary");
+				}
+				// Lost since the counter stopped, not a timeout from now: step() acts on it right away
+				if(primary) lastCommHappenedMS_ = heartbeats_[addr].changedMS;
+				else lastSecondaryMS_ = secondaryHeartbeats_[addr].changedMS;
+				if(primary) {
 					if(c.estop) receiver_->triggerEstop(); // an E-stop still counts
 					return true;
 				}
+			} else if(primary) {
+				commHappened();
+			} else {
+				secondaryCommHappened();
 			}
-			commHappened();
+			// Secondary packets (the right remote of a pair) feed the inputs only while the primary link is up:
+			// otherwise a drive input on the right remote would re-arm and drive with no timeout watching it. The
+			// E-stop bit and the raw data callback (a left remote forwarding its right half) still work.
+			bool deliverInputs = primary || (!stalled && controlLinkUp());
+			// After a takeover the button that was held to take over mustn't fire whatever it is mapped to
+			bool& releasePending = primary ? releasePendingPrimary_ : releasePendingSecondary_;
+			if(releasePending) {
+				if(c.anyButtonPressed()) deliverInputs = false;
+				else releasePending = false;
+			}
+			return ((MReceiver*)receiver_)->incomingControlPacket(addr, packet.source, packet.seqnum, c, deliverInputs);
 		}
-
-		return ((MReceiver*)receiver_)->incomingControlPacket(addr, packet.source, packet.seqnum, packet.payload.control);
 		break;
 
 	case MPacket::PACKET_TYPE_STATE:
@@ -201,6 +235,26 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 	}
 
     return true;
+}
+
+bool MProtocol::takeoverHeld(const NodeAddr& addr, const MControlPacket& c) {
+	std::map<NodeAddr, unsigned long>& holds = c.primary ? holdStartPrimary_ : holdStartSecondary_;
+	if(c.estop || !c.anyButtonPressed()) { holds.erase(addr); return false; } // an E-stop combo isn't a takeover
+	unsigned long now = millis();
+	auto it = holds.find(addr);
+	if(it == holds.end()) { holds[addr] = now; return false; }
+	if(WRAPPEDDIFF(now, it->second, ULONG_MAX) < takeoverHoldMS_) return false;
+	holdStartPrimary_.erase(addr);
+	holdStartSecondary_.erase(addr);
+	return true;
+}
+
+bool MProtocol::heartbeatStalled(std::map<NodeAddr, HeartbeatState>& states, const NodeAddr& addr, const MControlPacket& c) {
+	if(!c.heartbeatActive) return false;
+	HeartbeatState& hb = states[addr];
+	unsigned long now = millis();
+	if(!hb.valid || c.heartbeat != hb.value) { hb.value = c.heartbeat; hb.changedMS = now; hb.valid = true; return false; }
+	return commTimeoutSeconds_ > 0 && WRAPPEDDIFF(now, hb.changedMS, ULONG_MAX) > (unsigned long)(commTimeoutSeconds_ * 1000);
 }
 
 bool MProtocol::incomingConfigPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, MConfigPacket& packet) {
@@ -933,6 +987,7 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 	telem.overallStatus = s.droidStatus;
 	telem.driveMode = s.driveMode;
 	telem.estopLatched = s.estopLatched;
+	telem.activeTransmitter = s.activeTransmitter;
 
 	telem.speed = float(s.speed)/1000.0f;
 	// pitch and roll in (-180, 180] (so a slight lean back is -0.4, not 359.6), heading in [0, 360)
@@ -1309,6 +1364,7 @@ bool MProtocol::sendTelemetry(const NodeAddr& configuratorAddr, const Telemetry&
 	s.droidStatus = telem.overallStatus;
 	s.driveMode = telem.driveMode;
 	s.estopLatched = telem.estopLatched || (receiver_ != nullptr && receiver_->estopLatched());
+	s.activeTransmitter = hasActiveTx_ && activeTx_ == configuratorAddr;
 
 	s.speed = int16_t(clampRound(telem.speed*1000.0f, -2048, 2047));      // 12 bit signed, mm/s
 	s.pitch = encodeAngle10(telem.imuPitch);

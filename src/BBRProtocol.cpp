@@ -309,6 +309,10 @@ bool Protocol::removePairedNodeRoles(const NodeAddr& addr, bool clearTransmitter
                        (clearConfigurator && it->isConfigurator);
         if(!changes) return true; // e.g. a repeated unpair info -- nothing to do, no callback
         if(clearTransmitter) it->isTransmitter = false;
+        if(hasActiveTx_ && activeTx_ == addr && (clearTransmitter || removeAll)) {
+            hasActiveTx_ = false; // the next transmitter heard becomes active
+            printf("Active transmitter %s unpaired\n", addr.toString().c_str());
+        }
         if(clearReceiver) it->isReceiver = false;
         if(clearConfigurator) it->isConfigurator = false;
         if(removeAll || (!it->isTransmitter && !it->isReceiver && !it->isConfigurator)) {
@@ -366,6 +370,21 @@ bool Protocol::step() {
         }
     } else {
         commTimeoutWDCalled_ = false;
+    }
+
+    // The secondary (right) remote went silent while the primary keeps sending: its inputs to failsafe. (While the
+    // primary is down, all inputs are at failsafe anyway and secondary packets don't reach them.)
+    if(secondarySeen_ && receiver_ != nullptr) {
+        float secondsSinceSecondary = float(WRAPPEDDIFF(millis(), lastSecondaryMS_, ULONG_MAX)) / 1000.0f;
+        if(secondsSinceSecondary > commTimeoutSeconds_) {
+            if(!secondaryTimeoutHandled_) {
+                receiver_->applyFailsafeSecondary();
+                bb::rmt::printf("No secondary control packets for %.2f s: its inputs to failsafe\n", secondsSinceSecondary);
+                secondaryTimeoutHandled_ = true;
+            }
+        } else {
+            secondaryTimeoutHandled_ = false;
+        }
     }
 
     if(storageDirty_ && WRAPPEDDIFF(millis(), storageDirtyMS_, ULONG_MAX) >= SAVE_DELAY_MS) saveNow();
@@ -602,6 +621,17 @@ void Protocol::setCommTimeoutWatchdog(float seconds, std::function<void(Protocol
 
 void Protocol::commHappened() {
     lastCommHappenedMS_ = millis();
+    commEverHappened_ = true;
+}
+
+void Protocol::secondaryCommHappened() {
+    lastSecondaryMS_ = millis();
+    secondarySeen_ = true;
+}
+
+bool Protocol::controlLinkUp() const {
+    if(!commEverHappened_ || commTimeoutSeconds_ <= 0) return false;
+    return float(WRAPPEDDIFF(millis(), lastCommHappenedMS_, ULONG_MAX)) / 1000.0f <= commTimeoutSeconds_;
 }
 
 void Protocol::noteIncoming(const NodeAddr& addr) {

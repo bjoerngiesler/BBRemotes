@@ -84,6 +84,7 @@ public:
         d.addr = addr; d.name = "Peer"; d.isTransmitter = transmitter; d.isReceiver = receiver; d.isConfigurator = configurator;
         Protocol::pairWith(d);
     }
+    void removePaired(const NodeAddr& addr) { removePairedNodeRoles(addr, true, true, true, true); }
 };
 
 void Bus::pump() {
@@ -470,6 +471,213 @@ static void testHeartbeat() {
     timeouts = 0;
     for(int i = 0; i < 10; i++) { p.incomingPacket(remote, controlPacket(0.5f, 0)); p.step(); delay(20); }
     CHECK(timeouts == 0);
+}
+
+// The secondary (right) remote: its packets feed the inputs only while the primary link is up, and its inputs go
+// to failsafe when it goes silent (or its control loop stops) while the primary keeps sending
+static void testSecondary() {
+    TestProtocol p;
+    p.init("Droid");
+    Receiver* rx = p.createReceiver();
+    static float speed = 0, dome = 0, nod = 0;
+    static int timeouts = 0, rawPackets = 0;
+    InputID speedI = rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);
+    InputID domeI = rx->addInput(INPUT_NAME_DOME_RATE, dome, AxisID(AXIS_JOY_H + SECONDARY_ADD));  // drive input on the right remote
+    rx->addInput("Nod", nod, AxisID(AXIS_JOY_V + SECONDARY_ADD));                                // not a drive input
+    rx->setDataReceivedCallback([](const NodeAddr&, uint8_t, const void*, uint8_t) { rawPackets++; });
+    p.setCommTimeoutWatchdog(0.1f, [](Protocol*, float) { timeouts++; });
+    NodeAddr remote = addr(12);
+    p.addPaired(remote, true, false, false);
+    auto sec = [](float v, float h) { return controlPacket(v, h, false, false); };
+
+    // No primary yet: secondary packets don't reach the inputs
+    p.incomingPacket(remote, sec(0.5f, 0));
+    CHECK_NEAR(nod, 0);
+    CHECK(rawPackets == 1);                                 // but the raw callback sees them (forwarding)
+
+    // Primary up: both remotes drive (the drive input after neutral)
+    p.incomingPacket(remote, controlPacket(0, 0));
+    p.incomingPacket(remote, sec(0, 0));
+    CHECK(rx->isArmed(domeI));
+    p.incomingPacket(remote, controlPacket(0.3f, 0));
+    p.incomingPacket(remote, sec(0.5f, 0.6f));
+    CHECK_NEAR(speed, 0.3f);
+    CHECK_NEAR(dome, 0.6f);
+    CHECK_NEAR(nod, 0.5f);
+
+    // The right remote goes silent, the left keeps sending: only the right remote's inputs go to failsafe
+    for(int i = 0; i < 8; i++) { p.incomingPacket(remote, controlPacket(0.3f, 0)); p.step(); delay(20); }
+    CHECK_NEAR(dome, 0);
+    CHECK_NEAR(nod, 0);
+    CHECK(!rx->isArmed(domeI));
+    CHECK_NEAR(speed, 0.3f);
+    CHECK(rx->isArmed(speedI));
+    CHECK(timeouts == 0);                                   // not a lost link: the user's callback isn't called
+
+    // It comes back with the stick deflected: the drive input waits for neutral
+    p.incomingPacket(remote, sec(0.5f, 0.6f));
+    CHECK_NEAR(nod, 0.5f);
+    CHECK_NEAR(dome, 0);
+    p.incomingPacket(remote, sec(0.5f, 0));
+    p.incomingPacket(remote, sec(0.5f, 0.6f));
+    CHECK_NEAR(dome, 0.6f);
+
+    // Its control loop stops while its radio keeps sending: the same as silent
+    auto secHb = [](float v, float h, uint8_t counter) {
+        MPacket c = controlPacket(v, h, false, false);
+        c.payload.control.heartbeatActive = true;
+        c.payload.control.heartbeat = counter;
+        return c;
+    };
+    p.incomingPacket(remote, secHb(0.5f, 0.6f, 1));
+    for(int i = 0; i < 8; i++) {
+        p.incomingPacket(remote, controlPacket(0.3f, 0));
+        p.incomingPacket(remote, secHb(0.5f, 0.6f, 1));
+        p.step(); delay(20);
+    }
+    CHECK_NEAR(dome, 0);
+    CHECK_NEAR(nod, 0);
+    CHECK(timeouts == 0);
+    p.incomingPacket(remote, secHb(0, 0, 2));               // the counter moves again
+    p.incomingPacket(remote, secHb(0.5f, 0.6f, 3));
+    CHECK_NEAR(dome, 0.6f);
+
+    // The left remote is lost while the right keeps sending: everything to failsafe, and the right remote can't
+    // re-arm and drive on its own
+    int rawBefore = rawPackets;
+    for(int i = 0; i < 8; i++) { p.incomingPacket(remote, sec(0.5f, 0.6f)); p.step(); delay(20); }
+    CHECK(timeouts == 1);
+    CHECK_NEAR(speed, 0);
+    CHECK_NEAR(dome, 0);
+    CHECK_NEAR(nod, 0);
+    p.incomingPacket(remote, sec(0, 0));                    // centered: would arm, if it got through
+    p.incomingPacket(remote, sec(0.5f, 0.6f));
+    CHECK_NEAR(dome, 0);
+    CHECK_NEAR(nod, 0);
+    CHECK(rawPackets > rawBefore);                          // still seen raw (a left remote keeps forwarding)
+
+    // An E-stop from the right remote still counts
+    MPacket e = sec(0, 0);
+    e.payload.control.estop = true;
+    p.incomingPacket(remote, e);
+    CHECK(rx->estopLatched());
+}
+
+// A changed mix for an armed drive input: failsafe value, and neutral with the new mix before it follows again
+static void testMixChange() {
+    TestProtocol p;
+    p.init("Droid");
+    Receiver* rx = p.createReceiver();
+    static float speed = 0, custom = 0;
+    InputID speedI = rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);
+    InputID customI = rx->addInput("Custom", custom, AXIS_JOY_V);
+    p.setCommTimeoutWatchdog(1.0f, [](Protocol*, float) {});
+    NodeAddr remote = addr(13);
+    p.addPaired(remote, true, false, false);
+    p.incomingPacket(remote, controlPacket(0, 0));
+    p.incomingPacket(remote, controlPacket(0.6f, 0.5f));
+    CHECK_NEAR(speed, 0.6f);
+
+    rx->setMix(speedI, AxisMix(AXIS_JOY_V));                // the same mix again: nothing happens
+    CHECK(rx->isArmed(speedI));
+    CHECK_NEAR(speed, 0.6f);
+
+    rx->setMix(speedI, AxisMix(AXIS_JOY_H));                // onto the horizontal axis, deflected right now
+    CHECK(!rx->isArmed(speedI));
+    CHECK_NEAR(speed, 0);
+    p.incomingPacket(remote, controlPacket(0.6f, 0.5f));
+    CHECK_NEAR(speed, 0);
+    p.incomingPacket(remote, controlPacket(0.6f, 0));       // neutral with the new mix: arms
+    p.incomingPacket(remote, controlPacket(0, 0.4f));
+    CHECK_NEAR(speed, 0.4f);
+
+    rx->setMix(customI, AxisMix(AXIS_JOY_H));               // inputs that don't require arming just switch
+    CHECK(rx->isArmed(customI));
+    p.incomingPacket(remote, controlPacket(0, 0.4f));
+    CHECK_NEAR(custom, 0.4f);
+}
+
+// Several paired transmitters: one drives at a time; another takes over by holding any button
+static void testActiveTransmitter() {
+    TestProtocol p;
+    p.init("Droid");
+    Receiver* rx = p.createReceiver();
+    static float speed = 0, sound = 0;
+    static int timeouts = 0;
+    rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);
+    rx->addInput("Sound", sound, {AXIS_BTN1, INTERP_LIN_POSITIVE});
+    p.setCommTimeoutWatchdog(0.1f, [](Protocol*, float) { timeouts++; });
+    p.setTakeoverHoldTime(0.2f);
+    NodeAddr a = addr(20), b = addr(21);
+    p.addPaired(a, true, false, true);
+    p.addPaired(b, true, false, true);
+    CHECK(!p.hasActiveTransmitter());
+
+    // The first one heard is active; the other one's packets don't reach the inputs
+    p.incomingPacket(a, controlPacket(0, 0));
+    CHECK(p.hasActiveTransmitter() && p.activeTransmitter() == a);
+    p.incomingPacket(a, controlPacket(0.5f, 0));
+    p.incomingPacket(b, controlPacket(0.9f, 0));
+    CHECK_NEAR(speed, 0.5f);
+
+    // Each one learns from the telemetry whether it is the active one
+    p.sent.clear();
+    Telemetry t = {};
+    p.sendTelemetry(t);
+    int toA = 0, toB = 0;
+    for(auto& s: p.sent) {
+        if(s.addr == a) { toA++; CHECK(s.packet.payload.state.activeTransmitter); }
+        if(s.addr == b) { toB++; CHECK(!s.packet.payload.state.activeTransmitter); }
+    }
+    CHECK(toA == 1 && toB == 1);
+
+    // The active one is lost: the other one keeps sending, but that doesn't count -- timeout, and A stays active
+    for(int i = 0; i < 8; i++) { p.incomingPacket(b, controlPacket(0, 0)); p.step(); delay(20); }
+    CHECK(timeouts == 1);
+    CHECK_NEAR(speed, 0);
+    CHECK(p.activeTransmitter() == a);
+
+    // A short press doesn't take over; releasing restarts the hold
+    p.incomingPacket(b, controlPacket(0, 0, true));
+    delay(120);
+    p.incomingPacket(b, controlPacket(0, 0, false));
+    p.incomingPacket(b, controlPacket(0, 0, true));
+    delay(120);
+    p.incomingPacket(b, controlPacket(0, 0, true));
+    CHECK(p.activeTransmitter() == a);
+    // Held long enough: B takes over
+    delay(120);
+    p.incomingPacket(b, controlPacket(0, 0, true));
+    CHECK(p.activeTransmitter() == b);
+    CHECK_NEAR(speed, 0);
+    // The button that was held doesn't fire its input; once released, B drives (drive inputs after neutral)
+    p.incomingPacket(b, controlPacket(0, 0, true));
+    CHECK_NEAR(sound, 0);
+    p.incomingPacket(b, controlPacket(0, 0, false));
+    p.incomingPacket(b, controlPacket(0.4f, 0));
+    CHECK_NEAR(speed, 0.4f);
+    p.incomingPacket(b, controlPacket(0.4f, 0, true));
+    CHECK_NEAR(sound, 1);
+    p.incomingPacket(b, controlPacket(0.4f, 0, false));
+
+    // A comes back: ignored now
+    p.incomingPacket(a, controlPacket(0.7f, 0));
+    CHECK_NEAR(speed, 0.4f);
+
+    // Holding the E-stop combo isn't a takeover, but the E-stop of an inactive transmitter counts
+    MPacket e = controlPacket(0, 0, true);
+    e.payload.control.estop = true;
+    for(int i = 0; i < 4; i++) { p.incomingPacket(a, e); delay(80); }
+    CHECK(p.activeTransmitter() == b);
+    CHECK(rx->estopLatched());
+    CHECK_NEAR(speed, 0);
+    rx->resetEstop();
+
+    // Unpairing the active transmitter: the next one heard becomes active
+    p.removePaired(b);
+    CHECK(!p.hasActiveTransmitter());
+    p.incomingPacket(a, controlPacket(0, 0));
+    CHECK(p.activeTransmitter() == a);
 }
 
 // V1: nodes with different protocol versions don't pair
@@ -864,6 +1072,9 @@ int main(int argc, char** argv) {
     testMovesAtRestMix();
     testEstop();
     testHeartbeat();
+    testSecondary();
+    testMixChange();
+    testActiveTransmitter();
     testProtocolVersion();
     testBuilderId();
     testLinkStats();

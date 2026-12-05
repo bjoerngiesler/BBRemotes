@@ -189,6 +189,9 @@ struct BBR_PACKED MControlPacket {
 		}
 	}
 
+	//! True if any of the buttons (the 1-bit axes 11..18) is pressed.
+	bool anyButtonPressed() const { return (axis11 | axis12 | axis13 | axis14 | axis15 | axis16 | axis17 | axis18) != 0; }
+
 	float getAxis(uint8_t num, Unit unit = UNIT_UNITY_CENTERED) const {
 		float multiplier = 0;
 		if(num < 5) multiplier = (1<<BITDEPTH1)-1;
@@ -254,7 +257,8 @@ struct BBR_PACKED MStatePacket {
 	// byte 2
 	Telemetry::DriveMode driveMode     : 3; // bit 8..10
 	bool estopLatched       : 1; // bit 11: the droid's E-stop is latched (since protocol version 1)
-	uint8_t reserved1       : 4; // bit 12..15
+	bool activeTransmitter  : 1; // bit 12: the node this packet goes to is the droid's active transmitter (version 1)
+	uint8_t reserved1       : 3; // bit 13..15
 
 	// byte 3
 	int16_t speed           : 12; // bit 16..27, unit mm/s, range -2048..2047 (about +/-7.4 km/h)

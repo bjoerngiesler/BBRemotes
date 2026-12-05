@@ -199,6 +199,15 @@ void loop() {
 Pair it from a Monaco remote or from Monaco Deck, and drive. The full example is in
 [`examples/MCSReceiver`](examples/MCSReceiver).
 
+Parameters that a remote can read and tune, stored on the droid when the remote saves them:
+
+```cpp
+float maxSpeed = 1.0;
+useNVSStorage(ParameterRegistry::global());
+ParameterRegistry::global().group("Drive").add("maxSpeed", maxSpeed).range(0, 2).help("Speed at full stick, m/s");
+ParameterRegistry::global().load();
+```
+
 The comm timeout watchdog is required: a receiver without one refuses to operate. When it fires, the library
 has already set `speed` and `turn` to 0, and they stay there until the remote's stick was centered; the callback
 brings the droid to a controlled stop (see [doc/Safety.md](doc/Safety.md)). Choose the timeout as a

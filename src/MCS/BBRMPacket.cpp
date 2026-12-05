@@ -182,9 +182,9 @@ bool bb::rmt::wireFormatOK() {
     MStatePacket& s = ps.payload.state;
     s.battStatus = Telemetry::STATUS_OK; s.driveStatus = Telemetry::STATUS_DEGRADED;
     s.servoStatus = Telemetry::STATUS_ERROR; s.droidStatus = Telemetry::STATUS_NA;
-    s.driveMode = Telemetry::DRIVE_VEL; s.estopLatched = true;
+    s.driveMode = Telemetry::DRIVE_VEL; s.estopLatched = true; s.activeTransmitter = true;
     s.speed = -1250; s.pitch = 28; s.roll = 967; s.heading = 256; s.battCurrent = 25; s.battVoltage = 96;
-    static const uint8_t es[] = {0xe4, 0x09, 0x1e, 0xcb, 0xc1, 0xf1, 0x00, 0x65, 0x60};
+    static const uint8_t es[] = {0xe4, 0x19, 0x1e, 0xcb, 0xc1, 0xf1, 0x00, 0x65, 0x60};
     check("state", &s, es, sizeof(es));
 
     MPacket pp;
