@@ -430,6 +430,7 @@ bool MBLEProtocol::handleEvent(const MBLEEvent& e, NodeAddr& addr, MPacket& pack
 }
 
 bool MBLEProtocol::step() {
+    if(failsafeMissing()) return false;
     if(initialized_) backend_->poll();
     std::deque<MBLEEvent> events = takeEvents();
     unsigned int dropped;

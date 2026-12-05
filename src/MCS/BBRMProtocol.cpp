@@ -731,7 +731,8 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 			return false;
 		}
 
-		// FIXME filter for builder ID
+		// Keeps other builders' nodes out of the discovery list (not a security feature). 0 means "any".
+		if(!builderIdMatches(packet.pairingPayload.discovery.builderId)) return true;
 
 		printf("Replying to %s (\"%s\") with broadcast pairing packet\n", 
 			          addr.toString().c_str(), std::string(packet.pairingPayload.discovery.name).c_str());
@@ -758,6 +759,7 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 	}
 
 	if(packet.type == MPairingPacket::PAIRING_DISCOVERY_REPLY) {
+		if(!builderIdMatches(packet.pairingPayload.discovery.builderId)) return true; // also for older repliers
 		for(auto& n: discoveredNodes_) {
 			if(n.addr == addr) {
 				bb::rmt::printf("Already have node %s\n", addr.toString().c_str());
@@ -1198,6 +1200,7 @@ bool MProtocol::retrieveMixes(const NodeDescription& descr) {
 
 
 bool MProtocol::step() {
+	if(failsafeMissing()) return false;
 	if(channelState_ != CHANNEL_IDLE) stepChannelChange();
 	if(sentComealive_ == false && !isForwarding()) { // a bridge isn't a node of its own
 		sendComealive();

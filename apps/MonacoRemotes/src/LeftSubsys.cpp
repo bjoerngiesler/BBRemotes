@@ -80,6 +80,8 @@ void LeftSubsys::setupCurrent(Protocol* p) {
         receiver_ = p->createReceiver();
         if(receiver_ != nullptr) {
             receiver_->setDataReceivedCallback([this](const NodeAddr& addr, uint8_t seqnum, const void* data, uint8_t len){dataReceivedCB(addr, seqnum, data, len);});
+            // Required for every receiver. When the right remote goes silent we simply stop forwarding its packets.
+            p->setCommTimeoutWatchdog(0.25, [](Protocol*, float) { bb::printf("Right remote: comm timeout\n"); });
         }
         interSetupComplete_ = true;
     }

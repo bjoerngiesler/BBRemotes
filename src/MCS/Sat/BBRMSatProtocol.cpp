@@ -54,6 +54,7 @@ bool MSatProtocol::receiveOne(NodeAddr& addr, MPacket& packet) {
 }
 
 bool MSatProtocol::step() {
+    if(failsafeMissing()) return false;
     // Note: no early return when no data is available -- MProtocol::step() must always run,
     // otherwise the comm timeout watchdog never fires when the link goes silent.
     NodeAddr addr;

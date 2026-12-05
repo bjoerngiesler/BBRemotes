@@ -84,7 +84,7 @@ void setup() {
     simbridge::formatInputs(line, sizeof(line));
     Serial.println(line);
   });
-  protocol.setCommTimeoutWatchdog(0.5, [](Protocol*, float) { Serial.printf("BBR timeout\n"); });
+  protocol.setCommTimeoutWatchdog(0.25, [](Protocol*, float) { Serial.printf("BBR timeout\n"); });
   Serial.printf("SimBridge ready -- pair your remote with \"SimBridge\".\n");
 }
 

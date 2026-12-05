@@ -184,7 +184,7 @@ void setup() {
   rx->addInput(INPUT_NAME_TURN_RATE, turn, AXIS_JOY_H);
   useNVSStorage(protocol);                                // keep pairing and mixes across restarts
   protocol.restore();
-  protocol.setCommTimeoutWatchdog(0.5, [](Protocol*, float) { speed = turn = 0; });
+  protocol.setCommTimeoutWatchdog(0.25, [](Protocol*, float) { speed = turn = 0; });  // required
 }
 
 void loop() {
@@ -194,6 +194,13 @@ void loop() {
 
 Pair it from a Monaco remote or from Monaco Deck, and drive. The full example is in
 [`examples/MCSReceiver`](examples/MCSReceiver).
+
+The comm timeout watchdog is required: a receiver without one refuses to operate. Choose the timeout as a
+trade-off between stopping distance and false alarms. At 25 control packets per second, 0.25 s is about 6 lost
+packets in a row; a 100 kg R2 at 1.5 m/s still covers 38 cm before it starts braking (75 cm at 0.5 s). Shorter
+timeouts stop sooner, but on a busy 2.4 GHz band (conventions) a short burst of interference can then stop the
+droid for no reason. Heavy or fast droids should stay at 0.25 s or below; a small droid on a crowded floor can
+afford more.
 
 ## Repository
 
@@ -220,6 +227,19 @@ new droids are very welcome as pull requests, under the same license.
 
 BBRemotes is a hobby project of the Bavarian R2 Builders and under active development; the protocol can still
 change between versions. Droids running with it today: **R2-D2, BB-8, D-O and MSE-6**, plus the simulator.
+
+| Part | Status |
+|------|--------|
+| Library API (protocol, transmitter, receiver, mixes, parameters, telemetry) | Stable |
+| Monaco protocol over ESP-NOW, XBee and UDP | Stable |
+| Satellite (SatBridge, remote in bridge mode) | Stable |
+| Monaco Remotes firmware, Monaco Deck | Stable |
+| Monaco protocol over Bluetooth LE | Experimental |
+| Sphero and Droid Depot | Experimental: reverse-engineered, a vendor firmware update can break them |
+| Simulator | Experimental |
+| Windows | Planned |
+
+Stable parts change only with a new major version; experimental parts can change in any release.
 
 Questions, bug reports, or a droid of your own to connect? Join us on
 **[Discord](https://discord.gg/wEAYUV2dQq)**.

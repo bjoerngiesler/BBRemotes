@@ -66,9 +66,9 @@ void setup() {
   // Tell the receiver to call dataFinishedCB() whenever a packet was handled
   rx->setDataFinishedCallback(dataFinishedCB);
 
-  // Tell the receiver to call timeoutCB() whenever no data is received for a certain time
-    //! Register a watchdog to be called if communication has timed out.
-   protocol.setCommTimeoutWatchdog(.5, timeoutCB);
+  // Tell the receiver to call timeoutCB() whenever no data is received for a certain time. Required: a receiver
+  // without it refuses to operate. 0.25 s is about 6 lost packets at 25 Hz; see the README for the trade-off.
+  protocol.setCommTimeoutWatchdog(.25, timeoutCB);
 }
 
 void loop() {

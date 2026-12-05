@@ -264,7 +264,11 @@ public:
     void setTelemetryFrameCallback(std::function<void(const NodeAddr&, const TelemetryFrame&)> cb) { telemFrameCB_ = cb; }
     /** @} */
 
-    //! Register a watchdog to be called if communication has timed out.
+    /**
+     * Register a watchdog to be called if communication has timed out (no primary control packet for `seconds`).
+     * Required for every protocol that has a receiver (createReceiver()): without one, or with `seconds` <= 0,
+     * step() prints an error and refuses to operate (no packet processing, no transmitting, no storage).
+     */
     virtual void setCommTimeoutWatchdog(float seconds, std::function<void(Protocol*,float)> commTimeoutWD);
 
     //! Register a callback this protocol will call as it's being destroyed.
@@ -344,7 +348,14 @@ public:
     //! Return the current packet sequence number.
     virtual uint8_t seqnum() { return seqnum_; }
 
+    /**
+     * Builder ID (0 = none, the default). Discovery ignores nodes whose builder ID is set and differs from ours, so
+     * other builders' droids and remotes don't show up in the list. Not a security feature: it's one cleartext
+     * byte, and pairing with a known address works regardless. Nodes with ID 0 see and are seen by everyone.
+     */
     void setBuilderId(uint8_t builderId) { builderId_ = builderId; }
+    //! True if a node with this builder ID may show up in our discovery (either ID is 0, or they are equal).
+    bool builderIdMatches(uint8_t other) const { return builderId_ == 0 || other == 0 || other == builderId_; }
 	uint8_t builderId() { return builderId_; }
 	void setStationId(uint8_t stationId) { stationId_ = stationId; }
 	uint8_t stationId() { return stationId_; }
@@ -356,6 +367,9 @@ protected:
     //! False while the node only relays others' packets (e.g. a SatBridge): step() then doesn't run its transmitter.
     virtual bool transmitsOwnPackets() { return true; }
     virtual void commHappened();
+    //! True (and prints a rate-limited error) if this protocol has a receiver but no comm timeout watchdog. Every
+    //! step() calls it first and returns false without doing anything else if it's true.
+    bool failsafeMissing();
 
     std::vector<NodeDescription> discoveredNodes_;
     std::vector<NodeDescription> pairedNodes_;
@@ -388,6 +402,8 @@ protected:
     unsigned long usLastTransmit_ = 0;
 
     bool commTimeoutWDCalled_;
+    bool failsafeWarned_ = false;
+    unsigned long failsafeWarnedMS_ = 0;
 
     uint8_t builderId_ = 0, stationId_ = 0, stationDetail_ = 0;
 

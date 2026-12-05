@@ -339,7 +339,19 @@ bool Protocol::rePairWithConnected(bool receivers, bool transmitters, bool confi
 }
 
     
+bool Protocol::failsafeMissing() {
+    if(receiver_ == nullptr || (commTimeoutWD_ != nullptr && commTimeoutSeconds_ > 0)) return false;
+    unsigned long now = millis();
+    if(!failsafeWarned_ || WRAPPEDDIFF(now, failsafeWarnedMS_, ULONG_MAX) >= 1000) {
+        bb::rmt::printf("BBRemotes: no failsafe set. Call setCommTimeoutWatchdog() before step(). Refusing to operate.\n");
+        failsafeWarned_ = true;
+        failsafeWarnedMS_ = now;
+    }
+    return true;
+}
+
 bool Protocol::step() {
+    if(failsafeMissing()) return false;
     //if(protocolType() == DROIDDEPOT_BLE) ::rmt::printf("step() in %c\n", protocolType());
 
     float secondsSinceLastComm = float(WRAPPEDDIFF(millis(), lastCommHappenedMS_, ULONG_MAX)) / 1000.0f;
@@ -573,6 +585,13 @@ void bb::rmt::printProtocolDescription(const ProtocolDescription& desc) {
 }
 
 void Protocol::setCommTimeoutWatchdog(float seconds, std::function<void(Protocol*,float)> commTimeoutWD) {
+    if(seconds <= 0 || commTimeoutWD == nullptr) {
+        bb::rmt::printf("BBRemotes: setCommTimeoutWatchdog() needs a timeout > 0 and a callback. "
+                        "A receiver refuses to operate without one.\n");
+        commTimeoutWD_ = nullptr;
+        commTimeoutSeconds_ = 0;
+        return;
+    }
     commTimeoutWD_ = commTimeoutWD;
     commTimeoutSeconds_ = seconds;
 }

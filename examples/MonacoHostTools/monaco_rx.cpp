@@ -127,7 +127,7 @@ int main(int argc, char** argv) {
         if(fabsf(vel) > maxVel) maxVel = fabsf(vel);
         if(packets++ % 25 == 0) Serial.printf("RX from %s: vel=%.3f turn=%.3f (%lu packets)\n", addr.toString().c_str(), vel, turn, packets);
     });
-    protocol.setCommTimeoutWatchdog(0.5, [](Protocol*, float s) { Serial.printf("RX timeout (%.1f s without data)\n", s); });
+    protocol.setCommTimeoutWatchdog(0.25, [](Protocol*, float s) { Serial.printf("RX timeout (%.1f s without data)\n", s); });
     protocol.setUnpairingCallback([](Protocol* p, const NodeDescription& n) {
         Serial.printf("Unpaired from \"%s\"\n", std::string(n.name).c_str());
     });

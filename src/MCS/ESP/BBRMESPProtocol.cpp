@@ -132,6 +132,7 @@ void MESPProtocol::onDataReceived(const esp_now_recv_info_t *info, const uint8_t
 }
 
 bool MESPProtocol::step() {
+    if(failsafeMissing()) return false;
     enterPairingModeIfNecessary();
     cleanupTempPeers();
 

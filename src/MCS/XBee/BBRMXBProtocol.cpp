@@ -208,6 +208,7 @@ bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan,
 }
 
 bool MXBProtocol::step() {
+	if(failsafeMissing()) return false;
 	int packetsHandled = 0;
 	while(!pendingRX_.empty()) {
 		PendingPacket pp = pendingRX_.front();

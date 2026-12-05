@@ -201,6 +201,7 @@ bool MUDPProtocol::receiveOne(AddrAndPacket& ap) {
 }
 
 bool MUDPProtocol::step() {
+    if(failsafeMissing()) return false;
     if(badPackets_ != 0) {
         bb::rmt::printf("UDP: ignored %u packets with wrong size or CRC\n", badPackets_);
         badPackets_ = 0;

@@ -383,7 +383,7 @@ int main(int argc, char** argv) {
         simbridge::formatInputs(line, sizeof(line));
         wsBroadcast(line);
     });
-    protocol->setCommTimeoutWatchdog(0.5, [](Protocol*, float) { wsBroadcast("BBR timeout"); });
+    protocol->setCommTimeoutWatchdog(0.25, [](Protocol*, float) { wsBroadcast("BBR timeout"); });
     protocol->setUnpairingCallback([](Protocol* p, const NodeDescription& n) {
         Serial.printf("Unpaired from \"%s\"\n", std::string(n.name).c_str());
     });
