@@ -128,4 +128,13 @@ void LeftSubsys::nodeCameAlive(const NodeAddr& addr, const MPairingPacket& packe
     if(inter != nullptr && inter->isPaired(addr)) RemoteSubsys::inst.requestRightSync(1500);
     if(currentProto_->isPaired(addr))
         currentProto_->rePairWithConnected(packet.pairingPayload.discovery.isReceiver, packet.pairingPayload.discovery.isTransmitter, packet.pairingPayload.discovery.isConfigurator);
+    // A paired node came back with another protocol version (new firmware on one side): the library ignores it
+    // from now on, so say which side needs the update.
+    MProtocol::PairingError ve = ((MProtocol*)currentProto_)->versionError(addr);
+    if(ve == MProtocol::PAIRING_ERROR_NONE && inter != nullptr && inter != currentProto_) ve = ((MProtocol*)inter)->versionError(addr);
+    if(ve != MProtocol::PAIRING_ERROR_NONE) {
+        bool droid = packet.pairingPayload.discovery.isReceiver;
+        if(ve == MProtocol::PAIRING_ERROR_PEER_TOO_OLD) UI::ui.showMessage(droid ? "Droid firmware\ntoo old" : "Update the\nright remote", 0, Display::LIGHTRED1);   // no delay: the loop must keep running
+        else UI::ui.showMessage(droid ? "Droid firmware\nnewer: update\nthis remote" : "Update this\nremote", 0, Display::LIGHTRED1);   // no delay: the loop must keep running
+    }
 }

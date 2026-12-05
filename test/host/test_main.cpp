@@ -865,6 +865,175 @@ static void testPairing() {
 }
 
 // ---------------------------------------------------------------------------------------------------------
+// Version query, and paired nodes whose protocol version changed (one side got new firmware)
+static MPacket comealive(uint8_t version) {
+    MPacket p = {};
+    p.type = MPacket::PACKET_TYPE_PAIRING;
+    p.payload.pairing.type = MPairingPacket::PAIRING_COMEALIVE;
+    p.payload.pairing.pairingPayload.discovery.protocolVersion = version;
+    return p;
+}
+
+static std::string readFile(const std::string& path) {
+    FILE* f = fopen(path.c_str(), "r");
+    if(f == nullptr) return "";
+    std::string s; char b[512]; size_t n;
+    while((n = fread(b, 1, sizeof b, f)) > 0) s.append(b, n);
+    fclose(f);
+    return s;
+}
+
+static void testVersions(const std::string& dir) {
+    RemoteAndDroid t;
+    t.droid.setFirmwareVersion("0.9dev-x");
+    CHECK(t.discoverAndPair());
+
+    // The query: library, protocol and firmware version
+    NodeVersion v;
+    CHECK(t.remote.retrieveVersion(t.droidDescr, v));
+    CHECK(v.libMajor == BBR_VERSION_MAJOR && v.libMinor == BBR_VERSION_MINOR && v.libPatch == BBR_VERSION_PATCH);
+    CHECK(v.protocolVersion == MONACO_PROTOCOL_VERSION);
+    CHECK(v.firmware == "0.9dev-x");
+    TestProtocol stranger;                                  // not paired: no answer
+    stranger.init("Stranger"); stranger.join(t.bus, addr(0x23)); stranger.createTransmitter();
+    NodeDescription d = t.droidDescr;
+    NodeVersion v2;
+    CHECK(!stranger.retrieveVersion(d, v2));
+
+    // The library version in the code is the one in library.json and library.properties
+    char ver[32];
+    snprintf(ver, sizeof ver, "%d.%d.%d", BBR_VERSION_MAJOR, BBR_VERSION_MINOR, BBR_VERSION_PATCH);
+    std::string json = readFile(dir + "/../../../library.json"), props = readFile(dir + "/../../../library.properties");
+    CHECK(!json.empty() && !props.empty());
+    CHECK(json.find(std::string("\"version\": \"") + ver + "\"") != std::string::npos);
+    CHECK(props.find(std::string("version=") + ver + "\n") != std::string::npos);
+
+    // The droid gets newer firmware and says so when it comes alive: the remote ignores it until it matches
+    static int telemetry = 0;
+    t.remote.setTelemetryReceivedCB([](Protocol*, const NodeAddr&, uint8_t, const Telemetry&) { telemetry++; });
+    Telemetry tm = {};
+    t.droid.sendTelemetry(t.remote.self, tm);
+    t.bus.pump();
+    CHECK(telemetry == 1);
+    t.remote.deliver(t.droid.self, comealive(MONACO_PROTOCOL_VERSION + 1));
+    CHECK(t.remote.versionError(t.droid.self) == MProtocol::PAIRING_ERROR_PEER_TOO_NEW);
+    t.droid.sendTelemetry(t.remote.self, tm);
+    t.bus.pump();
+    CHECK(telemetry == 1);
+    t.remote.deliver(t.droid.self, comealive(MONACO_PROTOCOL_VERSION));
+    CHECK(t.remote.versionError(t.droid.self) == MProtocol::PAIRING_ERROR_NONE);
+    t.droid.sendTelemetry(t.remote.self, tm);
+    t.bus.pump();
+    CHECK(telemetry == 2);
+
+    // A remote with old firmware: the droid takes neither control nor configuration from it
+    t.droid.deliver(t.remote.self, comealive(0));
+    CHECK(t.droid.versionError(t.remote.self) == MProtocol::PAIRING_ERROR_PEER_TOO_OLD);
+    t.droid.deliver(t.remote.self, controlPacket(0, 0));
+    t.droid.deliver(t.remote.self, controlPacket(0.5f, 0));
+    CHECK_NEAR(t.speed, 0);
+    CHECK(!t.remote.retrieveVersion(t.droidDescr, v2));
+    t.droid.deliver(t.remote.self, comealive(MONACO_PROTOCOL_VERSION));
+    t.droid.deliver(t.remote.self, controlPacket(0, 0));
+    t.droid.deliver(t.remote.self, controlPacket(0.5f, 0));
+    CHECK_NEAR(t.speed, 0.5f);
+}
+
+// Actions: listed by any paired node, performed only by the active transmitter (link up, no E-stop); holds stop
+// without renewal, on link loss and on an E-stop; buttons in control packets fire nothing
+static void testActions() {
+    RemoteAndDroid t;
+    ActionRegistry reg, remoteReg;
+    t.droid.setActionRegistry(&reg);
+    t.remote.setActionRegistry(&remoteReg);
+    static int waves = 0;
+    static bool door = false, extend = false;
+    waves = 0; door = extend = false;
+    reg.group("Arms").addTrigger("Wave", []() { waves++; });
+    reg.group("Arms").addHold("Extend", [](bool a) { extend = a; });
+    reg.group("Doors").addToggle("Utility", [](bool o) { door = o; });
+    reg.group("Arms").addTrigger("bad name!", []() {});           // invalid: not added
+    reg.group("Arms").addTrigger("Wave", []() {});                // duplicate: not added
+    reg.group("Arms").addHold("Wiggle", [](bool) {});
+    CHECK(reg.group("Arms").numActions() == 3);
+    t.droid.setCommTimeoutWatchdog(0.1f, [](Protocol*, float) {});
+    CHECK(t.discoverAndPair());
+    const NodeDescription& d = t.droidDescr;
+
+    // Listing
+    std::vector<RemoteActionGroup> gs;
+    CHECK(t.remote.retrieveActions(d, gs));
+    CHECK(gs.size() == 2);
+    if(gs.size() == 2) {
+        CHECK(gs[0].name == "Arms" && gs[0].actions.size() == 3 && gs[1].name == "Doors");
+        CHECK(gs[0].actions[0].name == "Wave" && gs[0].actions[0].type == ACTION_TRIGGER);
+        CHECK(gs[0].actions[1].name == "Extend" && gs[0].actions[1].type == ACTION_HOLD);
+        CHECK(gs[0].actions[2].name == "Wiggle");
+        CHECK(gs[1].actions[0].type == ACTION_TOGGLE && !gs[1].actions[0].state);
+    }
+
+    // Performing: only the active transmitter -- the remote isn't before it has driven
+    CHECK(!t.remote.performAction(d, 0, 0, ACTION_ON));
+    CHECK(waves == 0);
+    t.droid.deliver(t.remote.self, controlPacket(0, 0));
+    CHECK(t.remote.performAction(d, 0, 0, ACTION_ON));
+    CHECK(waves == 1);
+    bool st = false;
+    CHECK(t.remote.performAction(d, 1, 0, ACTION_FLIP, &st));
+    CHECK(door && st);
+    CHECK(t.remote.performAction(d, 1, 0, ACTION_OFF, &st));
+    CHECK(!door && !st);
+    CHECK(!t.remote.performAction(d, 0, 0, ACTION_OFF));         // a trigger can't be "off"
+    CHECK(!t.remote.performAction(d, 5, 0, ACTION_ON));          // no such group
+
+    // Buttons in control packets fire nothing
+    MPacket b = controlPacket(0, 0);
+    for(int axis = AXIS_BTN1; axis <= AXIS_BTN_CONF; axis++) b.payload.control.setAxis(AxisID(axis), 1, UNIT_UNITY);
+    b.crc = b.calculateCRC();
+    t.droid.deliver(t.remote.self, b);
+    CHECK(waves == 1 && !door && !extend);
+    t.droid.deliver(t.remote.self, controlPacket(0, 0));
+
+    // A hold runs while renewed, and stops when it isn't
+    CHECK(t.remote.performAction(d, 0, 1, ACTION_ON, &st));
+    CHECK(extend && st);
+    for(int i = 0; i < 6; i++) {                                 // renewed every 100 ms
+        t.droid.deliver(t.remote.self, controlPacket(0, 0)); t.droid.step(); delay(20);
+        if(i % 5 == 4) t.remote.performAction(d, 0, 1, ACTION_ON);
+    }
+    CHECK(extend);
+    for(int i = 0; i < 20; i++) { t.droid.deliver(t.remote.self, controlPacket(0, 0)); t.droid.step(); delay(20); }
+    CHECK(!extend);                                             // 400 ms without renewal
+    CHECK(t.remote.performAction(d, 0, 1, ACTION_ON));
+    CHECK(t.remote.performAction(d, 0, 1, ACTION_OFF, &st));
+    CHECK(!extend && !st);                                      // stopped on request
+
+    // E-stop: the hold stops, and nothing can be performed while latched
+    CHECK(t.remote.performAction(d, 0, 1, ACTION_ON));
+    CHECK(extend);
+    MPacket e = controlPacket(0, 0);
+    e.payload.control.estop = true;
+    e.crc = e.calculateCRC();
+    t.droid.deliver(t.remote.self, e);
+    t.droid.step();
+    CHECK(!extend);
+    CHECK(!t.remote.performAction(d, 0, 0, ACTION_ON));
+    CHECK(waves == 1);
+    t.rx->resetEstop();
+    t.droid.deliver(t.remote.self, controlPacket(0, 0));
+    CHECK(t.remote.performAction(d, 0, 0, ACTION_ON));
+    CHECK(waves == 2);
+
+    // Link loss: the hold stops, the toggle keeps its state; nothing can be performed without the link
+    CHECK(t.remote.performAction(d, 1, 0, ACTION_ON));
+    CHECK(t.remote.performAction(d, 0, 1, ACTION_ON));
+    for(int i = 0; i < 8; i++) { t.droid.step(); delay(20); }
+    CHECK(!extend);
+    CHECK(door);
+    CHECK(!t.remote.performAction(d, 0, 0, ACTION_ON));
+    CHECK(waves == 2);
+}
+
 static void testParameters() {
     RemoteAndDroid t;
     static float maxSpeed = 1.0f;
@@ -1082,6 +1251,8 @@ int main(int argc, char** argv) {
     testParameters();
     std::string dir = argv[0];
     dir = dir.find('/') == std::string::npos ? "." : dir.substr(0, dir.rfind('/'));
+    testVersions(dir);
+    testActions();
     testStorage(dir);
     ::printf("%d checks, %d failed\n", checks, failures);
     if(failures == 0) ::printf("host tests PASSED\n");

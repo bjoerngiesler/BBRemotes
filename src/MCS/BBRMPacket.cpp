@@ -215,6 +215,21 @@ bool bb::rmt::wireFormatOK() {
     static const uint8_t ei[] = {0x8e, 0x01, 0x02, 0x4a, 0x44, 0x33, 0x22, 0x11};
     check("parameter info", &n, ei, sizeof(ei));
 
+    MPacket pa;
+    MConfigPacket& a = pa.payload.config;
+    a.type = MConfigPacket::CONFIG_GET_ACTION_INFO; a.reply = MConfigPacket::CONFIG_REPLY_OK;
+    a.cfgPayload.actionInfo.group = 1; a.cfgPayload.actionInfo.index = 2;
+    a.cfgPayload.actionInfo.type = ACTION_HOLD; a.cfgPayload.actionInfo.state = true;
+    static const uint8_t ea[] = {0x9e, 0x01, 0x02, 0x06, 0x00};
+    check("action info", &a, ea, sizeof(ea));
+
+    MPacket pd;
+    MConfigPacket& o = pd.payload.config;
+    o.type = MConfigPacket::CONFIG_DO_ACTION; o.reply = MConfigPacket::CONFIG_REPLY_OK;
+    o.cfgPayload.action.group = 3; o.cfgPayload.action.index = 4; o.cfgPayload.action.value = ACTION_FLIP; o.cfgPayload.action.state = true;
+    static const uint8_t eo[] = {0x9f, 0x03, 0x04, 0x02, 0x01};
+    check("action", &o, eo, sizeof(eo));
+
     MPacket pt;
     MTelemetryPacket& t = pt.payload.telemetry;
     t.timestamp = 0x1234; t.frame = 7; t.part = 3; t.parts = 5; t.values[0] = -2;

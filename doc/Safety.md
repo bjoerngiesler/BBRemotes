@@ -92,6 +92,12 @@ their failsafe values; the new remote drives once its buttons are released and i
 droid tells each remote in its telemetry whether it is the active one, so the remotes and Monaco Deck can show
 it. (That needs telemetry: the droid's code has to call `sendTelemetry()`.)
 
+**Actions only from the driver.** Actions (doors, arms; see `BBRActions.h`) can only be fired by the
+droid's active transmitter, while its link is up and the E-stop isn't latched. A hold action (an arm that
+extends while you hold it on the remote) runs only while the remote renews it: it stops unless renewed within
+300 ms, on link loss, on an E-stop and when another remote takes over. Toggles (a door) keep their
+state: if a door must close on link loss, do it in your watchdog callback (`action.set(false)`).
+
 **A changed mix disarms.** When a remote changes the mix of an armed drive input, the input goes to its failsafe
 value and follows again only once it is neutral with the new mix. (A new mix could put it on an axis that is
 deflected right now, or turn it around.) Sending the same mix again changes nothing.

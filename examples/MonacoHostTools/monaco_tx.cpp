@@ -14,6 +14,8 @@
   BBR_INVERT_VEL=1 (test): after pairing, inverts the receiver's "vel" mix (input 1).
   BBR_DEFLECT=1 (test): holds vel fully deflected for the first 1.5 s, centers it for 0.5 s, then the sine.
   BBR_ESTOP=1 (test): sets the E-stop after 1.5 s of sending.
+  BBR_ACTIONS=1 (test): after 1 s of sending, lists the receiver's actions, fires Test/Wave, switches Test/Door on
+  and starts the hold Test/Extend without renewing it (the receiver stops it after 300 ms).
 */
 #include <LibBBRemotes.h>
 #include "Transport.h"
@@ -132,6 +134,7 @@ int main(int argc, char** argv) {
     unsigned long sendStart = millis();
     bool deflect = getenv("BBR_DEFLECT") != nullptr;
     bool estopTest = getenv("BBR_ESTOP") != nullptr;
+    bool actionsTest = getenv("BBR_ACTIONS") != nullptr;
     while(seconds <= 0 || millis() - start < seconds * 1000) {
         if(telem && millis() - lastRenew > 2000) {
             lastRenew = millis();
@@ -145,6 +148,23 @@ int main(int argc, char** argv) {
         else tx->setAxisValue(verAxis, 0.8f * sinf(t), UNIT_UNITY_CENTERED);
         if(estopTest && t > 1.5f && !tx->estop()) { Serial.printf("TX: E-stop\n"); tx->setEstop(true); }
         tx->heartbeat(); // our control loop is alive (receivers notice if it stops while the radio still sends)
+        if(actionsTest && t > 1.0f) {
+            actionsTest = false;
+            const NodeDescription& droid = protocol.pairedNodes()[0];
+            std::vector<RemoteActionGroup> groups;
+            bool ok = protocol.retrieveActions(droid, groups);
+            Serial.printf("TX actions: %s, %d groups\n", ok ? "read" : "not read", int(groups.size()));
+            for(size_t g = 0; g < groups.size(); g++) {
+                for(size_t i = 0; i < groups[g].actions.size(); i++) {
+                    const std::string& n = groups[g].actions[i].name;
+                    ActionValue v = ACTION_ON;
+                    if(groups[g].name != "Test" || (n != "Wave" && n != "Door" && n != "Extend")) continue;
+                    bool state = false;
+                    bool done = protocol.performAction(droid, g, i, v, &state);
+                    Serial.printf("TX action %s: %s, state %d\n", n.c_str(), done ? "ok" : "refused", state);
+                }
+            }
+        }
         tx->setAxisValue(horAxis, 0.5f * cosf(t), UNIT_UNITY_CENTERED);
         protocol.step();
         delay(2);

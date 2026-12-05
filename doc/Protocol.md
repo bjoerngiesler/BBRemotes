@@ -256,9 +256,15 @@ Who may send what:
 | 23 | TELEM_STREAM | request: rate in Hz (1, 0 = stop); reply: rate, channels per frame (1), packets per frame (1) |
 | 24 | GET_MODEL | reply: droid type (1), model name (packed name, 13 bytes) |
 | 25 | RESET_ESTOP | none (since version 1) |
+| 26 | GET_VERSION | reply: library version major, minor, patch (1 each), protocol version (1), firmware version (string, 10 bytes, any characters, 0-padded; may be empty) (since version 1) |
+| 27 | GET_NUM_ACTION_GROUPS | reply: count (1) (since version 1) |
+| 28 | GET_ACTION_GROUP_NAME | group (1), reply: name (packed name, 14 bytes = 18 chars) |
+| 29 | GET_NUM_ACTIONS | group (1), reply: count (1) |
+| 30 | GET_ACTION_INFO | action info packet |
+| 31 | DO_ACTION | action packet |
 | 63 | FACTORY_RESET | reserved, not implemented in 1.0 |
 
-Types 0..3 and 26..62 are unused.
+Types 0..3 and 32..62 are unused.
 
 ### Mix packet
 
@@ -321,6 +327,30 @@ To *read*, request offset 0, 9, 18, ... until the total length is covered. If th
 checksum changes between chunks, the value changed while reading: start again. To *write*, send all
 chunks; the droid collects them and applies the value only after the last one arrives, and only if the
 checksum matches. A parameter never holds half a string.
+
+### Action packets
+
+Actions are a droid's named functions besides driving (open a door, extend an arm), in named groups. A
+**trigger** fires once, a **toggle** is on or off (the droid keeps the state), a **hold** runs while held.
+
+**Action info packet** (type 30), bytes after the config header:
+
+| Byte | Bits | Field |
+|---|---|---|
+| 1 | | group |
+| 2 | | index |
+| 3 | 0..1 | type: 0 trigger, 1 toggle, 2 hold |
+| 3 | 2 | state: toggle on / hold active |
+| 4 | | reserved, 0 |
+| 5..15 | | name (packed name, 11 bytes = 14 chars) |
+
+**Action packet** (type 31): group (1), index (1), value (1: 0 off/stop, 1 on/start/renew/fire, 2 flip/fire),
+then in the reply byte 4 bit 0: the state after the request. Only the receiver's active transmitter may
+perform actions, while its link is up and the E-stop isn't latched; others get an ERROR reply. A hold started
+this way stops unless renewed (value 1 again) within 300 ms.
+
+A droid evaluates no buttons for actions: remotes fire them over config packets (Monaco Remotes from a menu,
+Monaco Deck from buttons on its screen).
 
 ### Channel change
 
@@ -483,8 +513,12 @@ Nodes advertise their protocol version in node info (byte 5, bits 3..7), pairing
 - A node refuses a pairing request with another version: reply result 6, with its own version.
 - A requester doesn't pair if the reply's version differs from its own, even if the result is OK
   (firmware from before 1.0 doesn't check, and replies OK with version 0).
-- Nodes that are already paired don't check versions. Updating one side of a pairing to another protocol
-  version means pairing again.
+- Nodes that are already paired compare the version the other one announces when it comes alive (and in
+  discovery and pairing packets). If it differs (one side got new firmware), a node ignores the other's
+  packets, except pairing packets, until the versions match again; remotes and Monaco Deck say which side
+  needs an update.
+- `GET_VERSION` (config type 26) tells a paired node the library version, the protocol version and the
+  firmware version the node's code sets.
 
 **A new version** is needed for any change that a node with the old version would misread: new meaning
 for a used field, a moved field, a new packet layout, or a feature that is unsafe if the other side

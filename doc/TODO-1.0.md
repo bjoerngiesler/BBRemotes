@@ -29,6 +29,13 @@ nodes (version 0) say OK without checking, so the requester checks the reply's v
 `MProtocol::lastPairingError()` / `pairingErrorText()`; Deck and remotes show "Droid firmware too old/new". README:
 "Compatibility" paragraph. Open: library.json / library.properties to 1.0.0 with the release.
 
+Added: paired nodes compare the protocol version the other announces (came-alive, discovery, pairing reply);
+on a mismatch its packets are ignored, except pairing, until the versions match (`MProtocol::versionError()`;
+Deck's status line and the remote say which side to update). `CONFIG_GET_VERSION` (26) /
+`retrieveVersion()`: library version (`BBR_VERSION_*` in BBRConfig.h), protocol version and the firmware
+version set with `setFirmwareVersion()`; Deck shows it in the model panel, the remotes on the Info screen. The
+host tests check that `BBR_VERSION_*` matches library.json and library.properties, so bump all three together.
+
 ## V2. Wire format independent of the compiler (done)
 
 The packets are packed bitfield structs, some with enum bitfields. Their layout is implementation-defined; it
@@ -108,6 +115,16 @@ Verify: two ESP32 nodes pair and drive with encryption on; a third node with the
 secret can neither drive nor configure the droid.
 
 ---
+
+## A1. Actions (done in the library and Deck; remotes open)
+
+R2-type droids have more functions than the remotes have buttons, and most are simple: open a door, extend an
+arm. Done: `ActionRegistry` (BBRActions.h): groups of named actions, trigger / toggle / hold. Config types
+27..31: list (any paired node), perform (only the active transmitter, link up, no E-stop). Holds stop without
+renewal within 300 ms, on link loss, E-stop and takeover. Monaco Deck lists them and pins them as buttons on
+its main screen. No button bindings in 1.0 (byte 4 of the action info packet stays reserved for them). Host
+test `testActions()`; wireFormatOK() covers the new packets. Open: an actions menu on Monaco Remotes (renew
+holds every ~100 ms while held); check everything on the hardware.
 
 ## R1. Release cleanup
 

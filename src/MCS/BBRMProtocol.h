@@ -111,6 +111,9 @@ public:
 
     virtual bool retrieveTelemetryChannels(const NodeDescription& node, std::vector<RemoteTelemetryChannel>& channels) override;
     virtual bool retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) override;
+    virtual bool retrieveVersion(const NodeDescription& node, NodeVersion& version) override;
+    virtual bool retrieveActions(const NodeDescription& node, std::vector<RemoteActionGroup>& groups) override;
+    virtual bool performAction(const NodeDescription& node, uint8_t group, uint8_t index, ActionValue value, bool* state = nullptr) override;
     virtual bool requestTelemetryStream(const NodeDescription& node, uint8_t rateHz, uint8_t* channels = nullptr, uint8_t* parts = nullptr) override;
 
 
@@ -121,6 +124,13 @@ public:
     enum PairingError { PAIRING_ERROR_NONE, PAIRING_ERROR_TIMEOUT, PAIRING_ERROR_REFUSED, PAIRING_ERROR_PEER_TOO_OLD, PAIRING_ERROR_PEER_TOO_NEW };
     PairingError lastPairingError() const { return lastPairingError_; }
     static const char* pairingErrorText(PairingError e);
+    /**
+     * A paired node that announced another protocol version (in its came-alive or discovery packets, or a pairing
+     * reply): e.g. the droid got new firmware, the remote didn't. Its packets are ignored (except pairing) until
+     * the versions match again. PAIRING_ERROR_PEER_TOO_OLD / _TOO_NEW, or PAIRING_ERROR_NONE if it matches or
+     * isn't known; pairingErrorText() says what to do.
+     */
+    PairingError versionError(const NodeAddr& addr) const;
     //! The Monaco protocol version a node announced in discovery (MONACO_PROTOCOL_VERSION for BLE, which doesn't say).
     uint8_t discoveredProtocolVersion(const NodeAddr& addr) const { auto it = discoveredVersions_.find(addr); return it == discoveredVersions_.end() ? 0 : it->second; }
 
@@ -129,6 +139,9 @@ protected:
     bool isPairedAsTransmitter(const NodeAddr& addr);
     PairingError lastPairingError_ = PAIRING_ERROR_NONE;
     std::map<NodeAddr, uint8_t> discoveredVersions_;
+    std::map<NodeAddr, uint8_t> announcedVersions_; //!< the last protocol version every node told us, paired or not
+    void noteVersion(const NodeAddr& addr, uint8_t version);
+    bool handleActionRequest(const NodeAddr& addr, MConfigPacket& packet);
     struct HeartbeatState { uint8_t value = 0; unsigned long changedMS = 0; bool valid = false; };
     std::map<NodeAddr, HeartbeatState> heartbeats_, secondaryHeartbeats_; // primary and secondary packets apart
     //! Takeover (see Protocol::activeTransmitter()): since when an inactive transmitter holds a button, in its

@@ -365,6 +365,7 @@ bool Protocol::step() {
     if(secondsSinceLastComm > commTimeoutSeconds_) {
         if(commTimeoutWD_ != nullptr && commTimeoutWDCalled_ == false) {
             if(receiver_ != nullptr) receiver_->applyFailsafe(); // inputs first, then the user's callback
+            if(actionRegistry_ != nullptr) actionRegistry_->stopAll();
             commTimeoutWD_(this, secondsSinceLastComm);
             commTimeoutWDCalled_ = true;
         }
@@ -385,6 +386,12 @@ bool Protocol::step() {
         } else {
             secondaryTimeoutHandled_ = false;
         }
+    }
+
+    // Actions: holds that weren't renewed stop; nothing runs while the E-stop is latched
+    if(actionRegistry_ != nullptr && receiver_ != nullptr) {
+        actionRegistry_->step();
+        if(receiver_->estopLatched()) actionRegistry_->stopAll();
     }
 
     if(storageDirty_ && WRAPPEDDIFF(millis(), storageDirtyMS_, ULONG_MAX) >= SAVE_DELAY_MS) saveNow();

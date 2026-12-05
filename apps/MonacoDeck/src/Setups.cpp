@@ -72,6 +72,7 @@ std::vector<DroidSetup> Setups::load(const std::string& dir) {
             else if(k == "satDevice") s.satDevice = v;
             else if(k == "satRadio") s.satRadio = v;
             else if(k == "satChannel") s.satChannel = atoi(v.c_str());
+            else if(k == "pinnedAction") s.pinnedActions.push_back(v);
         }
         if(s.name.empty()) s.name = s.id;
         out.push_back(s);
@@ -86,6 +87,7 @@ bool Setups::save(const std::string& dir, const DroidSetup& s) {
     std::ofstream f(fs::path(dir) / (s.id + ".txt"));
     f << "name=" << s.name << "\ntransport=" << transportKey(s.transport) << "\nsatDevice=" << s.satDevice
       << "\nsatRadio=" << s.satRadio << "\nsatChannel=" << s.satChannel << "\n";
+    for(auto& a: s.pinnedActions) f << "pinnedAction=" << a << "\n";
     return bool(f);
 }
 

@@ -14,6 +14,7 @@
 #include "BBRProtocolDescription.h"
 #include "BBRParameters.h"
 #include "BBRTelemetry.h"
+#include "BBRActions.h"
 
 namespace bb {
 namespace rmt {
@@ -22,7 +23,6 @@ class Transmitter;
 class Receiver;
 class Configurator;
 
-//! Abstract protocol superclass. Cannot be instantiated directly.
 /**
  * Link quality towards one paired node, as measured from the packets we get from it: control packets on a
  * droid, telemetry and replies on a remote. For a status line that warns before the link drops, compare maxGapMS
@@ -36,6 +36,20 @@ struct LinkStats {
     unsigned long maxGapMS = 0;      //!< longest time between two packets in the last 2..4 seconds
 };
 
+//! What retrieveVersion() tells about a node.
+struct NodeVersion {
+    uint8_t libMajor = 0, libMinor = 0, libPatch = 0; //!< BBRemotes library version
+    uint8_t protocolVersion = 0;             //!< Monaco protocol version
+    std::string firmware;                    //!< the node's own firmware version; may be empty
+    //! E.g. "BBRemotes 1.0.0, firmware 0.9dev"
+    std::string toString() const {
+        std::string s = "BBRemotes " + std::to_string(libMajor) + "." + std::to_string(libMinor) + "." + std::to_string(libPatch);
+        if(!firmware.empty()) s += ", firmware " + firmware;
+        return s;
+    }
+};
+
+//! Abstract protocol superclass. Cannot be instantiated directly.
 class Protocol {
 public:
     //! Return the protocol type.
@@ -270,6 +284,11 @@ public:
     uint8_t discoveredDroidType(const NodeAddr& addr) const { auto it = discoveredTypes_.find(addr); return it == discoveredTypes_.end() ? 0 : it->second; }
     virtual bool retrieveTelemetryChannels(const NodeDescription& node, std::vector<RemoteTelemetryChannel>& channels) { return false; }
     virtual bool retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) { return false; }
+    //! The node's library, protocol and firmware version (see NodeVersion). False if it didn't answer.
+    virtual bool retrieveVersion(const NodeDescription& node, NodeVersion& version) { return false; }
+    //! This node's own firmware version, for others to read with retrieveVersion(): up to 10 characters, any.
+    void setFirmwareVersion(const std::string& version) { firmwareVersion_ = version; }
+    const std::string& firmwareVersion() const { return firmwareVersion_; }
     //! Start (rate > 0, frames per second) or stop (0) a node's stream. The stream stops after 5 s unless this is
     //! repeated -- renew it every second or two. `channels` / `parts`: what the node will send per frame.
     virtual bool requestTelemetryStream(const NodeDescription& node, uint8_t rateHz, uint8_t* channels = nullptr, uint8_t* parts = nullptr) { return false; }
@@ -331,6 +350,18 @@ public:
      * Another node's parameters are retrieved into a per-node cache and set one by one. Only paired
      * configurators may set or save parameters on a node. Not every protocol supports this (Monaco does).
      */
+    /**
+     * Actions (see BBRActions.h): this node's own come from an ActionRegistry (default: ActionRegistry::global()).
+     * Another node's: list them, perform one (only as its active transmitter, while the link is up and its E-stop
+     * isn't latched). A hold started with performAction() stops unless renewed (performAction(..., ACTION_ON)
+     * again) within HOLD_RENEW_MS.
+     */
+    void setActionRegistry(ActionRegistry* registry) { actionRegistry_ = registry; }
+    ActionRegistry* actionRegistry() { return actionRegistry_; }
+    virtual bool retrieveActions(const NodeDescription& node, std::vector<RemoteActionGroup>& groups) { return false; }
+    //! `state`, if given: the toggle's / hold's state after the request.
+    virtual bool performAction(const NodeDescription& node, uint8_t group, uint8_t index, ActionValue value, bool* state = nullptr) { return false; }
+
     void setParameterRegistry(ParameterRegistry* registry) { parameterRegistry_ = registry; }
     ParameterRegistry* parameterRegistry() { return parameterRegistry_; }
     //! Retrieve all groups and parameters (names, info, values) of a node into the cache.
@@ -436,7 +467,8 @@ protected:
     std::map<NodeAddr,std::vector<RemoteParameterGroup>> remoteParameters_;
     ParameterRegistry* parameterRegistry_ = &ParameterRegistry::global();
     TelemetryRegistry* telemetryRegistry_ = &TelemetryRegistry::global();
-    std::string modelName_;
+    ActionRegistry* actionRegistry_ = &ActionRegistry::global();
+    std::string modelName_, firmwareVersion_;
     std::map<NodeAddr, uint8_t> discoveredTypes_;
     std::function<void(const NodeAddr&, const TelemetryFrame&)> telemFrameCB_;
     std::vector<std::function<void(Protocol*)>> destroyCBs_;

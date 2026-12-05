@@ -986,6 +986,7 @@ int main(int argc, char** argv) {
         // 10 Hz. Warns before the link drops (the droid's own failsafe acts on the control packets).
         bool weak = st.error.empty() && st.link.valid && st.link.ageMS < 1000 && st.link.maxGapMS > 400;
         if(weak) linkText += "  -  weak link (" + std::to_string(st.link.maxGapMS) + " ms gap)";
+        if(!st.versionError.empty()) { linkText = st.versionError; weak = true; }   // the droid is ignored until updated
         float rightW = rightEdge - (pillX + pillW + 24);   // what's left of the top bar for the link and input lines
         float ls = fitSize(c, 22, rightW - 24, linkText.c_str());
         c.circle(rightEdge - c.textWidth(ls, linkText.c_str()) - 18, 33, 7, !st.error.empty() || weak ? ui::WARN : live ? ui::OK : ui::MUTED);
@@ -1170,6 +1171,42 @@ int main(int argc, char** argv) {
                 else link.triggerEstop();
             }
             ImGui::End();
+        }
+
+        // Pinned actions (settings, tab Actions): a column at the stage's right edge. Trigger: tap; toggle: tap
+        // switches (lit while on); hold: runs while pressed.
+        if(DroidSetup* setup = prefs.currentSetup()) {
+            const float aw = 200, ah = 52, ax = stageX + stageW - aw - 8;
+            float ay = 240;
+            for(size_t p = 0; p < setup->pinnedActions.size() && ay + ah < 500; p++) {
+                const std::string& key = setup->pinnedActions[p];
+                size_t slash = key.find('/');
+                int g = -1, i = -1;
+                for(size_t gi = 0; gi < st.actions.size() && g < 0; gi++) {
+                    if(st.actions[gi].name != key.substr(0, slash)) continue;
+                    for(size_t ii = 0; ii < st.actions[gi].actions.size(); ii++)
+                        if(st.actions[gi].actions[ii].name == key.substr(slash + 1)) { g = int(gi); i = int(ii); break; }
+                }
+                if(g < 0) continue;   // not (yet) read from this droid
+                const bb::rmt::RemoteAction& a = st.actions[g].actions[i];
+                ImGui::SetNextWindowPos(c.P(ax, ay)); ImGui::SetNextWindowSize(ImVec2(aw * s, ah * s));
+                ImGui::Begin(("##action" + key).c_str(), nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+                ImGui::SetCursorPos(ImVec2(0, 0));
+                bool clicked = ImGui::InvisibleButton("a", ImVec2(aw * s, ah * s));
+                bool held = ImGui::IsItemActive();
+                ImGui::End();
+                if(a.type == bb::rmt::ACTION_HOLD && held) link.holdAction(g, i);
+                if(clicked && a.type == bb::rmt::ACTION_TRIGGER) link.requestAction(g, i, bb::rmt::ACTION_ON);
+                if(clicked && a.type == bb::rmt::ACTION_TOGGLE) link.requestAction(g, i, bb::rmt::ACTION_FLIP);
+                bool lit = (a.type == bb::rmt::ACTION_TOGGLE && a.state) || (a.type == bb::rmt::ACTION_HOLD && held);
+                c.rect(ax, ay, aw, ah, lit ? IM_COL32(42, 29, 18, 235) : IM_COL32(22, 28, 37, 235), 14);
+                c.frame(ax, ay, aw, ah, lit ? ui::ACCENT : ui::TRACK, 14, lit ? 2.0f : 1.0f);
+                const char* kind = a.type == bb::rmt::ACTION_TOGGLE ? (a.state ? "on" : "off") : a.type == bb::rmt::ACTION_HOLD ? "hold" : "";
+                float ls = fitSize(c, 22, aw - 70, a.name.c_str());
+                c.text(ax + 14, ay + ah / 2 - ls * 0.6f, ls, ui::TEXT, a.name.c_str());
+                c.text(ax + aw - 14 - c.textWidth(16, kind), ay + ah / 2 - 10, 16, ui::MUTED, kind);
+                ay += ah + 8;
+            }
         }
 
         // Settings window (connection, mappings, parameters)

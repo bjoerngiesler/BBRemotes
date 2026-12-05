@@ -30,24 +30,30 @@ void bb::rmt::useNVSStorage(Protocol& protocol, const char* key) {
         });
 }
 
+// Keyed items in a Preferences namespace, for the parameter registry
+static std::function<int(const std::string&, void*, size_t)> nvsRead(const std::string& ns) {
+    return [ns](const std::string& key, void* data, size_t maxSize) {
+        Preferences prefs;
+        if(!prefs.begin(ns.c_str(), true)) return -1;   // nothing stored yet
+        size_t len = prefs.getBytesLength(key.c_str());
+        int n = (len == 0 || len > maxSize) ? -1 : int(prefs.getBytes(key.c_str(), data, len));
+        prefs.end();
+        return n;
+    };
+}
+
+static std::function<bool(const std::string&, const void*, size_t)> nvsWrite(const std::string& ns) {
+    return [ns](const std::string& key, const void* data, size_t size) {
+        Preferences prefs;
+        if(!prefs.begin(ns.c_str(), false)) return false;
+        bool ok = prefs.putBytes(key.c_str(), data, size) == size;
+        prefs.end();
+        return ok;
+    };
+}
+
 void bb::rmt::useNVSStorage(ParameterRegistry& registry, const char* nameSpace) {
-    std::string ns = nameSpace;
-    registry.setStorageFunctions(
-        [ns](const std::string& key, void* data, size_t maxSize) {
-            Preferences prefs;
-            if(!prefs.begin(ns.c_str(), true)) return -1;   // nothing stored yet
-            size_t len = prefs.getBytesLength(key.c_str());
-            int n = (len == 0 || len > maxSize) ? -1 : int(prefs.getBytes(key.c_str(), data, len));
-            prefs.end();
-            return n;
-        },
-        [ns](const std::string& key, const void* data, size_t size) {
-            Preferences prefs;
-            if(!prefs.begin(ns.c_str(), false)) return false;
-            bool ok = prefs.putBytes(key.c_str(), data, size) == size;
-            prefs.end();
-            return ok;
-        });
+    registry.setStorageFunctions(nvsRead(nameSpace), nvsWrite(nameSpace));
 }
 #endif
 

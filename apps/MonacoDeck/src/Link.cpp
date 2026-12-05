@@ -74,6 +74,46 @@ void Link::requestSetParameter(uint8_t group, uint8_t index, double value) { Com
 void Link::requestSetStringParameter(uint8_t group, uint8_t index, const std::string& value) { Command c; c.type = SET_STRING_PARAM; c.a = group; c.b = index; c.text = value; push(c); }
 void Link::requestSaveParameters() { Command c; c.type = SAVE_PARAMS; push(c); }
 void Link::requestModelInfo() { Command c; c.type = GET_MODEL; push(c); }
+void Link::requestActions() { Command c; c.type = GET_ACTIONS; push(c); }
+void Link::requestAction(uint8_t group, uint8_t index, ActionValue value) {
+    Command c; c.type = DO_ACTION; c.a = group; c.b = index; c.value = value; push(c);
+}
+void Link::holdAction(uint8_t group, uint8_t index) {
+    std::lock_guard<std::mutex> l(mutex_);
+    holdGroup_ = group; holdIndex_ = index; holdMs_ = millis();
+}
+
+// Link thread: the actions as the droid tells them, into the status
+void Link::loadActions(const NodeDescription& node) {
+    std::vector<RemoteActionGroup> groups;
+    bool ok = protocol_ != nullptr && protocol_->retrieveActions(node, groups);
+    std::lock_guard<std::mutex> l(mutex_);
+    status_.actionsLoaded = ok;
+    status_.actions = ok ? groups : std::vector<RemoteActionGroup>();
+}
+
+// Link thread: the hold action the UI holds -- start, renew every 100 ms (the droid stops it after 300 ms
+// without), stop once the UI stops saying so (150 ms: a few frames)
+void Link::stepHold() {
+    int g, i;
+    unsigned long ms;
+    { std::lock_guard<std::mutex> l(mutex_); g = holdGroup_; i = holdIndex_; ms = holdMs_; }
+    bool wanted = g >= 0 && millis() - ms < 150;
+    NodeDescription node;
+    if(protocol_ == nullptr || !currentDroid(node)) { heldGroup_ = heldIndex_ = -1; return; }
+    if(heldGroup_ >= 0 && (!wanted || g != heldGroup_ || i != heldIndex_)) {
+        protocol_->performAction(node, heldGroup_, heldIndex_, ACTION_OFF);
+        heldGroup_ = heldIndex_ = -1;
+    }
+    if(wanted && (heldGroup_ < 0 || millis() - heldRenewMs_ >= 100)) {
+        bool ok = protocol_->performAction(node, g, i, ACTION_ON);
+        heldGroup_ = g; heldIndex_ = i; heldRenewMs_ = millis();
+        if(!ok) {
+            std::lock_guard<std::mutex> l(mutex_);
+            status_.message = "The droid refused the action (another remote drives, no link, or E-stop)";
+        }
+    }
+}
 void Link::setTelemetryRate(int hz) {
     std::lock_guard<std::mutex> l(mutex_);
     telemRate_ = hz;
@@ -539,6 +579,9 @@ void Link::run() {
                     uint8_t type = 0;
                     std::string model;
                     bool okModel = protocol_->retrieveModel(droid, type, model);
+                    NodeVersion version;
+                    bool okVersion = protocol_->retrieveVersion(droid, version);
+                    loadActions(droid);
                     std::vector<RemoteTelemetryChannel> channels;
                     bool okChannels = protocol_->retrieveTelemetryChannels(droid, channels);
                     std::lock_guard<std::mutex> l(mutex_);
@@ -546,6 +589,7 @@ void Link::run() {
                     status_.modelKnown = okModel;
                     status_.droidType = okModel ? type : protocol_->discoveredDroidType(droid.addr);
                     status_.modelName = okModel ? model : "";
+                    status_.droidVersion = okVersion ? version.toString() : "";
                     status_.modelColors.clear();
                     status_.channelsLoaded = okChannels;
                     status_.channels = channels;
@@ -559,6 +603,21 @@ void Link::run() {
                     status_.message = okModel ? "Droid model: " + (model.empty() ? std::string("none") : model) + ", " +
                                                 std::to_string(channels.size()) + " telemetry channels"
                                               : "The droid doesn't tell its model (older firmware?)";
+                }
+            } else if(cmd.type == GET_ACTIONS || cmd.type == DO_ACTION) {
+                NodeDescription node;
+                if(protocol_ == nullptr || !currentDroid(node)) {
+                    std::lock_guard<std::mutex> l(mutex_);
+                    status_.message = "Not paired with a droid that has actions";
+                } else if(cmd.type == GET_ACTIONS) {
+                    loadActions(node);
+                } else {
+                    bool state = false;
+                    bool ok = protocol_->performAction(node, cmd.a, cmd.b, ActionValue(int(cmd.value)), &state);
+                    std::lock_guard<std::mutex> l(mutex_);
+                    if(ok && cmd.a < status_.actions.size() && cmd.b < status_.actions[cmd.a].actions.size())
+                        status_.actions[cmd.a].actions[cmd.b].state = state;
+                    if(!ok) status_.message = "The droid refused the action (another remote drives, no link, or E-stop)";
                 }
             } else if(cmd.type >= GET_INPUTS && cmd.type <= SAVE_PARAMS) {
                 NodeDescription node;
@@ -618,6 +677,9 @@ void Link::run() {
                 status_.configVersion++;
                 status_.modelKnown = status_.channelsLoaded = status_.streamRunning = false;
                 status_.modelName.clear();
+                status_.droidVersion.clear();
+                status_.actionsLoaded = false;
+                status_.actions.clear();
                 status_.modelColors.clear();
                 status_.channels.clear();
                 status_.channelValues.clear();
@@ -652,8 +714,10 @@ void Link::run() {
             { std::lock_guard<std::mutex> l(mutex_); from = telemetryFrom_; }
             if(from.isZero()) from = protocol_->pairedNodes()[0].addr;
             LinkStats ls = protocol_->linkStats(from);
+            MProtocol::PairingError ve = protocol_->versionError(from);
             std::lock_guard<std::mutex> l(mutex_);
             status_.link = ls;
+            status_.versionError = MProtocol::pairingErrorText(ve);
         }
 
         // Once paired (also from storage): ask for the model and the telemetry channels, then keep the stream up
@@ -668,6 +732,7 @@ void Link::run() {
             requestModelInfo();
         }
         stepTelemetryStream();
+        stepHold();
 
         // a commercial droid that dropped the connection (switched off, out of range): try again now and then
         if(protocol_ == nullptr && !proto_->pairedNodes().empty() && !proto_->isConnected()) {

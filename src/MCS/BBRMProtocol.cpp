@@ -120,6 +120,19 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 	if(packetReceivedCB_ != nullptr) packetReceivedCB_(addr, packet);
 	if(isPaired(addr)) noteIncoming(addr); // link quality (see linkStats())
 
+	// A paired node with another protocol version (one side got new firmware): its packets may mean something
+	// else, so only pairing packets count until the versions match again (see versionError()).
+	if(packet.type != MPacket::PACKET_TYPE_PAIRING && versionError(addr) != PAIRING_ERROR_NONE) {
+		static unsigned long lastWarning = 0;
+		if(lastWarning == 0 || WRAPPEDDIFF(millis(), lastWarning, ULONG_MAX) > 5000) {
+			lastWarning = millis() | 1;
+			printf("Ignoring %s: it speaks Monaco protocol version %d, we speak %d -- update the %s\n", addr.toString().c_str(),
+			       announcedVersions_[addr], MONACO_PROTOCOL_VERSION,
+			       versionError(addr) == PAIRING_ERROR_PEER_TOO_OLD ? "other node's firmware" : "firmware here");
+		}
+		return false;
+	}
+
 	switch(packet.type) {
 	case MPacket::PACKET_TYPE_CONTROL:
 		if(receiver_ == nullptr) {
@@ -160,6 +173,7 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 					printf("Transmitter %s takes over from %s\n", addr.toString().c_str(), activeTx_.toString().c_str());
 					activeTx_ = addr;
 					receiver_->applyFailsafe();
+					if(actionRegistry_ != nullptr) actionRegistry_->stopAll();
 					releasePendingPrimary_ = releasePendingSecondary_ = true;
 				}
 				return true; // not for the inputs
@@ -260,6 +274,21 @@ bool MProtocol::heartbeatStalled(std::map<NodeAddr, HeartbeatState>& states, con
 bool MProtocol::incomingConfigPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, MConfigPacket& packet) {
 	if(packet.type == MConfigPacket::CONFIG_SET_CHANNEL || packet.type == MConfigPacket::CONFIG_CONFIRM_CHANNEL) {
 		return handleChannelRequest(addr, packet);
+	}
+
+	// Version: anyone paired
+	if(packet.type == MConfigPacket::CONFIG_GET_VERSION) {
+		if(!isPaired(addr)) return false;
+		MConfigPacket::VersionPacket& v = packet.cfgPayload.version;
+		v.libMajor = BBR_VERSION_MAJOR; v.libMinor = BBR_VERSION_MINOR; v.libPatch = BBR_VERSION_PATCH;
+		v.protocolVersion = MONACO_PROTOCOL_VERSION;
+		v.firmware = firmwareVersion_;
+		return true;
+	}
+
+	// Actions: listing for anyone paired, performing for the active transmitter
+	if(packet.type >= MConfigPacket::CONFIG_GET_NUM_ACTION_GROUPS && packet.type <= MConfigPacket::CONFIG_DO_ACTION) {
+		return handleActionRequest(addr, packet);
 	}
 
 	// Extended telemetry and model: anyone paired (checked in the handler).
@@ -814,6 +843,13 @@ bool MProtocol::saveRemoteParameters(const NodeDescription& node) {
 }
 
 bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSource source, uint8_t seqnum, const MPairingPacket& packet) {
+	if(packet.type == MPairingPacket::PAIRING_DISCOVERY_BROADCAST || packet.type == MPairingPacket::PAIRING_DISCOVERY_REPLY ||
+	   packet.type == MPairingPacket::PAIRING_COMEALIVE) {
+		noteVersion(addr, packet.pairingPayload.discovery.protocolVersion);
+	} else if(packet.type == MPairingPacket::PAIRING_REQUEST) {
+		noteVersion(addr, packet.pairingPayload.request.protocolVersion);
+	}
+
 	if(packet.type == MPairingPacket::PAIRING_DISCOVERY_BROADCAST) {
 		if(!acceptsPairingRequests()) {
 			return false;
@@ -1143,6 +1179,7 @@ bool MProtocol::pairWithOnCurrentChannel(const NodeDescription& descr) {
 
 	printf("Received PACKET_TYPE_PAIRING reply from %s.\n", addr.toString().c_str());
 	const MPairingPacket::PairingReply& r = pairingReplyPacket.payload.pairing.pairingPayload.reply;
+	noteVersion(addr, r.protocolVersion);
 
 	// A node with another protocol version: one from before 1.0 doesn't check and says OK (with version 0),
 	// newer ones refuse. Either way we don't pair.
@@ -1610,6 +1647,132 @@ bool MProtocol::retrieveModel(const NodeDescription& node, uint8_t& droidType, s
 	if(!configRequest(node.addr, req, [](const MConfigPacket&) { return true; }, rep)) return false;
 	droidType = rep.cfgPayload.model.droidType;
 	modelName = rep.cfgPayload.model.name;
+	return true;
+}
+
+bool MProtocol::retrieveVersion(const NodeDescription& node, NodeVersion& version) {
+	MConfigPacket req = {}, rep = {};
+	req.type = MConfigPacket::CONFIG_GET_VERSION;
+	if(!configRequest(node.addr, req, [](const MConfigPacket&) { return true; }, rep)) return false;
+	const MConfigPacket::VersionPacket& v = rep.cfgPayload.version;
+	version.libMajor = v.libMajor; version.libMinor = v.libMinor; version.libPatch = v.libPatch;
+	version.protocolVersion = v.protocolVersion;
+	version.firmware = v.firmware;
+	return true;
+}
+
+void MProtocol::noteVersion(const NodeAddr& addr, uint8_t version) {
+	auto it = announcedVersions_.find(addr);
+	bool changed = it == announcedVersions_.end() || it->second != version;
+	announcedVersions_[addr] = version;
+	if(changed && isPaired(addr) && version != MONACO_PROTOCOL_VERSION)
+		printf("Paired node %s now speaks Monaco protocol version %d, we speak %d: ignoring it -- update the %s\n", addr.toString().c_str(),
+		       version, MONACO_PROTOCOL_VERSION, version < MONACO_PROTOCOL_VERSION ? "other node's firmware" : "firmware here");
+}
+
+MProtocol::PairingError MProtocol::versionError(const NodeAddr& addr) const {
+	auto it = announcedVersions_.find(addr);
+	if(it == announcedVersions_.end() || it->second == MONACO_PROTOCOL_VERSION) return PAIRING_ERROR_NONE;
+	for(auto& n: pairedNodes_) {
+		if(n.addr == addr) return it->second < MONACO_PROTOCOL_VERSION ? PAIRING_ERROR_PEER_TOO_OLD : PAIRING_ERROR_PEER_TOO_NEW;
+	}
+	return PAIRING_ERROR_NONE;
+}
+
+bool MProtocol::handleActionRequest(const NodeAddr& addr, MConfigPacket& packet) {
+	ActionRegistry* reg = actionRegistry_;
+	if(reg == nullptr || !isPaired(addr)) return false;
+	switch(packet.type) {
+	case MConfigPacket::CONFIG_GET_NUM_ACTION_GROUPS:
+		packet.cfgPayload.count.count = reg->numGroups();
+		return true;
+	case MConfigPacket::CONFIG_GET_ACTION_GROUP_NAME: {
+		ActionGroup* g = reg->groupAt(packet.cfgPayload.paramGroupName.group);
+		if(g == nullptr) return false;
+		packet.cfgPayload.paramGroupName.name = g->name();
+		return true;
+	}
+	case MConfigPacket::CONFIG_GET_NUM_ACTIONS: {
+		ActionGroup* g = reg->groupAt(packet.cfgPayload.paramCount.group);
+		if(g == nullptr) return false;
+		packet.cfgPayload.paramCount.count = g->numActions();
+		return true;
+	}
+	case MConfigPacket::CONFIG_GET_ACTION_INFO: {
+		MConfigPacket::ActionInfoPacket& p = packet.cfgPayload.actionInfo;
+		Action* a = reg->actionAt(p.group, p.index);
+		if(a == nullptr) return false;
+		p.type = a->type();
+		p.state = a->state();
+		p.name = a->name();
+		return true;
+	}
+	case MConfigPacket::CONFIG_DO_ACTION: {
+		MConfigPacket::ActionPacket& p = packet.cfgPayload.action;
+		// Only the transmitter that drives, while it drives: link up, no E-stop
+		if(receiver_ == nullptr || !hasActiveTx_ || !(activeTx_ == addr) || !controlLinkUp() || receiver_->estopLatched()) {
+			printf("Rejecting action from %s: %s\n", addr.toString().c_str(),
+			       receiver_ != nullptr && receiver_->estopLatched() ? "E-stop latched" :
+			       !(hasActiveTx_ && activeTx_ == addr) ? "not the active transmitter" : "no link");
+			return false;
+		}
+		if(!reg->perform(p.group, p.index, p.value)) return false;
+		Action* a = reg->actionAt(p.group, p.index);
+		p.state = a != nullptr && a->state();
+		return true;
+	}
+	default:
+		return false;
+	}
+}
+
+bool MProtocol::retrieveActions(const NodeDescription& node, std::vector<RemoteActionGroup>& groups) {
+	const NodeAddr& addr = node.addr;
+	MConfigPacket req = {}, rep = {};
+	std::vector<RemoteActionGroup> result;
+	req.type = MConfigPacket::CONFIG_GET_NUM_ACTION_GROUPS;
+	if(!configRequest(addr, req, [](const MConfigPacket&) { return true; }, rep)) return false;
+	uint8_t numGroups = rep.cfgPayload.count.count;
+	for(uint8_t g = 0; g < numGroups; g++) {
+		RemoteActionGroup group;
+		req = {};
+		req.type = MConfigPacket::CONFIG_GET_ACTION_GROUP_NAME;
+		req.cfgPayload.paramGroupName.group = g;
+		if(!configRequest(addr, req, [g](const MConfigPacket& c) { return c.cfgPayload.paramGroupName.group == g; }, rep)) return false;
+		group.name = rep.cfgPayload.paramGroupName.name;
+		req = {};
+		req.type = MConfigPacket::CONFIG_GET_NUM_ACTIONS;
+		req.cfgPayload.paramCount.group = g;
+		if(!configRequest(addr, req, [g](const MConfigPacket& c) { return c.cfgPayload.paramCount.group == g; }, rep)) return false;
+		uint8_t n = rep.cfgPayload.paramCount.count;
+		for(uint8_t i = 0; i < n; i++) {
+			req = {};
+			req.type = MConfigPacket::CONFIG_GET_ACTION_INFO;
+			req.cfgPayload.actionInfo.group = g;
+			req.cfgPayload.actionInfo.index = i;
+			if(!configRequest(addr, req, [g, i](const MConfigPacket& c) {
+				return c.cfgPayload.actionInfo.group == g && c.cfgPayload.actionInfo.index == i; }, rep)) return false;
+			RemoteAction a;
+			a.name = rep.cfgPayload.actionInfo.name;
+			a.type = ActionType(rep.cfgPayload.actionInfo.type);
+			a.state = rep.cfgPayload.actionInfo.state;
+			group.actions.push_back(a);
+		}
+		result.push_back(group);
+	}
+	groups = result;
+	return true;
+}
+
+bool MProtocol::performAction(const NodeDescription& node, uint8_t group, uint8_t index, ActionValue value, bool* state) {
+	MConfigPacket req = {}, rep = {};
+	req.type = MConfigPacket::CONFIG_DO_ACTION;
+	req.cfgPayload.action.group = group;
+	req.cfgPayload.action.index = index;
+	req.cfgPayload.action.value = value;
+	if(!configRequest(node.addr, req, [group, index](const MConfigPacket& c) {
+		return c.cfgPayload.action.group == group && c.cfgPayload.action.index == index; }, rep)) return false;
+	if(state != nullptr) *state = rep.cfgPayload.action.state;
 	return true;
 }
 

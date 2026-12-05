@@ -4,6 +4,7 @@
 #include "../BBRTypes.h"
 #include "../BBRUtils.h"
 #include "../BBRParameters.h"
+#include "../BBRActions.h"
 #include <stddef.h>
 
 //
@@ -304,6 +305,15 @@ struct BBR_PACKED MConfigPacket {
 		CONFIG_GET_MODEL                = 24, // ModelPacket          -> droid type, model name (e.g. of a URDF model)
 		CONFIG_RESET_ESTOP              = 25, // (no payload)         -> OK if the droid allows remote reset and it was
 		                                      //   reset (paired transmitters and configurators), else ERROR
+		CONFIG_GET_VERSION              = 26, // VersionPacket        -> library version, protocol version, firmware
+		                                      //   version string (paired nodes)
+		// Actions (see BBRActions.h). Paired nodes may list them; only the active transmitter may perform them (link
+		// up, no E-stop).
+		CONFIG_GET_NUM_ACTION_GROUPS    = 27, // CountPacket          -> number of action groups
+		CONFIG_GET_ACTION_GROUP_NAME    = 28, // ParamGroupNamePacket group -> name
+		CONFIG_GET_NUM_ACTIONS          = 29, // ParamCountPacket     group -> number of actions in it
+		CONFIG_GET_ACTION_INFO          = 30, // ActionInfoPacket     group, index -> type, state, name
+		CONFIG_DO_ACTION                = 31, // ActionPacket         group, index, value (ActionValue) -> state after it
 		CONFIG_FACTORY_RESET            = 63  // L->R - parameter: MAGIC
 	};
 
@@ -400,6 +410,30 @@ struct BBR_PACKED MConfigPacket {
 		PackedName<PARAM_NAME_BYTES> name;      // model name, 17 chars of [A-Za-z0-9_]; empty: none
 	};
 
+	struct BBR_PACKED VersionPacket {
+		uint8_t libMajor, libMinor, libPatch;   // BBRemotes library version (BBR_VERSION_*)
+		uint8_t protocolVersion;                // MONACO_PROTOCOL_VERSION
+		MaxlenString firmware;                  // the node's own firmware version, set with setFirmwareVersion(); may be empty
+	};
+
+	struct BBR_PACKED ActionInfoPacket {
+		uint8_t group;
+		uint8_t index;
+		uint8_t type     : 2;                   // ActionType
+		bool    state    : 1;                   // toggle on / hold active
+		uint8_t reserved : 5;
+		uint8_t reserved2;                      // 0 (room for an optional feature, e.g. a button binding)
+		PackedName<ACTION_NAME_BYTES> name;     // 14 chars, 6 bits each; fills the packet
+	};
+
+	struct BBR_PACKED ActionPacket {
+		uint8_t group;
+		uint8_t index;
+		uint8_t value;                          // ActionValue
+		bool    state    : 1;                   // reply: toggle on / hold active, after the request
+		uint8_t reserved : 7;
+	};
+
 	struct BBR_PACKED ChannelPacket {
 		uint8_t channel;
 		uint8_t timeoutTenths;                  // SET_CHANNEL: fall back to the old channel after this many 0.1 s
@@ -421,6 +455,9 @@ struct BBR_PACKED MConfigPacket {
 		TelemInfoPacket telemInfo;
 		TelemStreamPacket telemStream;
 		ModelPacket model;
+		VersionPacket version;
+		ActionInfoPacket actionInfo;
+		ActionPacket action;
 	} cfgPayload;
 };
 
@@ -525,6 +562,9 @@ static_assert(sizeof(MConfigPacket::ParamInfoPacket) == 15, BBR_LAYOUT_MSG);
 static_assert(sizeof(MConfigPacket::ParamStringPacket) == 15, BBR_LAYOUT_MSG);
 static_assert(sizeof(MConfigPacket::ParamValuePacket) == 7, BBR_LAYOUT_MSG);
 static_assert(sizeof(MConfigPacket::TelemInfoPacket) == 8, BBR_LAYOUT_MSG);
+static_assert(sizeof(MConfigPacket::VersionPacket) == 14, BBR_LAYOUT_MSG);
+static_assert(sizeof(MConfigPacket::ActionInfoPacket) == 15, BBR_LAYOUT_MSG);
+static_assert(sizeof(MConfigPacket::ActionPacket) == 4, BBR_LAYOUT_MSG);
 static_assert(sizeof(NodeAddr) == 8, BBR_LAYOUT_MSG);
 static_assert(offsetof(MPacket, payload) == 1, BBR_LAYOUT_MSG);
 static_assert(offsetof(MConfigPacket, cfgPayload) == 1, BBR_LAYOUT_MSG);

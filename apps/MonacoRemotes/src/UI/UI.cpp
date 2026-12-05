@@ -308,6 +308,12 @@ void UI::showSetupInfo() {
         s += "\n";
         s += n.isReceiver ? "R " : n.isTransmitter ? "T " : n.isConfigurator ? "C " : "? ";
         s += String(n.name);
+        NodeVersion v;   // droids: library and firmware version (a short wait if one doesn't answer)
+        if(n.isReceiver) bb::Runloop::runloop.excuseOverrun();
+        if(n.isReceiver && cur->retrieveVersion(n, v)) {
+            s += String("\n  ") + String(int(v.libMajor)) + "." + String(int(v.libMinor)) + "." + String(int(v.libPatch));
+            if(!v.firmware.empty()) s += String(" fw ") + v.firmware.c_str();
+        }
     }
     if(cur->pairedNodes().empty()) s += "\nNothing paired";
     showMessage(s, 5000);

@@ -12,6 +12,11 @@
 
 #include <Arduino.h>
 
+//! The library's version. Keep in step with library.json and library.properties (the host tests check).
+#define BBR_VERSION_MAJOR 0
+#define BBR_VERSION_MINOR 2
+#define BBR_VERSION_PATCH 0
+
 // ---------------------------------------------------------------------------
 // Feature switches
 // ---------------------------------------------------------------------------

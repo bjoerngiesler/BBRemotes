@@ -208,6 +208,16 @@ ParameterRegistry::global().group("Drive").add("maxSpeed", maxSpeed).range(0, 2)
 ParameterRegistry::global().load();
 ```
 
+Actions: the droid's other functions (doors, arms, routines), which remotes list and fire from a menu (Monaco
+Remotes) or from buttons on the screen (Monaco Deck):
+
+```cpp
+ActionRegistry& actions = ActionRegistry::global();
+actions.group("Doors").addToggle("Utility", [](bool open) { utilityArm.set(open); });
+actions.group("Arms").addHold("Extend", [](bool on) { armMotor.run(on); });
+actions.group("Arms").addTrigger("Wave", []() { startWave(); });
+```
+
 The comm timeout watchdog is required: a receiver without one refuses to operate. When it fires, the library
 has already set `speed` and `turn` to 0, and they stay there until the remote's stick was centered; the callback
 brings the droid to a controlled stop (see [doc/Safety.md](doc/Safety.md)). Choose the timeout as a
@@ -258,7 +268,9 @@ Stable parts change only with a new major version; experimental parts can change
 
 **Compatibility.** The Monaco wire format has its own protocol version, carried in discovery and pairing. It
 changes only when the packets change incompatibly. Nodes with different protocol versions don't pair, and the
-remotes and Monaco Deck say which side needs a firmware update, instead of failing silently. BBRemotes 1.0 is
+remotes and Monaco Deck say which side needs a firmware update, instead of failing silently -- also when one
+side of an existing pairing gets new firmware. Deck and the remotes also show each droid's library and
+firmware version (set yours with `setFirmwareVersion()`). BBRemotes 1.0 is
 protocol version 1; firmware from before 1.0 is version 0 and doesn't pair with 1.0 nodes. Within a protocol
 version, new features use the free bits in the packets, and older nodes ignore them. The wire format is
 specified byte by byte in [doc/Protocol.md](doc/Protocol.md), for anyone who wants to write their own client.

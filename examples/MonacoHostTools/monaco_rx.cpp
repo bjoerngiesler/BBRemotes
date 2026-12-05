@@ -118,6 +118,11 @@ int main(int argc, char** argv) {
     // E-stop: the library has set the inputs to their failsafe values. This test droid lets a remote reset it.
     rx->setEstopCallback([]() { Serial.printf("RX E-stop: vel=%.3f turn=%.3f\n", vel, turn); });
     rx->setRemoteEstopReset(true);
+    // Actions (doors, arms on a real droid): here they only print, to try remotes and Monaco Deck against
+    ActionRegistry& actions = ActionRegistry::global();
+    actions.group("Test").addTrigger("Wave", []() { Serial.printf("RX action: Wave\n"); });
+    actions.group("Test").addToggle("Door", [](bool open) { Serial.printf("RX action: Door %s\n", open ? "open" : "closed"); });
+    actions.group("Test").addHold("Extend", [](bool on) { Serial.printf("RX action: Extend %s\n", on ? "started" : "stopped"); });
     static bool armCheck = getenv("BBR_ARM_CHECK") != nullptr;
     static unsigned long disarmedPackets = 0, violations = 0;
     static float maxVelAfterEstop = 0;

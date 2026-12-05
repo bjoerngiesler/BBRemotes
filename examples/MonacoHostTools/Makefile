@@ -96,6 +96,15 @@ check: monaco_rx monaco_tx
 	if ! grep -q "still latched at the end, max |vel| after it 0.00" $(BUILD)/rxe.log; then echo "estop check FAILED: not latched, or vel moved"; exit 1; fi; \
 	echo "estop check PASSED"
 	@rm -f monaco_rx_EsRx_udp_state.bin
+	@# Actions over UDP: the transmitter lists them and fires them; the receiver runs them, and stops the hold
+	@# that isn't renewed
+	@rm -f monaco_rx_AcRx_udp_state.bin; BBR_UDP_PORT=7739 ./monaco_rx AcRx 7 > $(BUILD)/rxa.log 2>&1 & rxpid=$$!; \
+	BBR_UDP_PORT=7740 BBR_ACTIONS=1 ./monaco_tx AcRx 5 > $(BUILD)/txa.log 2>&1; wait $$rxpid; \
+	grep -hE "action|Action" $(BUILD)/txa.log $(BUILD)/rxa.log; \
+	for m in "RX action: Wave" "RX action: Door open" "RX action: Extend started" "RX action: Extend stopped"; do \
+	  if ! grep -q "$$m" $(BUILD)/rxa.log; then echo "actions check FAILED: no \"$$m\""; exit 1; fi; done; \
+	echo "actions check PASSED"
+	@rm -f monaco_rx_AcRx_udp_state.bin
 
 clean:
 	rm -rf $(BUILD) monaco_rx monaco_tx monaco_simbridge

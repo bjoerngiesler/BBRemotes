@@ -64,6 +64,7 @@ struct LinkStatus {
     bb::rmt::Telemetry telemetry;
     unsigned long telemetryAgeMs = 0;
     bb::rmt::LinkStats link;         // from the packets the (first) paired droid sends us (telemetry, replies)
+    std::string versionError;        // the paired droid announced another protocol version: what to update
     bool inputStale = true;          // no fresh input from the UI: sending neutral values
     bool estopSending = false;       // our control packets carry the E-stop bit (button, or L1+R1+Start)
     std::string message;             // last notable event, for the UI
@@ -79,6 +80,9 @@ struct LinkStatus {
     bool modelKnown = false;         // the droid answered the model query
     uint8_t droidType = 0;           // bb::rmt::DroidType
     std::string modelName;           // e.g. "DO": apps/models/DO/model.urdf
+    std::string droidVersion;        // e.g. "BBRemotes 1.0.0, firmware 0.9dev"; empty if the droid didn't say
+    bool actionsLoaded = false;      // the droid's actions (doors, arms, ...), read with the model
+    std::vector<bb::rmt::RemoteActionGroup> actions;
     std::string modelColors;         // recolours the model by material, as a colors.txt ("name = #rrggbb" lines):
                                      // e.g. a Sphero R2-Q5 on the R2 model
     bool channelsLoaded = false;
@@ -119,6 +123,12 @@ public:
     void setTelemetryRate(int hz);
     //! Ask the droid again for its model and telemetry channels
     void requestModelInfo();
+    //! The droid's actions (BBRActions.h): read them, perform one (trigger / toggle), bind one to a button.
+    void requestActions();
+    void requestAction(uint8_t group, uint8_t index, bb::rmt::ActionValue value);
+    //! A hold action: call every frame while its button is held. The link thread starts it and renews it every
+    //! 100 ms, and stops it once the calls stop.
+    void holdAction(uint8_t group, uint8_t index);
 
     static const int NUM_AXES = bb::rmt::NUM_DEFAULT_AXES;
     //! The axis values this input produces, as the droid sees them (UNIT_UNITY, 0..1): [0..18] the primary (left)
@@ -155,7 +165,8 @@ private:
     std::mutex mutex_;               // guards everything below
     ControlInput input_;
     unsigned long inputMs_ = 0;
-    enum CommandType { DISCOVER, PAIR, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS, GET_MODEL, RESET_ESTOP };
+    enum CommandType { DISCOVER, PAIR, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS, GET_MODEL, RESET_ESTOP,
+                       GET_ACTIONS, DO_ACTION };
     struct Command {
         CommandType type;
         DiscoveredNode node;
@@ -175,6 +186,13 @@ private:
     unsigned long telemRenewMs_ = 0, frameMs_ = 0, statsStartMs_ = 0;
     unsigned framesInWindow_ = 0, completeInWindow_ = 0, packetsInWindow_ = 0;
     bool modelRequested_ = false;
+    // hold action: what the UI holds and when it last said so (guarded); what the link thread sends (link thread)
+    int holdGroup_ = -1, holdIndex_ = -1;
+    unsigned long holdMs_ = 0;
+    int heldGroup_ = -1, heldIndex_ = -1;
+    unsigned long heldRenewMs_ = 0;
+    void stepHold();
+    void loadActions(const bb::rmt::NodeDescription& node);   // link thread
     int spheroReported_ = -1;   // the Sphero battery state / sleep we last told the user about (-1: none)
     TelemetryPlayback channelPlayback_, basePlayback_;
     void onTelemetryFrame(const bb::rmt::TelemetryFrame& f);

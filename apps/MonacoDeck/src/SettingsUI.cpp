@@ -156,6 +156,7 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
         };
         row("Droid type", bb::rmt::droidTypeName(st.droidType));
         row("Model", !st.modelKnown ? "(not told)" : st.modelName.empty() ? "(none)" : st.modelName);
+        row("Version", st.droidVersion.empty() ? "(not told)" : st.droidVersion);
         std::filesystem::path shown(prefs.modelInUse);
         row("Shown", prefs.modelInUse.empty() ? "-" : shown.has_parent_path() ? (shown.parent_path().filename() / shown.filename()).string() : prefs.modelInUse);
         char b[160];
@@ -725,6 +726,62 @@ void parametersTab(Link& link, const LinkStatus& st, float scale, AppPrefs& pref
     ImGui::EndDisabled();
 }
 
+// The droid's actions: fire, switch or hold them, pin them to the main screen, bind them to a gamepad button
+void actionsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
+    driveInMenuToggle(prefs);
+    if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Droids)."); return; }
+    if(!st.actionsLoaded) {
+        ImGui::TextColored(MUTED, "%s", st.busy ? st.busyText.c_str() : "No actions read from this droid (older firmware?).");
+        if(ImGui::Button("Read actions")) link.requestActions();
+        return;
+    }
+    DroidSetup* setup = prefs.currentSetup();
+    ImGui::BeginChild("actions", ImVec2(0, -(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y)));
+    if(st.actions.empty()) ImGui::TextColored(MUTED, "This droid has no actions.");
+    for(size_t g = 0; g < st.actions.size(); g++) {
+        const RemoteActionGroup& grp = st.actions[g];
+        if(!ImGui::CollapsingHeader(grp.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
+        if(!ImGui::BeginTable(grp.name.c_str(), 3, ImGuiTableFlags_SizingStretchProp)) continue;
+        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+        ImGui::TableSetupColumn("do", ImGuiTableColumnFlags_WidthStretch, 1.0f);
+        ImGui::TableSetupColumn("pin", ImGuiTableColumnFlags_WidthFixed);
+        for(size_t i = 0; i < grp.actions.size(); i++) {
+            const RemoteAction& a = grp.actions[i];
+            ImGui::PushID(int(g) << 8 | int(i));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::AlignTextToFramePadding();
+            ImGui::Text("%s", a.name.c_str());
+            ImGui::TableNextColumn();
+            if(a.type == ACTION_TRIGGER) {
+                if(ImGui::Button("Fire", ImVec2(-FLT_MIN, 0))) link.requestAction(g, i, ACTION_ON);
+            } else if(a.type == ACTION_TOGGLE) {
+                if(ImGui::Button(a.state ? "On -- switch off" : "Off -- switch on", ImVec2(-FLT_MIN, 0))) link.requestAction(g, i, ACTION_FLIP);
+            } else {
+                ImGui::Button("Hold", ImVec2(-FLT_MIN, 0));
+                if(ImGui::IsItemActive()) link.holdAction(g, i);
+            }
+            ImGui::TableNextColumn();
+            std::string key = grp.name + "/" + a.name;
+            bool pinned = setup != nullptr && std::find(setup->pinnedActions.begin(), setup->pinnedActions.end(), key) != setup->pinnedActions.end();
+            ImGui::BeginDisabled(setup == nullptr);
+            if(ImGui::Checkbox("Pin", &pinned) && setup != nullptr) {
+                if(pinned) setup->pinnedActions.push_back(key);
+                else setup->pinnedActions.erase(std::remove(setup->pinnedActions.begin(), setup->pinnedActions.end(), key), setup->pinnedActions.end());
+                if(!prefs.setupsDir.empty()) Setups::save(prefs.setupsDir, *setup);
+            }
+            ImGui::EndDisabled();
+            ImGui::PopID();
+        }
+        ImGui::EndTable();
+    }
+    touchScroll();
+    ImGui::EndChild();
+    if(ImGui::Button("Refresh")) link.requestActions();
+    ImGui::SameLine();
+    ImGui::TextColored(MUTED, "Pinned actions show on the main screen. Only the remote that drives the droid can fire them.");
+}
+
 void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     if(ImGui::Checkbox("Full screen", &prefs.fullscreen)) prefs.changed = true;
     ImGui::SameLine();
@@ -878,6 +935,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
         if(ImGui::BeginTabItem("Droids", nullptr, tabFlags("droids"))) { droidsTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale, prefs); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Actions", nullptr, tabFlags("actions"))) { actionsTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Telemetry", nullptr, tabFlags("telemetry"))) { telemetryTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Display", nullptr, tabFlags("display"))) { displayTab(st, prefs, scale); ImGui::EndTabItem(); }
         ImGui::EndTabBar();

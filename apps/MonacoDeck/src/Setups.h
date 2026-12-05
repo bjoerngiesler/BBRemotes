@@ -16,6 +16,7 @@ struct DroidSetup {
     std::string satDevice;     // SATELLITE: the USB serial port
     std::string satRadio;      // SATELLITE: empty = a SatBridge board (radio as flashed); else a Monaco remote as the
     int satChannel = 0;        // bridge, switched to this radio ("espnow", "xbee", "ble", "udp") and channel (0: default)
+    std::vector<std::string> pinnedActions;   // the droid's actions shown as buttons on the main screen ("Group/Name")
 };
 
 namespace Setups {
