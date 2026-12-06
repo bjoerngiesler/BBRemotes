@@ -1,6 +1,6 @@
 #include "UI/UI.h"
 
-static const uint8_t BATTERY_W = 44;   // top bar: "100%" + battery symbol
+static const uint8_t BATTERY_W = 20;   // top bar: the battery symbol (the fill says enough, no percentage)
 #include "UI/Icons.h"
 #include <algorithm>
 #include "Todo/RRemote.h"
@@ -880,7 +880,9 @@ void UI::drawGUI(int part) {
         } else {
             topLabel_->draw();
         }
-        battery_->setLevel(Input::inst.battery);
+        // The right remote's screen shows the right remote's battery (empty while it doesn't send)
+        bool rightShown = mainWidget_ == mainVis_.get() && mainVis_->index() == 1;
+        battery_->setLevel(rightShown ? remoteVisR_->otherBattery() : Input::inst.battery);
         battery_->draw();
         droidSignal_->draw();   // the two signal bars in different cycles: a bar change is ~5 display commands
     }

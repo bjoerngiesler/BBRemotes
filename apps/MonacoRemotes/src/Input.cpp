@@ -654,6 +654,7 @@ Result Input::updateTransmitter(bb::rmt::Transmitter* trans) {
 
   trans->setAxisValue(pot1Axis, pot1, bb::rmt::UNIT_UNITY);
   trans->setAxisValue(pot2Axis, pot2, bb::rmt::UNIT_UNITY);
+  trans->setAxisValue(battAxis, constrain(battery, 0.0f, 1.0f), bb::rmt::UNIT_UNITY);   // the left remote shows the right one's
 
   trans->setAxisValue(btn1Axis, effective_[BUTTON_1], bb::rmt::UNIT_RAW);
   trans->setAxisValue(btn2Axis, effective_[BUTTON_2], bb::rmt::UNIT_RAW);

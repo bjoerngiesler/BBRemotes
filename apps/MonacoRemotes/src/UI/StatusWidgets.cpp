@@ -61,14 +61,10 @@ Result BatteryWidget::draw() {
         needsFullRedraw_ = false;
     }
 
-    // layout from the right: nub (2px), body 19x7, gap, "100%"
-    int bx2 = x_ + width_ - 4, bx1 = bx2 - 18;
+    // layout from the right: nub (2px), body 7 high over the rest of the width, 1px gap to the title
+    int bx2 = x_ + width_ - 4, bx1 = x_ + 1;
     int by1 = y_ + (height_ - 7)/2, by2 = by1 + 6;
     Display::display.rect(x_, y_, x_ + width_ - 1, y_ + height_ - 1, Display::BLACK, true);
-
-    String txt = String(percent_ < 0 ? 0 : percent_) + "%";
-    int tx = bx1 - 3 - txt.length() * Display::CHAR_WIDTH;
-    Display::display.text(tx, y_, Display::WHITE, txt);
 
     Display::display.rect(bx1, by1, bx2, by2, Display::WHITE, false);
     Display::display.rect(bx2 + 1, by1 + 2, bx2 + 2, by2 - 2, Display::WHITE, true);

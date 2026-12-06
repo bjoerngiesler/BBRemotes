@@ -22,6 +22,8 @@ public:
     virtual Result draw();
     virtual Result visualizeFromControlPacket(const MControlPacket& packet);
     virtual Result visualizeFromInput();
+    //! The other remote's battery (0..1) from its last control packet; NaN if none came in the last 2 s
+    float otherBattery() const;
     virtual void takeInputFocus();
     void encTurn(float enc);
 
@@ -50,6 +52,8 @@ protected:
         POT2_SELECTED
     };
     PotSelected potSelected_;
+    float otherBattery_ = NAN;
+    unsigned long otherBatteryMs_ = 0;
 };
 
 #endif // RREMOTEVISWIDGET_H

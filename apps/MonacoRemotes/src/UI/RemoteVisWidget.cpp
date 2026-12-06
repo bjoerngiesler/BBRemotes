@@ -178,6 +178,10 @@ Result RemoteVisWidget::visualizeFromInput() {
     return RES_OK;
 }
 
+float RemoteVisWidget::otherBattery() const {
+    return (otherBatteryMs_ != 0 && millis() - otherBatteryMs_ < 2000) ? otherBattery_ : NAN;
+}
+
 // The other remote: what it transmits. Which of its buttons does incremental rotation isn't in the packet.
 Result RemoteVisWidget::visualizeFromControlPacket(const bb::rmt::MControlPacket& packet) {
     float h = packet.getAxis(0, UNIT_UNITY_CENTERED), v = packet.getAxis(1, UNIT_UNITY_CENTERED);
@@ -193,6 +197,9 @@ Result RemoteVisWidget::visualizeFromControlPacket(const bb::rmt::MControlPacket
 
     pot1_->setAngle(packet.getAxis(8, UNIT_DEGREES));
     pot2_->setAngle(packet.getAxis(9, UNIT_DEGREES));
+
+    otherBattery_ = packet.getAxis(10, UNIT_UNITY);
+    otherBatteryMs_ = millis();
 
     for(int i=0; i<4; i++) mainBtns_[i]->setPressed(packet.getAxis(11+i, UNIT_UNITY) > 0);
     crosshair_->setBackgroundColor(packet.getAxis(15, UNIT_UNITY) > 0 ? Theme::RED_ACTIVE : Display::BLACK);

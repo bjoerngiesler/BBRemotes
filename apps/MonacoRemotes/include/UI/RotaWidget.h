@@ -13,6 +13,7 @@ public:
 
     void showIndex(unsigned int i);
     void showFirst() { showIndex(0); }
+    unsigned int index() const { return index_; }
     void showNext() { if(widgets_.size() > 0 && index_ < widgets_.size()-1) showIndex(index_+1); }
     void showPrevious() { if(index_>0) showIndex(index_-1); }
 

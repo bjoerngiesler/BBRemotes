@@ -31,7 +31,7 @@ protected:
     int drawnBars_ = -1;
 };
 
-//! Battery: percentage text and a battery symbol filled green / yellow (<= 40%) / red (<= 15%).
+//! Battery: a battery symbol filled green / yellow (<= 40%) / red (<= 15%), no text.
 //! Redraws only when the shown value (rounded to 5%) changes.
 class BatteryWidget: public Widget {
 public:
