@@ -30,6 +30,11 @@ struct UrdfVisual {
 struct UrdfLink {
     std::string name;
     std::vector<UrdfVisual> visuals;
+    // <bbr:cutaway role="shell|inside"/>: how the link appears in cutaway views (side and front elevations).
+    // SHELL: its half towards the viewer is cut away (BB-8's ball); INSIDE: drawn only in cutaway views (the
+    // mechanism inside the shell, which the normal view would show through the depth sort's seams).
+    enum Cutaway { NORMAL, SHELL, INSIDE };
+    Cutaway cutaway = NORMAL;
 };
 
 struct UrdfJoint {

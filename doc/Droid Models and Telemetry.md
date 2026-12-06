@@ -67,6 +67,17 @@ Sources of a joint value, tried in order until one has data:
 | `input="<input>"` | the droid's input as computed from what Monaco Deck sends, through the droid's mix -- "what I command" |
 | (none) | the joint stays at its zero position |
 
+**Cutaway views.** A link can say how it appears in the side and front views (orthographic elevations fixed to
+the droid, in the Simulator; Monaco Deck can use the same): `<bbr:cutaway role="shell"/>` cuts away its half
+towards the viewer (BB-8's ball), `<bbr:cutaway role="inside"/>` shows it only in those views (the mechanism
+inside a shell: BB-8's frame and counterweight, which the normal view would show through the depth sort's
+seams). Links without it look the same in every view.
+
+```xml
+<link name="ball"> ...visuals... <bbr:cutaway role="shell"/></link>
+<link name="weight"> ...visuals... <bbr:cutaway role="inside"/></link>
+```
+
 The root link's attitude comes from base telemetry (heading, pitch, roll) unless the model binds it otherwise; for D-O, `state.pitch` binds to the chassis joint, since the IMU sits in the chassis, not on the whole droid.
 
 DroidView then becomes generic: parse the model, compute forward kinematics every frame, draw. The D-O-specific part names and the named pose fields go away; the Simulator writes joint values by name.
@@ -107,6 +118,8 @@ The user can still choose a model file by hand, which then wins. Models of publi
 ## In the Simulator, and sim-to-real
 
 - The Simulator loads the same model for drawing and serves the channel registry with its simulated values.
+  Besides the 3D view it draws the model in side and front cutaway views (V toggles them), driven by the same
+  channels -- so Monaco Deck could show the same views from the real droid's telemetry.
 - The URDF's inertial data seeds the simulation's physics parameters. The D-O simulation is a reduced planar model with its own parameters (chassis pendulum, neck, wheels), so this is a mapping per droid, not a generic multibody simulation. A generic engine that reads URDF or MJCF (e.g. MuJoCo) is a possible later step, not part of this.
 - **Sim-to-real loop:** the Simulator acts as the transmitter for the real droid and runs its own simulated droid on the same inputs; both record the same channels (droid over ESP-NOW or its log; the echoed control sequence number aligns inputs and responses); a fit adjusts the physics parameters to minimise the difference; the Simulator's Physics tab shows and keeps the result.
 

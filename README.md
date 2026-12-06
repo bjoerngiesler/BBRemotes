@@ -235,7 +235,7 @@ afford more.
 | [`host`](host) | Arduino compatibility layer and BLE backends for macOS and Linux |
 | [`apps/MonacoRemotes`](apps/MonacoRemotes) | Firmware of the Monaco remotes |
 | [`apps/MonacoDeck`](apps/MonacoDeck) | Monaco Deck, the handheld and PC transmitter |
-| [`apps/Simulator`](apps/Simulator) | The simulated D-O |
+| [`apps/Simulator`](apps/Simulator) | Simulated droids (D-O, BB-8) as plugins, and a batch runner for tuning |
 | [`apps/models`](apps/models) | Droid models (URDF) |
 | [`examples`](examples) | Starting points and host tools |
 | [`doc`](doc) | Background: the [Monaco Control System presentation](doc/20251201%20Monaco%20Control%20System.pdf), protocol notes, testing guide |

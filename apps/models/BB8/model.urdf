@@ -43,6 +43,7 @@
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="ball.stl"/></geometry><material name="white"/></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="ball_rings.stl"/></geometry><material name="orange"/></visual>
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="ball_rings_inner.stl"/></geometry><material name="grey"/></visual>
+    <bbr:cutaway role="shell"/>
     <inertial><origin xyz="0 0 0"/><mass value="4.0"/><inertia ixx="0.17" iyy="0.17" izz="0.17" ixy="0" ixz="0" iyz="0"/></inertial>
   </link>
   <joint name="ball" type="continuous">
@@ -50,6 +51,37 @@
     <origin xyz="0.00000 0.00000 0.25300" rpy="0 0 0"/><axis xyz="0 1 0"/>
     <bbr:source telemetry="drive.ball_ang"/>
     <bbr:source integrate="state.speed" scale="3.95257"/>
+  </joint>
+  <link name="frame_roll_link">
+  </link>
+  <joint name="frame_roll" type="revolute">
+    <parent link="yaw_link"/><child link="frame_roll_link"/>
+    <origin xyz="0.00000 0.00000 0.25300" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
+    <bbr:source telemetry="base.roll"/>
+  </joint>
+  <link name="frame">
+    <visual><origin xyz="0 0 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.014" length="0.4706"/></geometry><material name="grey"/></visual>
+    <visual><origin xyz="0 0 0.1012" rpy="0 0 0"/><geometry><cylinder radius="0.010" length="0.2024"/></geometry><material name="grey"/></visual>
+    <visual><origin xyz="0 0 0.2024" rpy="0 0 0"/><geometry><box size="0.05 0.20 0.012"/></geometry><material name="grey"/></visual>
+    <visual><origin xyz="0 0.1771 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.032" length="0.07"/></geometry><material name="black"/></visual>
+    <visual><origin xyz="0 -0.1771 0" rpy="1.5708 0 0"/><geometry><cylinder radius="0.032" length="0.07"/></geometry><material name="black"/></visual>
+    <bbr:cutaway role="inside"/>
+  </link>
+  <joint name="frame_pitch" type="revolute">
+    <parent link="frame_roll_link"/><child link="frame"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-1.5" upper="1.5" effort="10" velocity="10"/>
+    <bbr:source telemetry="body.pitch"/>
+  </joint>
+  <link name="weight">
+    <visual><origin xyz="0 0 -0.0775" rpy="0 0 0"/><geometry><cylinder radius="0.008" length="0.1550"/></geometry><material name="black"/></visual>
+    <visual><origin xyz="0 0 -0.1550" rpy="0 0 0"/><geometry><box size="0.10 0.16 0.07"/></geometry><material name="orange"/></visual>
+    <bbr:cutaway role="inside"/>
+    <inertial><origin xyz="0 0 -0.155"/><mass value="4.5"/><inertia ixx="0.01" iyy="0.01" izz="0.01" ixy="0" ixz="0" iyz="0"/></inertial>
+  </link>
+  <joint name="weight_roll" type="revolute">
+    <parent link="frame"/><child link="weight"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-0.8" upper="0.8" effort="10" velocity="10"/>
+    <bbr:source telemetry="body.roll_servo" scale="-0.0174533"/>
   </joint>
   <link name="dome_pitch_link">
   </link>

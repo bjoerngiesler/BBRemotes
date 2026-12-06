@@ -335,10 +335,12 @@ bool DroidView::loadFile(const std::string& path, bool zUp, int quarterTurns, st
 // Camera orbits the target on a sphere, looking at it.
 struct ViewBasis { V3 eye, fwd, right, up; };
 static ViewBasis viewBasis(const DroidView::Camera& cam) {
-    const V3 target = {0, 0.11f, 0};
+    const V3 target = {0, cam.targetY, 0};
     float az = cam.azimuth * D2R, el = cam.elevation * D2R;
     ViewBasis v;
-    v.eye = target + V3{cosf(el) * sinf(az), sinf(el), cosf(el) * cosf(az)} * cam.distance;
+    // an elevation looks from far away, so that every depth stays positive (the depth sort needs that)
+    float dist = cam.ortho ? std::max(cam.distance, 20.0f) : cam.distance;
+    v.eye = target + V3{cosf(el) * sinf(az), sinf(el), cosf(el) * cosf(az)} * dist;
     v.fwd = normalize(target - v.eye);
     v.right = normalize(cross(v.fwd, V3{0, 1, 0}));
     v.up = cross(v.right, v.fwd);
@@ -468,6 +470,7 @@ bool DroidView::loadURDF(const std::string& path, std::string& error, const std:
             Part p;
             p.name = m.links[li].name;
             p.link = int(li);
+            p.cutaway = int(m.links[li].cutaway);
             colour(p, vis.material, vis.rgba[0], vis.rgba[1], vis.rgba[2]);
             M3 R = rpyMatrix(vis.rpy);
             for(int i = 0; i < 3; i++) for(int j = 0; j < 3; j++) p.vis[3 * i + j] = R.m[i][j];
@@ -616,13 +619,26 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
     V3 eye = vb.eye, fwd = vb.fwd, right = vb.right, up = vb.up;
     V3 light = normalize(right * -0.4f + up * 0.8f - fwd * 0.5f); // from the upper left, behind the camera
 
+    // perspective, or orthographic for elevations (focal = pixels per metre)
+    const bool ortho = cam.ortho;
+    auto proj = [&](V3 r, float z) {
+        float k = ortho ? focal : focal / z;
+        return ImVec2(center.x + dot(r, right) * k, center.y - dot(r, up) * k);
+    };
+    const float NEAR = ortho ? -1e9f : 0.05f;   // an elevation draws everything, whatever its depth
+
     M3 yaw = rotY(-pose.yaw * D2R);
     tris_.clear();
     for(const Part& p: parts_) {
         M3 rot = {{{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}};
         V3 offset = {0, 0, 0};
+        if(p.cutaway == UrdfLink::INSIDE && !cam.cutaway) continue;
+        // a shell in a cutaway view: triangles nearer than the link's origin are cut away
+        bool cut = cam.cutaway && p.cutaway == UrdfLink::SHELL && posePtr == nullptr;
+        float cutDepth = 0;
         if(posePtr == nullptr) {
             if(p.link < 0 || size_t(p.link) * 12 + 12 > linkXf_.size()) continue;
+            if(cut) { const float* x = &linkXf_[12 * p.link]; cutDepth = dot(V3{x[9], x[10], x[11]} - eye, fwd); }
             const float* x = &linkXf_[12 * p.link];
             M3 Rl = m3From(x), Rv = m3From(p.vis);
             rot = Rl * Rv;
@@ -680,8 +696,8 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
             }
             V3 ra = a - eye, rb = b - eye, rc = c - eye;
             float za = dot(ra, fwd), zb = dot(rb, fwd), zc = dot(rc, fwd);
-            if(za < 0.05f || zb < 0.05f || zc < 0.05f) continue; // behind the camera
-            auto proj = [&](V3 r, float z) { return ImVec2(center.x + dot(r, right) / z * focal, center.y - dot(r, up) / z * focal); };
+            if(za < NEAR || zb < NEAR || zc < NEAR) continue; // behind the camera
+            if(cut && za + zb + zc < 3 * cutDepth) continue;
             Tri tri;
             tri.depth = za + zb + zc;
             tri.a = proj(ra, za); tri.b = proj(rb, zb); tri.c = proj(rc, zc);
@@ -697,12 +713,11 @@ void DroidView::render(ImDrawList* dl, ImVec2 center, float focal, const Camera&
             V3 c = {st.v[6] - sceneOff_[0], st.v[7] - sceneOff_[1], st.v[8] - sceneOff_[2]};
             V3 ra = a - eye, rb = b - eye, rc = c - eye;
             float za = dot(ra, fwd), zb = dot(rb, fwd), zc = dot(rc, fwd);
-            if(za < 0.05f || zb < 0.05f || zc < 0.05f) continue;
+            if(za < NEAR || zb < NEAR || zc < NEAR) continue;
             V3 n = normalize(cross(b - a, c - a));
             if(dot(n, eye - a) < 0) n = n * -1.0f;
             float shade = 0.38f + 0.62f * std::max(0.0f, dot(n, light));
             ImU32 col = IM_COL32((int)(255 * st.r * shade), (int)(255 * st.g * shade), (int)(255 * st.b * shade), 255);
-            auto proj = [&](V3 r, float z) { return ImVec2(center.x + dot(r, right) / z * focal, center.y - dot(r, up) / z * focal); };
             Tri tri;
             tri.depth = za + zb + zc;
             tri.a = proj(ra, za); tri.b = proj(rb, zb); tri.c = proj(rc, zc);

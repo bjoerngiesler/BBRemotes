@@ -33,6 +33,11 @@ public:
         float azimuth = 40;     // degrees around the vertical; 0 = from the droid's right side, + = more from the front
         float elevation = 18;   // degrees above the horizon
         float distance = 1.05;  // meters from the target
+        // Orthographic (an elevation: side or front view): no perspective, focalPixels is pixels per metre.
+        bool ortho = false;
+        // Cutaway (URDF): links marked shell lose their half towards the viewer, links marked inside appear
+        bool cutaway = false;
+        float targetY = 0.11f;  // height of the point the camera looks at (model frame), metres
     };
 
     //! A simple D-O made of primitives (wheel halves, chassis, neck, dome head), articulated like the CAD model:
@@ -78,6 +83,7 @@ private:
         float r, g, b;
         std::vector<float> n;        // per vertex: normal, averaged over the faces around it (see smoothNormals())
         int link = -1;               // URDF: the link it belongs to, and the visual's origin in it (R row-major, t)
+        int cutaway = 0;             // UrdfLink::Cutaway
         float vis[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};
     };
     void render(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const Pose* pose);

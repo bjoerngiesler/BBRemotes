@@ -197,8 +197,11 @@ def visual(mesh, material, xyz="0 0 0", rpy="0 0 0"):
     return (f'    <visual><origin xyz="{xyz}" rpy="{rpy}"/><geometry><mesh filename="{mesh}"/></geometry>'
             f'<material name="{material}"/></visual>\n')
 
-def link(name, visuals="", inertial=None):
+def link(name, visuals="", inertial=None, cutaway=None):
+    """cutaway: "shell" (cut open in side and front views) or "inside" (shown only there)"""
     s = f'  <link name="{name}">\n' + visuals
+    if cutaway:
+        s += f'    <bbr:cutaway role="{cutaway}"/>\n'
     if inertial:
         m, xyz, ixx, iyy, izz = inertial
         s += f'    <inertial><origin xyz="{xyz}"/><mass value="{m}"/><inertia ixx="{ixx}" iyy="{iyy}" izz="{izz}" ixy="0" ixz="0" iyz="0"/></inertial>\n'

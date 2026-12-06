@@ -137,6 +137,11 @@ bool UrdfModel::load(const std::string& path, std::string& error) {
             UrdfLink l;
             l.name = c->attr("name");
             for(auto& v: c->children) {
+                if(v->name == "bbr:cutaway") {
+                    std::string role = v->attr("role");
+                    l.cutaway = role == "shell" ? UrdfLink::SHELL : role == "inside" ? UrdfLink::INSIDE : UrdfLink::NORMAL;
+                    continue;
+                }
                 if(v->name != "visual") continue;
                 UrdfVisual vis;
                 origin(v->child("origin"), vis.xyz, vis.rpy);

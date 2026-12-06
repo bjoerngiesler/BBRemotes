@@ -11,7 +11,12 @@ Two bodies, each with its meshes in its own frame (REP-103: x forward, y left, z
                                                                                         on the ball, on top
 Kinematic tree:
     base_footprint -> base_x, base_y (odometry), base_yaw (heading) -> yaw_link
-      ball           continuous about y at the ball's centre: rolling, speed / radius
+      ball           continuous about y at the ball's centre: rolling, speed / radius (a shell: cut open in the
+                     simulator's side and front views)
+      frame_roll     revolute about x at the ball's centre: the axle's lean (base.roll)
+        frame_pitch  revolute about y: the frame and counterweight swinging about the axle (body.pitch)
+          weight_roll  revolute about x: the counterweight tilted sideways by the roll servo (body.roll_servo)
+                     frame and counterweight are inside the ball: shown only in the side and front views
       dome_pitch     revolute about y at the ball's centre  \\  the dome's tilt on the ball (BB-8's head pitch and
       dome_roll      revolute about x at the ball's centre  /   roll, relative to the vertical)
         dome_heading continuous about the dome's own axis, at the top of the ball
@@ -25,6 +30,11 @@ from meshgen import (write_stl, sphere_regions, disc_z, urdf_header, materials, 
 R = 0.253          # m: ball radius (BB8Config, as in the simulation)
 DOME_R = 0.15      # m: dome radius
 DOME_SINK = 0.004  # m: how far the dome sits into the ball
+L_PEND = 0.155     # m: the counterweight's centre below the ball's centre (the simulation's l)
+
+def prim(geometry, material, xyz="0 0 0", rpy="0 0 0"):
+    """a visual with a URDF primitive (<box size=...>, <cylinder radius=... length=...>, <sphere radius=...>)"""
+    return f'    <visual><origin xyz="{xyz}" rpy="{rpy}"/><geometry>{geometry}</geometry><material name="{material}"/></visual>\n'
 
 def main():
     here = os.path.dirname(os.path.abspath(__file__))
@@ -55,9 +65,25 @@ def main():
     u += materials(colours)
     u += base_joints(roll=False)
     u += link("ball", visual("ball.stl", "white") + visual("ball_rings.stl", "orange") + visual("ball_rings_inner.stl", "grey"),
-              inertial=(4.0, "0 0 0", 0.17, 0.17, 0.17))
+              inertial=(4.0, "0 0 0", 0.17, 0.17, 0.17), cutaway="shell")
     u += joint("ball", "continuous", "yaw_link", "ball", ['telemetry="drive.ball_ang"', f'integrate="state.speed" scale="{1 / R:.5f}"'],
                xyz=(0, 0, R), axis="0 1 0")
+    # the drive inside: axle, mast and counterweight (cutaway views only)
+    u += link("frame_roll_link")
+    u += joint("frame_roll", "revolute", "yaw_link", "frame_roll_link", ['telemetry="base.roll"'], xyz=(0, 0, R), axis="1 0 0", limit=(-0.8, 0.8))
+    u += link("frame", prim(f'<cylinder radius="0.014" length="{2 * 0.93 * R:.4f}"/>', "grey", rpy="1.5708 0 0")
+                       + prim(f'<cylinder radius="0.010" length="{0.80 * R:.4f}"/>', "grey", xyz=f"0 0 {0.40 * R:.4f}")
+                       + prim('<box size="0.05 0.20 0.012"/>', "grey", xyz=f"0 0 {0.80 * R:.4f}")
+                       + prim(f'<cylinder radius="0.032" length="0.07"/>', "black", xyz=f"0 {0.70 * R:.4f} 0", rpy="1.5708 0 0")
+                       + prim(f'<cylinder radius="0.032" length="0.07"/>', "black", xyz=f"0 {-0.70 * R:.4f} 0", rpy="1.5708 0 0"),
+              cutaway="inside")
+    u += joint("frame_pitch", "revolute", "frame_roll_link", "frame", ['telemetry="body.pitch"'], axis="0 1 0", limit=(-1.5, 1.5))
+    u += link("weight", prim(f'<cylinder radius="0.008" length="{L_PEND:.4f}"/>', "black", xyz=f"0 0 {-L_PEND / 2:.4f}")
+                        + prim('<box size="0.10 0.16 0.07"/>', "orange", xyz=f"0 0 {-L_PEND:.4f}"),
+              inertial=(4.5, f"0 0 {-L_PEND}", 0.01, 0.01, 0.01), cutaway="inside")
+    # the roll servo's angle is the counterweight's angle to the frame (servo degrees, reduction 1); + = weight
+    # to the right, which turns it about -x
+    u += joint("weight_roll", "revolute", "frame", "weight", ['telemetry="body.roll_servo" scale="-0.0174533"'], axis="1 0 0", limit=(-0.8, 0.8))
     u += link("dome_pitch_link") + link("dome_roll_link")
     u += joint("dome_pitch", "revolute", "yaw_link", "dome_pitch_link", ['telemetry="dome.pitch"'], xyz=(0, 0, R), axis="0 1 0", limit=(-0.8, 0.8))
     u += joint("dome_roll", "revolute", "dome_pitch_link", "dome_roll_link", ['telemetry="dome.roll"'], axis="1 0 0", limit=(-0.8, 0.8))
