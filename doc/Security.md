@@ -54,16 +54,18 @@ it drives again. An attack that blocks the link stops the droid; it doesn't make
 
 ## Planned
 
-Transport encryption with a per-droid key (see doc/TODO-1.0.md, E1):
+Transport encryption with a key per droid, made from a password (see doc/TODO-1.0.md, E1):
 
-- the droid generates a 128-bit secret on first boot, stores it, and hands it to the transmitter during pairing;
-  a reset on the droid makes a new one;
-- ESP-NOW encryption for paired peers, with a key derived from that secret; XBee AES; BLE bonding with
-  encryption;
-- optionally: pairing only while the droid is in pairing mode (a button, or a time window after power-on).
+- the builder chooses a password at the droid's first build (a file in the project folder that git ignores);
+  the build turns it into a 128-bit key and compiles it in. No pairing button is needed on the droid;
+- each remote and Monaco Deck stores a default password, entered once. When pairing, you choose between the
+  default and a password for just this droid, e.g. another builder's;
+- pairing proves that both sides know the key without sending it; ESP-NOW encryption for paired peers, XBee
+  AES, BLE bonding with encryption.
 
-This will make reading the traffic and sending in someone else's name much harder. UDP stays unencrypted; use
-your own network.
+This will make reading the traffic and sending in someone else's name much harder, but the protection is only
+as good as the password: choose a long one. Anyone who knows it, or has the droid in hand and reads its flash,
+has full access. UDP stays unencrypted; use your own network.
 
 ## Reporting a security problem
 
