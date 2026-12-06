@@ -172,6 +172,15 @@ const Icon Icons::RENAME = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
     D.line(x+1, y+17, x+4, y+16, fg);
 }};
 
+const Icon Icons::KEY = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
+    uint8_t gold = acc(Display::YELLOW, fg, bg);
+    D.circle(x+4, y+8, 4, gold, false);      // bow
+    D.line(x+8, y+8, x+15, y+8, gold);       // shaft
+    D.line(x+8, y+9, x+15, y+9, gold);
+    D.line(x+12, y+10, x+12, y+12, gold);    // bit
+    D.line(x+15, y+10, x+15, y+13, gold);
+}};
+
 const Icon Icons::PAIR = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
     D.rect(x, y+5, x+9, y+12, fg, false);
     D.rect(x+6, y+5, x+15, y+12, acc(Display::LIGHTGREEN1, fg, bg), false);

@@ -26,7 +26,7 @@ namespace rmt {
 	- The node answers with a challenge (its key ID and a random number), the requester with a proof that it
 	  knows the node's pairing key (BBRCrypto.h), and the node with a pairing reply that proves the same back.
 	  Neither the key nor the password goes over the air. Transports where an encrypted peer drops unencrypted
-	  frames (ESP-NOW) send these four as broadcasts; `target` (the last 3 bytes of the receiver's address) says
+	  frames (ESP-NOW) send these four as broadcasts; `target` (3 bytes of the hash of the receiver's address) says
 	  whom they are for.
 	- Pairing introductions are reserved (not used in 1.0)
 	- Come-alive packets are broadcast after boot and after a channel change

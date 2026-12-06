@@ -73,11 +73,12 @@ void Dialog::setValue(const String& value) {
     delay(1);
     makeValueString(value);
     delay(1);
-    valueLabel_->setTitle(String("[") + valueString_ + "]");
+    updateText();
     delay(1);
     cursor_ = 0;
+    offset_ = 0;
     delay(1);
-    cursorLabel_->setTitle(cursorString());
+    updateText();
     delay(1);
     reposition();
     delay(1);
@@ -89,9 +90,10 @@ void Dialog::setMaxLen(unsigned int maxlen) {
     type_ = TEXT;
     maxlen_ = maxlen;
     cursor_ = 0;
+    offset_ = 0;
     makeValueString(valueString_);
-    cursorLabel_->setTitle(cursorString());
-    valueLabel_->setTitle(String("[") + valueString_ + "]");
+    updateText();
+    updateText();
     reposition();
     bb::printf("setMaxLen() done\n");
 }
@@ -125,12 +127,12 @@ void Dialog::focusNext() {
     if(focusedWidget_ == nullptr || focusedWidget_ == cancelLabel_.get()) {
         focusedWidget_ = valueLabel_.get();
         cursor_ = 0;
-        cursorLabel_->setTitle(cursorString());
+        updateText();
         cursorLabel_->setHighlighted();
     } else if(focusedWidget_ == valueLabel_.get()) {
         if(cursor_ < maxlen_-1) {
             cursor_++;
-            cursorLabel_->setTitle(cursorString());
+            updateText();
             cursorLabel_->setHighlighted();
         } else {
             focusedWidget_ = okLabel_.get();
@@ -151,7 +153,7 @@ void Dialog::focusPrev() {
     if(focusedWidget_ == nullptr || focusedWidget_ == valueLabel_.get()) {
         if(cursor_ > 0) {
             cursor_--;
-            cursorLabel_->setTitle(cursorString());
+            updateText();
             cursorLabel_->setHighlighted();
         } else {
             focusedWidget_ = cancelLabel_.get();
@@ -163,7 +165,7 @@ void Dialog::focusPrev() {
     } else {
         focusedWidget_ = valueLabel_.get();
         cursor_ = maxlen_-1;
-        cursorLabel_->setTitle(cursorString());
+        updateText();
         cursorLabel_->setHighlighted(true);
     }
     focusedWidget_->setHighlighted(true);
@@ -197,14 +199,27 @@ void Dialog::reposition() {
     cancelLabel_->setPosition(x() + width() - cancelLabel_->width() - 2, okLabel_->y());
 }
 
+unsigned int Dialog::visibleLen() const { return maxlen_ < MAX_VISIBLE ? maxlen_ : MAX_VISIBLE; }
+
 String Dialog::cursorString() {
-    char buf[maxlen_ + 1];
-    memset(buf, 0, maxlen_+1);
-    for(unsigned int i=0; i<maxlen_; i++) {
-        if(i == cursor_) buf[i] = '^';
+    unsigned int vis = visibleLen();
+    char buf[vis + 1];
+    memset(buf, 0, vis+1);
+    for(unsigned int i=0; i<vis; i++) {
+        if(i + offset_ == cursor_) buf[i] = '^';
         else buf[i] = ' ';  
     }
     return String(buf);
+}
+
+// Value and cursor of a text: the visible part, scrolled so that the cursor stays in it.
+void Dialog::updateText() {
+    unsigned int vis = visibleLen();
+    if(cursor_ < offset_) offset_ = cursor_;
+    if(cursor_ >= offset_ + vis) offset_ = cursor_ - vis + 1;
+    if(offset_ + vis > maxlen_) offset_ = maxlen_ > vis ? maxlen_ - vis : 0;
+    valueLabel_->setTitle(String("[") + valueString_.substring(offset_, offset_ + vis) + "]");
+    cursorLabel_->setTitle(cursorString());
 }
 
 String Dialog::makeValueString(const String& v) {
@@ -241,7 +256,11 @@ void Dialog::encInput(float enc) {
     } else if(type_ == TEXT) {
         currentEnc_ += enc;
         unsigned char c = valueString_[cursor_];
-        if(currentEnc_ > 20.0) {
+        if(printable_) {   // all of ' '..'~', in ASCII order
+            if(c < ' ' || c > '~') c = ' ';
+            if(currentEnc_ > 20.0) { c = (c == '~') ? ' ' : c + 1; currentEnc_ = 0; }
+            else if(currentEnc_ < -20.0) { c = (c == ' ') ? '~' : c - 1; currentEnc_ = 0; }
+        } else if(currentEnc_ > 20.0) {
             c = c+1;
             if(c > '9' && c < 'A') c = 'A';
             if(c > 'Z' && c < 'a') c = 'a';
@@ -257,17 +276,20 @@ void Dialog::encInput(float enc) {
             currentEnc_ = 0;
         }
         valueString_[cursor_] = c;
-        valueLabel_->setTitle(String("[") + valueString_ + "]");
+        updateText();
     }
 }
 
 
+// Hidden before the callback, so the callback can show another dialog (even this one again, set up anew).
 void Dialog::ok(Widget* w) {
-    if(okCallback_ != nullptr) okCallback_(this);
+    auto cb = okCallback_;
     UI::ui.hideDialog();
+    if(cb != nullptr) cb(this);
 }
 
 void Dialog::cancel(Widget* w) {
-    if(cancelCallback_ != nullptr) cancelCallback_(this);
+    auto cb = cancelCallback_;
     UI::ui.hideDialog();
+    if(cb != nullptr) cb(this);
 }

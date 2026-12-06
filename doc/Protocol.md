@@ -378,6 +378,8 @@ Byte 1 is the pairing type:
 | 4 | INTRODUCTION | reserved, not used in 1.0 | |
 | 5 | COMEALIVE | any node after boot or a channel change | node info |
 | 6 | UNPAIR_INFO | a node that unpairs, to its partner | unpair info |
+| 7 | CHALLENGE | the requested node, in answer to a request | challenge |
+| 8 | PROOF | the requester, in answer to a challenge | proof |
 
 **Node info** (discovery broadcast, discovery reply, come-alive):
 
@@ -392,11 +394,16 @@ Byte 1 is the pairing type:
 | 5 | 3..7 | protocol version (since version 1; 0 before) |
 | 6..15 | | name: up to 10 characters, zero-padded, no terminator needed |
 
+**Target.** Request, challenge, proof and reply carry the first 3 bytes of the SHA-256 of the receiving
+node's 8-byte address (as in [Node addresses](#node-addresses)). On transports where they go out as broadcasts
+(ESP-NOW, see below), a node ignores those whose target isn't its own address's.
+
 **Request:**
 
 | Byte | Bits | Field |
 |---|---|---|
-| 2..5 | | pairing secret, uint32 little-endian |
+| 2..4 | | target |
+| 5 | | reserved, 0 |
 | 6 | 0 | pair as configurator |
 | 6 | 1 | pair as transmitter |
 | 6 | 2 | pair as receiver |
@@ -405,15 +412,51 @@ Byte 1 is the pairing type:
 
 The role bits are the *requester's* roles: the requested node stores the requester with these roles.
 
+**Challenge:**
+
+| Byte | Field |
+|---|---|
+| 2..4 | target (the requester's) |
+| 5..8 | key ID of the node's pairing key, uint32 little-endian |
+| 9..16 | node nonce: 8 random bytes |
+
+**Proof:**
+
+| Byte | Field |
+|---|---|
+| 2..4 | target |
+| 5..8 | requester nonce: 4 random bytes |
+| 9..16 | the first 8 bytes of HMAC(K, "BBRp" &#124; node nonce &#124; requester nonce &#124; request byte 6 &#124; request bytes 7..16) |
+
 **Reply:**
 
 | Byte | Field |
 |---|---|
-| 2 | result: 0 OK, 1 invalid secret, 2 invalid argument, 3 unknown node, 4 already paired, 5 other error, 6 incompatible version |
+| 2 | result (below) |
 | 3 | protocol version of the replying node |
+| 4..6 | target |
+| 7..14 | result OK or already paired: the first 8 bytes of HMAC(K, "BBRr" &#124; node nonce &#124; requester nonce &#124; result byte); otherwise 0 |
+
+Results: 0 OK, 1 wrong key (another password), 2 invalid argument, 3 unknown node, 4 already paired, 5 other
+error, 6 incompatible version, 7 no key (the node has no password), 8 too many (the node can't take another
+encrypted peer).
 
 **Unpair info:** byte 2, bits 0..2: the sender's roles to lift (configurator, transmitter, receiver), as
 in the request.
+
+### Keys
+
+Every node has a **pairing key** K: 16 bytes, PBKDF2-HMAC-SHA256 of a password with the salt
+`BBRemotes pairing key v1` and 4096 iterations. A droid gets it at build time (scripts/bbr_pairing_key.py
+passes it to the compiler as `BBR_PAIRING_KEY`); remotes, Monaco Deck and the simulator derive it from a
+password the builder enters. The **key ID** is the first 4 bytes of HMAC-SHA256(K, "id"), read
+little-endian: a non-secret fingerprint that tells a remote which password a droid uses. All HMACs are
+HMAC-SHA256; "BBRp", "BBRr" and "BBRl" are the 4 ASCII bytes.
+
+A successful pairing also gives the two nodes a **link key** for transport encryption:
+HMAC(K, "BBRl" | node nonce | requester nonce), first 16 bytes. A new one with every pairing, also when the
+node was already paired. Transports that use one key for the whole radio (XBee, once it encrypts) take K
+itself. Both sides store the link key with the pairing.
 
 ### The pairing sequence
 
@@ -424,16 +467,24 @@ in the request.
 3. Each node in pairing mode whose builder ID matches (either side 0, or equal) answers with
    `DISCOVERY_REPLY`, both broadcast and straight to the asker, since broadcasts are unreliable. The
    remote collects the replies, ignoring duplicates.
-4. The user picks a node; the remote sends it a `REQUEST` with the pairing secret and its own roles. A
-   remote always pairs as configurator, and as transmitter if it is one.
-5. The node checks the protocol version, the secret, the roles and whether it already has the requester
-   paired, stores the requester, and replies. "Already paired" counts as success for the requester.
-6. If the reply's result is OK and its protocol version matches, the remote stores the node, with the
-   roles from its discovery reply.
+4. The user picks a node; the remote sends it a `REQUEST` with its own roles. A remote always pairs as
+   configurator, and as transmitter if it is one.
+5. The node checks the protocol version (reply 6 if it differs) and whether it has a key (reply 7), and
+   answers with a `CHALLENGE`: its key ID and a fresh node nonce. The challenge is valid for 5 seconds and
+   for one proof.
+6. The requester picks the key: the one given for this pairing (another builder's droid), else its own
+   default key. If the key ID differs from the key's, it stops: the droid uses another password, and the
+   remote asks for it. Otherwise it answers with a `PROOF`.
+7. The node checks the proof (reply 1 if it is wrong), the roles and whether it already has the requester
+   paired, stores the requester with the link key, and replies with its own MAC. "Already paired" counts as
+   success.
+8. The requester checks the reply's MAC and protocol version; if both are right, it stores the node with
+   the link key and the roles from its discovery reply.
 
-The **builder ID** keeps other builders' droids out of the discovery list at a meeting. It is not a
-security feature. Neither is the **pairing secret**: it is the same fixed value (0xbabeface) in all
-nodes in 1.0. See [Security.md](Security.md).
+Neither the password nor the key goes over the air, and a recorded pairing doesn't help with the next one
+(fresh nonces). Someone who records a pairing can try passwords offline against the MACs, though: hence
+PBKDF2, and the advice to choose a long password. The **builder ID** keeps other builders' droids out of
+the discovery list at a meeting; it is not a security feature. See [Security.md](Security.md).
 
 After boot, a node broadcasts `COMEALIVE` (and sends it to each paired node), so that partners that kept
 running know it is back. Before unpairing, a node sends `UNPAIR_INFO` to the partner three times, without
@@ -474,12 +525,18 @@ library stores pairings:
 All transports carry the 18-byte packet unchanged.
 
 **ESP-NOW.** One packet per ESP-NOW frame. Broadcasts go to ff:ff:ff:ff:ff:ff. Channel: the Wi-Fi
-channel, 1..13.
+channel, 1..13. Paired peers are encrypted: ESP-NOW's CCMP with the pairing's link key as the peer's LMK and
+the PMK `BBRemotes PMK v1` (16 ASCII bytes). An encrypted peer's unencrypted frames are dropped by the
+radio, so the pairing packets 2, 3, 7 and 8 go out as broadcasts, with the target saying whom they are for.
+Discovery, come-alive and unpair info are broadcasts anyway. ESP-NOW limits the number of encrypted peers
+(ESP-IDF default 7, at most 17); a node that has no room left replies 8.
 
 **XBee** (802.15.4, API mode 2). Packets go out as 64-bit-address transmit requests (frame type 0x00)
 with the packet as RF data; received packets arrive as RX frames (16 or 64-bit addresses). Broadcasts go
 to the 802.15.4 broadcast address 0xFFFF, without acknowledgement. Unicasts other than telemetry are
-acknowledged and retried by the XBee itself.
+acknowledged and retried by the XBee itself. Not encrypted in 1.0: pairing is authenticated by
+the handshake, the traffic is plain. XBee AES (one key per radio, the droid's K) follows in the next version,
+without a change to the wire protocol.
 
 **UDP.** One packet per datagram. Each node has its own unicast socket (default port 7710, or the next
 free one). Broadcasts go to the multicast group 239.255.66.82, port 7701, with multicast loopback, so
@@ -504,6 +561,21 @@ per line:
 broadcast; from the radio side it is the sender's address. `[` always starts a new line, characters
 outside brackets are ignored (log output from the other end), and lines with a wrong length, invalid hex
 or a wrong CRC are dropped.
+
+Lines starting with `~` are commands between the host and the SatBridge, for encryption on the radio
+side (the host does the pairing, the bridge the radio):
+
+| Line | From | Meaning |
+|---|---|---|
+| `~key <address> <32 hex digits>` | host | the link key for a node the host has paired with: the bridge sets it up as an encrypted peer |
+| `~key <address> -` | host | the node is no longer paired: drop its key |
+| `~key * -` | host | drop all keys (the host sends it when it starts) |
+| `~radiokey <32 hex digits>` / `none` / `-` | host | radios with one key (XBee): use this key / no encryption / the bridge's own setting |
+| `~radiokey ok` | bridge | the radio key is set |
+| `~addr <address> <type>` | bridge | in answer to `~key * -`: the bridge's radio address and protocol type letter (`E`, `X`, ...) |
+
+The host resends its keys every 5 seconds, so a bridge that restarted gets them back. A host whose bridge
+radio is ESP-NOW pairs by broadcast, like ESP-NOW nodes.
 
 ## Versioning
 

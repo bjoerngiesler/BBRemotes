@@ -40,6 +40,7 @@ namespace Icons {
     extern const Icon DELETE;     //!< bin
     extern const Icon BUTTONS;    //!< four face buttons
     extern const Icon LED;        //!< light bulb
+    extern const Icon KEY;        //!< a key: the password
     extern const Icon DEADBAND;   //!< joystick crosshair with the dead zone in the middle
     //! Transport badge as in the bottom bar ("XB", "ESP", ...), 20x18.
     const Icon* transportIcon(bb::rmt::ProtocolType type);

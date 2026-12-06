@@ -36,6 +36,8 @@ public:
 
     bool loadCurrent(const std::string& name);
     void applyRadioParams();       //!< wifi.txPower / wifi.powerSave, if Wi-Fi runs
+    //! The TX power applied: wifi.txPower, or the lowest while the remotes' link is ESP-NOW and the droid's XBee
+    int wantedTxPowerDbm() const;
 
     void protocolPairedCB(Protocol* proto, const NodeDescription& node);
     void protocolPairingChanged(Protocol* proto, const NodeDescription& node, bool paired);
@@ -60,13 +62,16 @@ public:
     Input::ButtonMode rightButtonMode(Input::Button btn);
 
     //! Left remote: bring the right remote's settings in line -- input.joyDeadband and display.ledBrightness as
-    //! on the left, its button settings from the group "rightbtn". Runs from step()
+    //! on the left, its button settings from the group "rightbtn", and the default password (parameter
+    //! pairing.key, sent if pairing.keyID differs; the left remote's password wins). Runs from step()
     //! after `delayMS`; if the right remote isn't reachable, again when it comes alive (or every 5 minutes).
     void requestRightSync(unsigned long delayMS = 0);
     bool syncRightRemote(ConsoleStream* stream = nullptr);
 
     //! The default password: droids built with it pair without asking. Only its key is kept (NVS "rss/pw_key").
-    //! Applies to the protocols at once (pairings from now on; existing ones keep their link keys).
+    //! Applies to the protocols at once (pairings from now on; existing ones keep their link keys). On the left
+    //! remote, also sent to the right remote (requestRightSync()). Parameters: pairing.keyID (read-only, the
+    //! key's fingerprint, 0 without a key) and pairing.key (secret, 32 hex digits, set only).
     bool setPassword(const std::string& password);
     bool setPairingKey(const PairingKey& key);
     const PairingKey& pairingKey() const { return MProtocol::defaultPairingKey(); }
@@ -102,6 +107,8 @@ protected:
     static int paramRead(const std::string& key, void* data, size_t maxSize);
     static bool paramWrite(const std::string& key, const void* data, size_t size);
     void applyButtonParams();
+    void migrateInterremote();
+    bool sharesInterremoteType(const std::string& name);
     //! Parameter wifi.txPower: max Wi-Fi/ESP-NOW TX power in dBm, applied whenever Wi-Fi runs (see step()).
     //! Some boards only transmit reliably below full power.
     int wifiTxPowerDbm_ = 20;
@@ -112,6 +119,7 @@ protected:
     //! Last used protocol that couldn't be loaded at boot because Wi-Fi wasn't up (UDP); loaded once it is.
     std::string pendingLoadName_;
     bool channelChangeInProgress_ = false;
+    bool satBridgeActive_ = false;
     unsigned long lastWifiRetryMs_ = 0;
     int8_t appliedTxQ_ = -128;      // what the radio reported after our last set (it rounds to supported levels)
     int appliedTxDbm_ = -1;         // wifiTxPowerDbm_ at that time

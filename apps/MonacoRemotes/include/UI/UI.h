@@ -44,9 +44,15 @@ public:
     void populateDeleteMenu(Menu* menu);
     void populateNewDroidMenu(Menu* menu);
     void populateDiscoveredDroids(Menu* menu, bb::rmt::ProtocolType type);
+    //! Pair with a discovered droid; if it uses another password (or there is no default one), ask for its
+    //! password once and try again with it.
+    void pairDroid(Menu* menu, Protocol* p, Protocol* inter, const NodeDescription& n, std::shared_ptr<bool> paired, bool mayAsk);
     void populateRemotesMenu(Menu* menu);
     void showSetupInfo();
     void showNameDialog(const String& title, const String& value, std::function<void(const std::string&)> onOK);
+    //! A password (all printable characters, up to 32, scrolling): onOK gets it trimmed, unless it's empty.
+    void showPasswordDialog(const String& title, std::function<void(const std::string&)> onOK);
+    void showDefaultPasswordDialog();
     void populateButtonModeMenu(Menu* menu);
     void populateButtonList(Menu* menu, bool right);
     void populateNodeVariablesMenu(Menu* menu, Protocol* proto, const NodeDescription& n);

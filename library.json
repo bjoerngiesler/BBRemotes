@@ -35,6 +35,7 @@
   ],
   "build": {
     "srcDir": "src",
-    "includeDir": "src"
+    "includeDir": "src",
+    "extraScript": "scripts/bbr_pairing_key.py"
   }
 }

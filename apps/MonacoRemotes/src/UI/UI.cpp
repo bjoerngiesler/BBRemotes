@@ -204,8 +204,9 @@ static bool renameCurrentSetup(const std::string& name) {
 //! The name dialog: `title`, prefilled with `value`; onOK gets the trimmed name, unless it's empty.
 void UI::showNameDialog(const String& title, const String& value, std::function<void(const std::string&)> onOK) {
     valueDialog_->setTitle(title);
-    valueDialog_->setValue(value);
+    valueDialog_->setPrintable(false);
     valueDialog_->setMaxLen(NAME_MAXLEN);
+    valueDialog_->setValue(value);
     valueDialog_->setCancelCallback(nullptr);
     valueDialog_->setOKCallback([this, onOK](Dialog* d) {
         std::string name = trimmed(d->valueString());
@@ -213,6 +214,34 @@ void UI::showNameDialog(const String& title, const String& value, std::function<
         onOK(name);
     });
     showDialog(valueDialog_.get());
+}
+
+static const unsigned PASSWORD_MAXLEN = 32;
+static const unsigned PASSWORD_MIN_RECOMMENDED = 10;
+
+void UI::showPasswordDialog(const String& title, std::function<void(const std::string&)> onOK) {
+    valueDialog_->setTitle(title);
+    valueDialog_->setPrintable(true);
+    valueDialog_->setMaxLen(PASSWORD_MAXLEN);
+    valueDialog_->setValue("");
+    valueDialog_->setCancelCallback(nullptr);
+    valueDialog_->setOKCallback([this, onOK](Dialog* d) {
+        std::string pw = trimmed(d->valueString());
+        if(pw.empty()) { showMessage("No password", 2000, Display::LIGHTRED1); return; }
+        onOK(pw);
+    });
+    showDialog(valueDialog_.get());
+}
+
+// The default password: droids built with it pair with one press; the right remote gets it too.
+void UI::showDefaultPasswordDialog() {
+    showPasswordDialog("Default password", [this](const std::string& pw) {
+        showMessage("Please wait");
+        bb::Runloop::runloop.excuseOverrun();
+        if(!RemoteSubsys::inst.setPassword(pw)) { showMessage("Storing failed", 2000, Display::LIGHTRED1); return; }
+        if(pw.size() < PASSWORD_MIN_RECOMMENDED) showMessage("Password set\nShort -- choose\na longer one", 3000, Display::YELLOW);
+        else showMessage("Password set", 1500, Display::LIGHTGREEN1);
+    });
 }
 
 // Main menu: the current droid (or "New droid..." if there is none), the stored setups, the remotes.
@@ -479,36 +508,53 @@ void UI::populateDiscoveredDroids(Menu* menu, ProtocolType type) {
             continue;
         }
         menu->addEntry(String(n.name), [this, menu, p, inter, n, paired](Widget*) {
-            showMessage("Pairing...");
-            bb::Runloop::runloop.excuseOverrun();
-            if(p != inter) p->setStorageName(uniqueSetupName(std::string(n.name)));   // the pairing stores it under this name
-            if(!p->pairWith(n)) {
-                // A droid with another Monaco protocol version: say which side needs an update
-                bb::rmt::ProtocolType t = p->protocolType();
-                bool monaco = t == MONACO_XBEE || t == MONACO_ESPNOW || t == MONACO_BLE || t == MONACO_UDP || t == MONACO_SAT;
-                MProtocol::PairingError e = monaco ? ((MProtocol*)p)->lastPairingError() : MProtocol::PAIRING_ERROR_NONE;
-                if(e == MProtocol::PAIRING_ERROR_PEER_TOO_OLD) showMessage("Pairing failed\nDroid firmware\ntoo old", 3000, Display::LIGHTRED1);
-                else if(e == MProtocol::PAIRING_ERROR_PEER_TOO_NEW) showMessage("Pairing failed\nUpdate this\nremote", 3000, Display::LIGHTRED1);
-                else showMessage("Pairing failed", 2000, Display::LIGHTRED1);
-                return;
-            }
-            *paired = true;
-            menu->setBackCallback(nullptr);
-            if(p == inter) {
-                showMessage("Paired", 1500, Display::LIGHTGREEN1);
-                UI::ui.mainMenu_->enter();
-                return;
-            }
-            // Stored already; OK in the name dialog renames it.
-            showNameDialog("Name", String(p->storageName().c_str()), [this](const std::string& name) {
-                Protocol* c = RemoteSubsys::inst.currentProtocol();
-                if(name != c->storageName() && setupNameTaken(name)) showMessage(String("Name taken, kept ") + c->storageName().c_str(), 2000, Display::LIGHTRED1);
-                else if(!renameCurrentSetup(name)) showMessage("Storing failed", 2000, Display::LIGHTRED1);
-                UI::ui.mainMenu_->enter();
-            });
+            pairDroid(menu, p, inter, n, paired, true);
         }, false, &Icons::DROID);
     }
     if(num == 0) menu->addEntry("None found", [](Widget*) {}, false, &Icons::INFO);
+}
+
+void UI::pairDroid(Menu* menu, Protocol* p, Protocol* inter, const NodeDescription& n, std::shared_ptr<bool> paired, bool mayAsk) {
+    showMessage("Pairing...");
+    bb::Runloop::runloop.excuseOverrun();
+    if(p != inter) p->setStorageName(uniqueSetupName(std::string(n.name)));   // the pairing stores it under this name
+    if(!p->pairWith(n)) {
+        // A droid with another Monaco protocol version: say which side needs an update
+        bb::rmt::ProtocolType t = p->protocolType();
+        bool monaco = t == MONACO_XBEE || t == MONACO_ESPNOW || t == MONACO_BLE || t == MONACO_UDP || t == MONACO_SAT;
+        MProtocol::PairingError e = monaco ? ((MProtocol*)p)->lastPairingError() : MProtocol::PAIRING_ERROR_NONE;
+        if(e == MProtocol::PAIRING_ERROR_PEER_TOO_OLD) showMessage("Pairing failed\nDroid firmware\ntoo old", 3000, Display::LIGHTRED1);
+        else if(e == MProtocol::PAIRING_ERROR_PEER_TOO_NEW) showMessage("Pairing failed\nUpdate this\nremote", 3000, Display::LIGHTRED1);
+        else if(e == MProtocol::PAIRING_ERROR_PEER_NO_KEY) showMessage("Droid has\nno password", 3000, Display::LIGHTRED1);
+        else if(e == MProtocol::PAIRING_ERROR_WRONG_PASSWORD || e == MProtocol::PAIRING_ERROR_NO_KEY) {
+            if(!mayAsk) { showMessage("Wrong password", 2000, Display::LIGHTRED1); return; }
+            // Another builder's droid, or no default password yet: its password, for this pairing only.
+            showMessage(e == MProtocol::PAIRING_ERROR_NO_KEY ? "No default\npassword" : "Droid uses\nanother\npassword", 2000, Display::YELLOW);
+            NodeDescription node = n;
+            showPasswordDialog(String("Password for ") + n.name, [this, menu, p, inter, node, paired](const std::string& pw) {
+                showMessage("Please wait");
+                bb::Runloop::runloop.excuseOverrun();   // PBKDF2 takes about a second
+                ((MProtocol*)p)->setNextPairingPassword(pw);
+                pairDroid(menu, p, inter, node, paired, false);
+            });
+        }
+        else showMessage("Pairing failed", 2000, Display::LIGHTRED1);
+        return;
+    }
+    *paired = true;
+    menu->setBackCallback(nullptr);
+    if(p == inter) {
+        showMessage("Paired", 1500, Display::LIGHTGREEN1);
+        UI::ui.mainMenu_->enter();
+        return;
+    }
+    // Stored already; OK in the name dialog renames it.
+    showNameDialog("Name", String(p->storageName().c_str()), [this](const std::string& name) {
+        Protocol* c = RemoteSubsys::inst.currentProtocol();
+        if(name != c->storageName() && setupNameTaken(name)) showMessage(String("Name taken, kept ") + c->storageName().c_str(), 2000, Display::LIGHTRED1);
+        else if(!renameCurrentSetup(name)) showMessage("Storing failed", 2000, Display::LIGHTRED1);
+        UI::ui.mainMenu_->enter();
+    });
 }
 
 // The remotes: their buttons and shared settings, the link's channel, the partner remote's parameters, pairing.
@@ -519,6 +565,7 @@ void UI::populateRemotesMenu(Menu* menu) {
     menu->addSubmenu("Button Mode...", [this](Menu* m) { populateButtonModeMenu(m); }, nullptr, &Icons::BUTTONS);
     menu->addEntry("LED Brightness...", [this](Widget*) { showLEDBrightnessDialog(); }, false, &Icons::LED);
     menu->addEntry("Joystick Deadband...", [this](Widget*) { showJoyDeadbandDialog(); }, false, &Icons::DEADBAND);
+    menu->addEntry("Password...", [this](Widget*) { showDefaultPasswordDialog(); }, false, &Icons::KEY);
     if(inter != nullptr && inter->supportsChannelChange()) {
         String link = (inter == RemoteSubsys::inst.currentProtocol()) ? "All" : "Remotes";
         menu->addEntry("Channel...", [this, inter, link](Widget*) { showChannelDialog(inter, link); }, false, &Icons::CHANNEL);

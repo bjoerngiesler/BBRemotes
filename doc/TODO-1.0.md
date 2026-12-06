@@ -93,7 +93,27 @@ roles, already paired, unpair, wrong secret, not in pairing mode, lost reply, re
 secret never sent, configurator-only writes, string chunks: corrupted chunk, lost chunk reply, value changing
 while read) and storage (round trip, other inputs, damaged block, file storage).
 
-## E1. Transport encryption and password pairing
+## E1. Transport encryption and password pairing (done, except XBee encryption)
+
+Status (2026-12-06): done in the library, the remotes, Monaco Deck and the simulator; see doc/Security.md and
+doc/Protocol.md (Keys, the pairing sequence, Sat `~key` lines). BBRCrypto (SHA-256, HMAC, PBKDF2, PairingKey);
+4-packet handshake (request, challenge, proof, reply), protocol version stays 1; link keys per pairing;
+ESP-NOW encrypted peers (hardware-verified: paired control at 25 Hz, a node with another key is dropped,
+re-pairing persists across reboots, Deck through two SatBridges); scripts/bbr_pairing_key.py as the library's
+PlatformIO extraScript (droids need no platformio.ini change; the remotes set `custom_bbr_password = optional`);
+the remotes' link is ESP-NOW, encrypted, at the lowest TX power while the droid link is XBee; password on the
+remote (Remotes > Password..., and a prompt when a droid uses another one), passed on to the right remote.
+Host tests cover the handshake and that Python and C++ derive the same key.
+
+Open:
+- **XBee encryption: next version, no protocol change.** Code is in (BBR_XBEE_ENCRYPTION, off): EE=1 garbles
+  frames in MM=0, ATCH times out in MM=2 on XBee 3 802.15.4 firmware 200D.
+- BLE bonding.
+- A droid of the remotes' link type shares "default", so a remote keeps one ESP-NOW droid at a time (the
+  factory has one protocol per type); several would need a second ESP-NOW protocol on the same radio.
+- Optional: a configurator changes a droid's password (NVS, overriding the compiled key).
+
+The original plan:
 
 Use the encryption the transports already have; the Monaco packets stay unchanged. Keys come from a password,
 because many droids have no free pin for a pairing button: everything must work without a button on the droid

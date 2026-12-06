@@ -883,6 +883,12 @@ static void testPairing() {
 // Pairing keys: the handshake proves the password without sending it; link keys; recorded packets don't help
 static void testPairingKeys() {
     {
+        // The same key as scripts/bbr_pairing_key.py (Python's hashlib) computes for the droid's build
+        PairingKey k = PairingKey::fromPassword("bbr-test-pw");
+        CHECK(k.toHex() == "3f0046cf142d6a7c67fda0b9defcee94");
+        CHECK(k.keyID() == 0x7f764d7d);
+    }
+    {
         RemoteAndDroid t;
         std::vector<MPacket> pairing;   // everything a listener could record
         t.bus.tap = [&](Bus::Msg& m) { if(m.packet.type == MPacket::PACKET_TYPE_PAIRING) pairing.push_back(m.packet); return true; };

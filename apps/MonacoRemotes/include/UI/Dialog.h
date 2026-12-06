@@ -18,7 +18,11 @@ public:
     virtual void setTitle(const String& title);
 
     virtual void setValue(const String& value);
+    //! Text longer than MAX_VISIBLE characters scrolls with the cursor.
     virtual void setMaxLen(unsigned int maxlen);
+    //! Text: all printable ASCII characters (passwords) instead of space, digits and letters
+    void setPrintable(bool printable) { printable_ = printable; }
+    static const unsigned int MAX_VISIBLE = 11;   // 13 characters fit the display, with the brackets
     
     virtual void setValue(int value);
     virtual void setRange(int max, int min);
@@ -33,6 +37,8 @@ public:
 
 protected:
     String cursorString();
+    void updateText();
+    unsigned int visibleLen() const;
     String makeValueString(const String& v);
     void focusNext(), focusPrev();
 
@@ -50,7 +56,8 @@ protected:
     std::function<void(Dialog*)> cancelCallback_;
     String suffix_;
 
-    unsigned int cursor_, maxlen_;
+    unsigned int cursor_, maxlen_, offset_ = 0;
+    bool printable_ = false;
 
     Widget* focusedWidget_;
 };

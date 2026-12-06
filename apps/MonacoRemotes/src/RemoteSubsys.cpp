@@ -15,11 +15,15 @@ using namespace bb::rmt;
 RemoteSubsys RemoteSubsys::inst;
 
 const std::string RemoteSubsys::INTERREMOTE_PROTOCOL_NAME = "default";
-// Type of a newly created interremote protocol ("default"); an existing stored "default" is loaded as it is.
-// Override with -DINTERREMOTE_TYPE=\'E\' (ESP-NOW) or \'U\' (UDP) in platformio.ini.
+// Type of the interremote protocol ("default"): ESP-NOW, encrypted once the remotes are paired. A stored "default"
+// of another type (XBee before 1.0) is replaced at boot; a droid paired on it is kept as a setup of its own.
+// Override with -DINTERREMOTE_TYPE=\'X\' (XBee) or \'U\' (UDP) in platformio.ini.
 #if !defined(INTERREMOTE_TYPE)
-#define INTERREMOTE_TYPE 'X'
+#define INTERREMOTE_TYPE 'E'
 #endif
+// ESP-NOW TX power for the remotes' link while the droid link is XBee: the remotes are a meter apart, and less
+// 2.4 GHz energy from the remote's own Wi-Fi radio leaves the XBee more room.
+static const int INTERREMOTE_LOW_TX_DBM = 2;
 static const ProtocolType INTERREMOTE_PROTOCOL_TYPE = ProtocolType(INTERREMOTE_TYPE);
 
 // A failed attempt blocks for about a second (config request timeouts), so a right remote that is off isn't
@@ -225,7 +229,51 @@ bool RemoteSubsys::setPairingKey(const PairingKey& key) {
     MProtocol::setDefaultPairingKey(key);
     if(interremote_ != nullptr && isMonacoType(interremote_->protocolType())) static_cast<MProtocol*>(interremote_)->setPairingKey(key);
     if(current_ != nullptr && current_ != interremote_ && isMonacoType(current_->protocolType())) static_cast<MProtocol*>(current_)->setPairingKey(key);
+    requestRightSync();   // left remote only
     return true;
+}
+
+// A stored "default" of another type than INTERREMOTE_TYPE (the remotes' link was XBee before 1.0): a droid
+// paired on it moves to a setup of its own (ConfigN), then "default" is erased and made anew. The remotes have to
+// be paired again.
+// A stored setup other than "default" with the interremote protocol's type: the factory has one protocol per
+// type, so loading it would overwrite the remotes' link. Droids of that type are paired on "default" instead;
+// such setups exist only from before the link changed type.
+bool RemoteSubsys::sharesInterremoteType(const std::string& name) {
+    if(interremote_ == nullptr || name.empty() || name == INTERREMOTE_PROTOCOL_NAME) return false;
+    ProtocolDescription d;
+    return ProtocolFactory::describeStoredProtocol(name, d) && d.type == interremote_->protocolType();
+}
+
+void RemoteSubsys::migrateInterremote() {
+    ProtocolDescription d;
+    if(!ProtocolFactory::describeStoredProtocol(INTERREMOTE_PROTOCOL_NAME, d) || d.type == INTERREMOTE_PROTOCOL_TYPE) return;
+    bb::printf("Remotes' link \"%s\" is of type '%c', now '%c': replacing it -- pair the remotes again\n",
+               INTERREMOTE_PROTOCOL_NAME.c_str(), d.type, INTERREMOTE_PROTOCOL_TYPE);
+    std::string last = ProtocolFactory::lastUsedProtocolName();
+    bool hasDroid = false;
+    for(auto& n: d.pairedNodes) if(n.isReceiver) hasDroid = true;
+    if(hasDroid) {
+        std::vector<std::string> names = ProtocolFactory::storedProtocolNames();
+        std::string name;
+        for(int i = 1; i < 100; i++) {
+            name = "Config" + std::to_string(i);
+            if(std::find(names.begin(), names.end(), name) == names.end()) break;
+        }
+        Protocol* old = ProtocolFactory::loadProtocol(INTERREMOTE_PROTOCOL_NAME);
+        if(old != nullptr) {
+            // The partner remote stays on the new link only (unpairFrom() drops it here, whether it hears us or not)
+            std::vector<NodeDescription> nodes = old->pairedNodes();
+            for(auto& n: nodes) if(n.isTransmitter) old->unpairFrom(n, true, false, false);
+            if(ProtocolFactory::storeProtocol(name, old)) bb::printf("Its droid is kept as setup \"%s\"\n", name.c_str());
+            else bb::printf("Keeping its droid failed\n");
+            ProtocolFactory::destroyProtocol(&old);
+            if(last == INTERREMOTE_PROTOCOL_NAME) last = name;
+        }
+    }
+    ProtocolFactory::eraseProtocol(INTERREMOTE_PROTOCOL_NAME);
+    ProtocolFactory::setLastUsedProtocolName(last == INTERREMOTE_PROTOCOL_NAME ? "" : last);
+    ProtocolFactory::commit();
 }
 
 Result RemoteSubsys::initialize() {
@@ -250,10 +298,24 @@ Result RemoteSubsys::initialize() {
     ParameterRegistry::global().group("wifi").add("powerSave", wifiPowerSave_).range(0, 1)
         .help("Wi-Fi modem sleep: 0 = off (reliable broadcast/ESP-NOW), 1 = on")
         .onChange([this](bb::rmt::Parameter&, bb::rmt::Parameter::Source) { lastTxPowerCheckMs_ = 0; });
+    // The default password, for the left remote to keep the right one in step (syncRightRemote()). Stored in NVS
+    // by setPairingKey(), not with the parameters: loading assigns the stored "" to pairing.key, which is ignored.
+    ParameterRegistry::global().group("pairing").addInt("keyID",
+        []() { const PairingKey& k = MProtocol::defaultPairingKey(); return k.valid ? int32_t(k.keyID()) : int32_t(0); },
+        [](int32_t) {}).readOnly().help("Fingerprint of the default password's key (0 = none)");
+    ParameterRegistry::global().group("pairing").addString("key", []() { return std::string(); },
+        [this](const std::string& hex) {
+            if(hex.empty()) return;
+            PairingKey k = PairingKey::fromHex(hex);
+            if(!k.valid || k == MProtocol::defaultPairingKey()) return;
+            if(setPairingKey(k)) bb::printf("Default password changed (key ID %08x)\n", (unsigned)k.keyID());
+        }, 2 * PairingKey::SIZE).secret().help("The default password's key, 32 hex digits (set only)");
     ParameterRegistry::global().load(false);
 
     interremote_ = nullptr;
     current_ = nullptr;
+
+    migrateInterremote();
 
     // first setup interremote
     bb::printf("Loading protocol \"%s\"\n", INTERREMOTE_PROTOCOL_NAME.c_str());
@@ -274,7 +336,11 @@ Result RemoteSubsys::initialize() {
     }
     // else: loadProtocol() only returns protocols that it has initialized successfully.
 
-    if(ProtocolFactory::lastUsedProtocolName() != INTERREMOTE_PROTOCOL_NAME && ProtocolFactory::lastUsedProtocolName() != "") {
+    if(sharesInterremoteType(ProtocolFactory::lastUsedProtocolName())) {
+        bb::printf("Setup \"%s\" has the remotes' link type '%c' and can't be used next to it -- pair its droid again\n",
+                   ProtocolFactory::lastUsedProtocolName().c_str(), interremote_->protocolType());
+        current_ = interremote_;
+    } else if(ProtocolFactory::lastUsedProtocolName() != INTERREMOTE_PROTOCOL_NAME && ProtocolFactory::lastUsedProtocolName() != "") {
         bb::printf("Loading protocol %s\n", ProtocolFactory::lastUsedProtocolName().c_str());
         current_ = ProtocolFactory::loadLastUsedProtocol();
         if(current_ == nullptr) {
@@ -291,9 +357,8 @@ Result RemoteSubsys::initialize() {
         current_ = interremote_;
     }
 
-    if(std::find(ProtocolFactory::storedProtocolNames().begin(),
-                 ProtocolFactory::storedProtocolNames().end(),
-                 INTERREMOTE_PROTOCOL_NAME) == ProtocolFactory::storedProtocolNames().end()) {
+    std::vector<std::string> storedNames = ProtocolFactory::storedProtocolNames();   // one vector for find()
+    if(std::find(storedNames.begin(), storedNames.end(), INTERREMOTE_PROTOCOL_NAME) == storedNames.end()) {
         bb::printf("Interremote protocol not stored, storing it now\n");
         if(storeInterremote() == false) {
             bb::printf("Storing interremote protocol failed\n");
@@ -437,11 +502,24 @@ std::string RemoteSubsys::nextProtocolName() {
 
 // Apply wifi.txPower and wifi.powerSave if Wi-Fi runs (no-op otherwise). Protocols (re)starting Wi-Fi get full
 // power and modem sleep, so this is called once a second from step() and right after starting Wi-Fi.
+// Power rule: wifi.txPower while the droid link uses Wi-Fi too (ESP-NOW, UDP) or isn't XBee; the lowest power when
+// the remotes talk ESP-NOW to each other and the droid link is XBee. The right remote only talks to the left one,
+// so it always uses the lowest -- except as a SatBridge, where the radio is the bridge's.
+int RemoteSubsys::wantedTxPowerDbm() const {
+    if(satBridgeActive_) return wifiTxPowerDbm_;
+    bool interESPNow = interremote_ != nullptr && interremote_->protocolType() == MONACO_ESPNOW;
+    bool droidXBee = current_ != nullptr && current_ != interremote_ && current_->protocolType() == MONACO_XBEE;
+    bool low = interESPNow && (droidXBee || !isLeftRemote);
+    if(low && wifiTxPowerDbm_ > INTERREMOTE_LOW_TX_DBM) return INTERREMOTE_LOW_TX_DBM;
+    return wifiTxPowerDbm_;
+}
+
 void RemoteSubsys::applyRadioParams() {
     int8_t q = 0;
-    if(esp_wifi_get_max_tx_power(&q) == ESP_OK && (q != appliedTxQ_ || appliedTxDbm_ != wifiTxPowerDbm_)) {
-        if(esp_wifi_set_max_tx_power(wifiTxPowerDbm_ * 4) == ESP_OK && esp_wifi_get_max_tx_power(&appliedTxQ_) == ESP_OK) {
-            appliedTxDbm_ = wifiTxPowerDbm_;
+    int dbm = wantedTxPowerDbm();
+    if(esp_wifi_get_max_tx_power(&q) == ESP_OK && (q != appliedTxQ_ || appliedTxDbm_ != dbm)) {
+        if(esp_wifi_set_max_tx_power(dbm * 4) == ESP_OK && esp_wifi_get_max_tx_power(&appliedTxQ_) == ESP_OK) {
+            appliedTxDbm_ = dbm;
             if(appliedTxQ_ != q) bb::printf("Wi-Fi TX power set to %.2f dBm\n", appliedTxQ_ / 4.0);
         }
     }
@@ -740,7 +818,8 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
 
     if(words[0] == "wifi") {
         int8_t txq = 0;
-        if(esp_wifi_get_max_tx_power(&txq) == ESP_OK) stream->printf("Max TX power %.2f dBm\n", txq / 4.0);
+        if(esp_wifi_get_max_tx_power(&txq) == ESP_OK) stream->printf("Max TX power %.2f dBm%s\n", txq / 4.0,
+            wantedTxPowerDbm() < wifiTxPowerDbm_ ? (isLeftRemote ? " (lowest: remotes on ESP-NOW, droid on XBee)" : " (lowest: right remote, talks to the left only)") : "");
         else stream->printf("Max TX power n/a (Wi-Fi off), wifi.txPower = %d dBm\n", wifiTxPowerDbm_);
         wifi_mode_t mode = WIFI_MODE_NULL;
         esp_wifi_get_mode(&mode);
@@ -869,6 +948,10 @@ bool RemoteSubsys::loadCurrent(const std::string& name) {
     pendingLoadName_.clear();   // an explicit load replaces a load still waiting for Wi-Fi
     Protocol *proto;
     if(name == INTERREMOTE_PROTOCOL_NAME) proto = interremote_;
+    else if(sharesInterremoteType(name)) {
+        bb::printf("Setup \"%s\" has the remotes' link type -- its droid must be paired on the remotes' link\n", name.c_str());
+        return false;
+    }
     else proto = ProtocolFactory::loadProtocol(name.c_str());
     if(proto == nullptr) {
         bb::printf("Protocol is null\n");
@@ -950,12 +1033,13 @@ Protocol* RemoteSubsys::satBridgeProtocol(ProtocolType type, uint8_t channel, St
 }
 
 bool RemoteSubsys::runSatBridge(ProtocolType type, uint8_t channel, ConsoleStream* stream) {
+    satBridgeActive_ = true;   // full wifi.txPower for the bridge's radio (reset if it can't start)
     String why;
     Protocol* p = satBridgeProtocol(type, channel, why);
-    if(p == nullptr) { stream->printf("Sat Bridge: %s, staying in normal mode.\n", why.c_str()); return false; }
+    if(p == nullptr) { stream->printf("Sat Bridge: %s, staying in normal mode.\n", why.c_str()); satBridgeActive_ = false; return false; }
 
     bb::rmt::SatBridge* bridge = new bb::rmt::SatBridge((MProtocol*)p, &Serial);
-    if(!bridge->begin()) { stream->printf("Could not start the bridge, staying in normal mode.\n"); delete bridge; return false; }
+    if(!bridge->begin()) { stream->printf("Could not start the bridge, staying in normal mode.\n"); delete bridge; satBridgeActive_ = false; return false; }
 
     // From here on the runloop doesn't run: no console, no UI, no transmitting of our own. Commands still come
     // in as text lines on the serial side (outside [...] lines): "rss satbridge <radio> [<channel>]" switches
@@ -1176,6 +1260,16 @@ bool RemoteSubsys::syncRightRemote(ConsoleStream* stream) {
     }
     int changed = 0;
     bool ok = true;
+    // The default password: by its fingerprint, the key itself only if they differ (the link is encrypted).
+    const PairingKey& key = MProtocol::defaultPairingKey();
+    double rightID;
+    if(key.valid && remoteValue("pairing", "keyID", rightID)) {
+        if(int32_t(rightID) != int32_t(key.keyID())) {
+            Runloop::runloop.excuseOverrun();
+            if(interremote_->setRemoteStringParameter(node, "pairing", "key", key.toHex())) { changed++; say("Right remote sync: password sent\n"); }
+            else { say("Right remote sync: sending the password failed\n"); ok = false; }
+        }
+    } else if(key.valid) say("Right remote sync: it has no pairing.keyID (older firmware?), password not sent\n");
     for(auto& w: want) {
         const RemoteParameter* rp = nullptr;
         for(auto& g: groups) if(g.name == w.group) for(auto& p: g.parameters) if(p.name == w.name) rp = &p;

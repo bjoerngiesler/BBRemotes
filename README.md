@@ -139,8 +139,9 @@ See [`apps/Simulator`](apps/Simulator).
   checksummed. A receiver refuses to run without a failsafe. On link loss the library sets the inputs to neutral
   (or a value you choose), and drive inputs only follow the remote again once its stick was centered. What this
   covers and what it doesn't: [doc/Safety.md](doc/Safety.md).
-- **Security is weak, and we say so:** no encryption yet, and pairing protects against accidents, not against
-  attackers. Fine for droids at home and at conventions; details and plans in [doc/Security.md](doc/Security.md).
+- **Security by password:** pairing needs the droid's password (it never goes over the air), and ESP-NOW
+  traffic between paired nodes is encrypted; XBee encryption follows in the next version. Meant for droids at
+  home and at conventions, not a hardened system: see [doc/Security.md](doc/Security.md).
 - One protocol over **XBee**, **ESP-NOW**, **UDP** (Wi-Fi, LAN and loopback), **Bluetooth LE**, and
   **Satellite**: through a USB radio bridge, which is a SatBridge board or a Monaco remote in bridge mode.
 
