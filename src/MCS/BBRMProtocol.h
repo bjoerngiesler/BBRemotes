@@ -2,6 +2,7 @@
 #define BBRMPROTOCOL_H
 
 #include "../BBRProtocol.h"
+#include "../BBRCrypto.h"
 #include "BBRMPacket.h"
 
 namespace bb {
@@ -73,7 +74,43 @@ public:
     void setTransmittersArePrimary(bool p) { primary_ = p; if(transmitter_ != nullptr) transmitter_->setPrimary(p); }
     bool areTransmittersPrimary() { return primary_; }
 
-    void setPairingSecret(uint32_t secret) { pairingSecret_ = secret; }
+    /**
+     * Pairing keys (see BBRCrypto.h, doc/Security.md). A droid has one key: pairings prove it, and transport
+     * encryption comes from it. A remote's own key is its default password's: pairWith() uses it unless
+     * setNextPairingKey() gave another one (another builder's droid). Compiled in with BBR_PAIRING_KEY (32 hex
+     * digits, from scripts/bbr_pairing_key.py), else set here. Without a key the node can't pair.
+     */
+    void setPairingKey(const PairingKey& key);
+    /**
+     * The key new Monaco protocols start with: BBR_PAIRING_KEY if compiled in, else none until an application
+     * sets one (a remote's default password, Monaco Deck's settings, the simulator's --password). Existing
+     * protocols keep theirs: call setPairingKey() on them too.
+     */
+    static void setDefaultPairingKey(const PairingKey& key) { defaultKey() = key; }
+    static const PairingKey& defaultPairingKey() { return defaultKey(); }
+    void setPairingPassword(const std::string& password) { setPairingKey(PairingKey::fromPassword(password)); }
+    const PairingKey& pairingKey() const { return ownKey_; }
+    //! The key for the next pairWith() only (and, on XBee, for discovery until then): another builder's droid.
+    void setNextPairingKey(const PairingKey& key) { nextKey_ = key; }
+    void setNextPairingPassword(const std::string& password) { setNextPairingKey(PairingKey::fromPassword(password)); }
+    //! The key ID the node announced in the last challenge (after PAIRING_ERROR_WRONG_PASSWORD: ask for its password)
+    uint32_t lastChallengeKeyID() const { return lastChallengeKeyID_; }
+    //! The key a paired node's link uses, or nullptr
+    /**
+     * Bridges (SatBridge): the link key of a node the other end of the serial line has paired with, so that the
+     * radio encrypts what it forwards to that node and decrypts what comes from it (ESP-NOW). An invalid key
+     * removes it. MSatProtocol sends its link keys to the bridge; other protocols ignore this.
+     */
+    virtual void setForwardKey(const NodeAddr& addr, const PairingKey& key) {}
+    //! This node's address on the radio, as peers see it (zero if unknown). A bridge tells MSatProtocol.
+    virtual NodeAddr radioAddress() { return NodeAddr(); }
+    /**
+     * Radios with one key for everything (XBee): for a while, encrypt with `key` (invalid key: not at all)
+     * instead of with the paired nodes' key -- searching and pairing need this. active false ends it.
+     * MSatProtocol does this through its bridge; radios with per-peer keys ignore it.
+     */
+    virtual void overrideRadioKey(bool active, const PairingKey& key = PairingKey()) {}
+    const PairingKey* linkKey(const NodeAddr& addr) const { auto it = linkKeys_.find(addr); return it == linkKeys_.end() ? nullptr : &it->second; }
 
     void setPacketReceivedCB(std::function<void(const NodeAddr&, const MPacket&)> cb) { packetReceivedCB_ = cb; }
     void setNodeCameAliveCB(std::function<void(const NodeAddr&, const MPairingPacket&)> cb) { nodeCameAliveCB_ = cb; }
@@ -121,7 +158,9 @@ public:
     bool resetRemoteEstop(const NodeDescription& node);
 
     //! Why the last pairWith() failed (PAIRING_ERROR_NONE if it succeeded).
-    enum PairingError { PAIRING_ERROR_NONE, PAIRING_ERROR_TIMEOUT, PAIRING_ERROR_REFUSED, PAIRING_ERROR_PEER_TOO_OLD, PAIRING_ERROR_PEER_TOO_NEW };
+    enum PairingError { PAIRING_ERROR_NONE, PAIRING_ERROR_TIMEOUT, PAIRING_ERROR_REFUSED, PAIRING_ERROR_PEER_TOO_OLD, PAIRING_ERROR_PEER_TOO_NEW,
+                        PAIRING_ERROR_WRONG_PASSWORD, PAIRING_ERROR_NO_KEY, PAIRING_ERROR_PEER_NO_KEY, PAIRING_ERROR_NOT_AUTHENTIC,
+                        PAIRING_ERROR_TOO_MANY };
     PairingError lastPairingError() const { return lastPairingError_; }
     static const char* pairingErrorText(PairingError e);
     /**
@@ -135,6 +174,29 @@ public:
     uint8_t discoveredProtocolVersion(const NodeAddr& addr) const { auto it = discoveredVersions_.find(addr); return it == discoveredVersions_.end() ? 0 : it->second; }
 
 protected:
+    // Transport hooks for pairing keys
+    //! True: a pairing's link key is derived from the droid's key and both nonces (each pairing its own key; a
+    //! later password change doesn't break it). False (XBee: one key per radio): the link uses the droid's key.
+    virtual bool derivesLinkKeys() { return true; }
+    //! True if an encrypted peer drops unencrypted frames (ESP-NOW): pairing packets then go as broadcasts.
+    virtual bool pairingByBroadcast() { return false; }
+    //! Whether `suffix` (a pairing packet's target, see addressSuffix()) is our own address's. Transports that
+    //! send pairing packets as broadcasts must implement it.
+    virtual bool isOwnAddressSuffix(const uint8_t suffix[3]) { return true; }
+    //! Called when link keys change (paired, unpaired, loaded): the transport sets up encryption.
+    virtual void linkKeysChanged() {}
+    //! The transport's limit on encrypted peers (0: none)
+    virtual unsigned maxEncryptedPeers() { return 0; }
+    virtual void pairedNodeRemoved(const NodeAddr& addr) override;
+    bool sendPairingPacket(const NodeAddr& addr, MPacket& packet);
+    //! A pairing packet's target: the first 3 bytes of SHA-256 over the address's 8 bytes
+    static void addressSuffix(const NodeAddr& addr, uint8_t out[3]);
+    PairingKey ownKey_, nextKey_;
+    static PairingKey& defaultKey();
+    uint32_t lastChallengeKeyID_ = 0;
+    std::map<NodeAddr, PairingKey> linkKeys_;
+    struct PendingChallenge { uint8_t nonce[MPairingPacket::NONCE_SIZE]; uint8_t rolesByte; MaxlenString name; bool asConfigurator, asTransmitter, asReceiver; unsigned long sinceMS; };
+    std::map<NodeAddr, PendingChallenge> challenges_;
     bool isPairedAsConfigurator(const NodeAddr& addr);
     bool isPairedAsTransmitter(const NodeAddr& addr);
     PairingError lastPairingError_ = PAIRING_ERROR_NONE;
@@ -207,7 +269,6 @@ protected:
     void stampPacket(MPacket& packet) { packet.seqnum = seqnum_; packet.source = source_; packet.crc = packet.calculateCRC(); }
     std::function<void(const NodeAddr&, const MPairingPacket&)> nodeCameAliveCB_;
 
-    uint32_t pairingSecret_;
 	MPacket::PacketSource source_ = MPacket::PACKET_SOURCE_LEFT_REMOTE;
     bool primary_ = true;
     bool sentComealive_;

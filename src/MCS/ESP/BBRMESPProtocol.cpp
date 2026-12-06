@@ -57,6 +57,9 @@ bool MESPProtocol::init(const std::string& nodeName) {
         Serial.printf("failure.\n");
         return false;
     }
+    // The primary master key only encrypts the per-peer keys (LMK) inside the chip; every node uses the same one.
+    static const uint8_t PMK[16] = {'B', 'B', 'R', 'e', 'm', 'o', 't', 'e', 's', ' ', 'P', 'M', 'K', ' ', 'v', '1'};
+    if(esp_now_set_pmk(PMK) != ESP_OK) Serial.printf("esp_now_set_pmk() failed... ");
     esp_now_register_send_cb(esp_now_send_cb_t(onDataSent));
     esp_now_register_recv_cb(esp_now_recv_cb_t(onDataReceived));
     espNowInitialized_ = true;
@@ -79,20 +82,76 @@ bool MESPProtocol::deserialize(StorageBlock& block) {
         return false;
     }
 
-    bb::rmt::printf("Adding all node addresses\n");
-    for(auto& n: pairedNodes_) {
-        esp_now_peer_info_t peerInfo = {};
-        memcpy(peerInfo.peer_addr, n.addr.byte, 6);
-        peerInfo.channel = 0;  
-        peerInfo.encrypt = false;
-
-        if(esp_now_add_peer(&peerInfo) != ESP_OK) {
-            Serial.printf("Failed to add peer %s\n", n.addr.toString().c_str());
-        } else {
-            Serial.printf("Success adding peer %s\n", n.addr.toString().c_str());
-        }
-    }
+    // MProtocol::deserialize() has called linkKeysChanged(), which adds the paired nodes as peers
     return retval;
+}
+
+NodeAddr MESPProtocol::radioAddress() {
+    NodeAddr own;
+    uint8_t mac[6];
+    if(esp_wifi_get_mac(WIFI_IF_STA, mac) == ESP_OK) own.fromMACAddress(mac);
+    return own;
+}
+
+bool MESPProtocol::isOwnAddressSuffix(const uint8_t suffix[3]) {
+    NodeAddr own = radioAddress();
+    if(own.isZero()) return true;
+    uint8_t s[3];
+    addressSuffix(own, s);
+    return memcmp(s, suffix, 3) == 0;
+}
+
+const uint8_t* MESPProtocol::peerKey(const NodeAddr& addr) const {
+    const PairingKey* k = linkKey(addr);
+    if(k != nullptr && k->valid) return k->bytes;
+    auto it = forwardKeys_.find(addr);
+    return it != forwardKeys_.end() ? it->second.bytes : nullptr;
+}
+
+bool MESPProtocol::setPeer(const NodeAddr& addr, const uint8_t* key) {
+    if(!espNowInitialized_) return false;
+    esp_now_peer_info_t peerInfo = {};
+    memcpy(peerInfo.peer_addr, addr.byte, 6);
+    peerInfo.channel = 0;
+    peerInfo.ifidx = WIFI_IF_STA;
+    peerInfo.encrypt = key != nullptr;
+    if(key != nullptr) memcpy(peerInfo.lmk, key, ESP_NOW_KEY_LEN);
+    esp_err_t err = esp_now_is_peer_exist(addr.byte) ? esp_now_mod_peer(&peerInfo) : esp_now_add_peer(&peerInfo);
+    if(err != ESP_OK) {
+        // a peer can't change between encrypted and not in place on every IDF version: replace it
+        esp_now_del_peer(addr.byte);
+        err = esp_now_add_peer(&peerInfo);
+    }
+    if(err != ESP_OK) {
+        bb::rmt::printf("Could not add peer %s (%s, error 0x%x)\n", addr.toString().c_str(), key ? "encrypted" : "unencrypted", err);
+        return false;
+    }
+    return true;
+}
+
+void MESPProtocol::linkKeysChanged() {
+    for(auto& n: pairedNodes_) {
+        const uint8_t* key = peerKey(n.addr);
+        if(setPeer(n.addr, key)) bb::rmt::printf("Peer %s %s\n", n.addr.toString().c_str(), key ? "encrypted" : "unencrypted (no link key)");
+    }
+}
+
+void MESPProtocol::pairedNodeRemoved(const NodeAddr& addr) {
+    MProtocol::pairedNodeRemoved(addr);
+    if(isPaired(addr)) return;   // still paired in another role
+    for(auto it = tempPeers_.begin(); it != tempPeers_.end(); ++it) if(it->addr == addr) { tempPeers_.erase(it); break; }
+    if(espNowInitialized_ && forwardKeys_.count(addr) == 0) esp_now_del_peer(addr.byte);
+}
+
+void MESPProtocol::setForwardKey(const NodeAddr& addr, const PairingKey& key) {
+    auto it = forwardKeys_.find(addr);
+    if(key.valid && it != forwardKeys_.end() && it->second == key) return;   // repeated (sent every few seconds)
+    if(!key.valid && it == forwardKeys_.end()) return;
+    if(key.valid) forwardKeys_[addr] = key;
+    else forwardKeys_.erase(addr);
+    if(key.valid) setPeer(addr, key.bytes);
+    else if(espNowInitialized_ && esp_now_is_peer_exist(addr.byte)) esp_now_del_peer(addr.byte);
+    bb::rmt::printf("Forwarding to %s %s\n", addr.toString().c_str(), key.valid ? "encrypted" : "unencrypted");
 }
 
 
@@ -356,6 +415,9 @@ void MESPProtocol::addTempPeer(const NodeAddr& addr) {
         }
     }
 
+    // a paired node, or one the bridge has a key for, is a peer of its own: not ours to remove later
+    if(esp_now_is_peer_exist(addr.byte)) return;
+    if(forwardKeys_.count(addr)) { setPeer(addr, forwardKeys_[addr].bytes); return; }
     esp_now_peer_info_t peerInfo = {};
     memcpy(peerInfo.peer_addr, addr.byte, 6);
     peerInfo.channel = 0;  
@@ -363,7 +425,7 @@ void MESPProtocol::addTempPeer(const NodeAddr& addr) {
 
     esp_err_t err = esp_now_add_peer(&peerInfo);
     if(err == ESP_ERR_ESPNOW_EXIST) {
-        return; // already a peer (e.g. a paired node) -- not ours to remove later
+        return;
     } else if(err != ESP_OK) {
         bb::rmt::printf("Failed to add temp peer %s (error 0x%x)\n", addr.toString().c_str(), err);
         return;

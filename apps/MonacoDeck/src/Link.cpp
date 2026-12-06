@@ -52,9 +52,18 @@ void Link::requestDiscovery() {
     commands_.push_back({DISCOVER, {}});
 }
 
-void Link::requestPairing(const DiscoveredNode& node) {
+void Link::requestPairing(const DiscoveredNode& node, const bb::rmt::PairingKey& key) {
     std::lock_guard<std::mutex> l(mutex_);
-    commands_.push_back({PAIR, node});
+    Command c{PAIR, node};
+    c.key = key;
+    commands_.push_back(c);
+}
+
+void Link::setPairingKey(const bb::rmt::PairingKey& key) {
+    std::lock_guard<std::mutex> l(mutex_);
+    Command c{SET_KEY};
+    c.key = key;
+    commands_.push_back(c);
 }
 
 void Link::requestUnpairAll() {
@@ -366,6 +375,7 @@ bool Link::setupProtocol() {
     }
 
     proto_ = protocol_;
+    protocol_->setPairingKey(options_.pairingKey);
     tx_ = protocol_->createTransmitter();
     for(AxisID i = 0; i < NUM_AXES; i++) tx_->setAxisName(i, defaultAxisName(i));
     if(!options_.stateFile.empty()) {
@@ -557,6 +567,7 @@ void Link::run() {
                 status_.message = found.empty() ? "No droids found" : "Found " + std::to_string(found.size()) + " droid(s)";
             } else if(cmd.type == PAIR) {
                 { std::lock_guard<std::mutex> l(mutex_); status_.busy = true; status_.busyText = "Pairing with " + cmd.node.name + "..."; }
+                if(protocol_ != nullptr && cmd.key.valid) protocol_->setNextPairingKey(cmd.key);
                 bool ok = proto_->pairWith(cmd.node.descr);
                 if(ok) modelRequested_ = false;   // ask the new droid for its model and channels
                 if(ok && protocol_ == nullptr) setCommercialMixes(cmd.node.descr.addr);   // the handheld's mapping
@@ -566,6 +577,11 @@ void Link::run() {
                 // e.g. "Droid firmware too old" -- a droid with another Monaco protocol version
                 if(!ok && protocol_ != nullptr && protocol_->lastPairingError() != MProtocol::PAIRING_ERROR_NONE)
                     status_.message += std::string(": ") + MProtocol::pairingErrorText(protocol_->lastPairingError());
+                MProtocol::PairingError pe = protocol_ != nullptr ? protocol_->lastPairingError() : MProtocol::PAIRING_ERROR_NONE;
+                status_.passwordFor = !ok && (pe == MProtocol::PAIRING_ERROR_WRONG_PASSWORD || pe == MProtocol::PAIRING_ERROR_NO_KEY) ? cmd.node.name : "";
+                status_.pairedKey = ok && cmd.key.valid ? cmd.key.toHex() : "";
+            } else if(cmd.type == SET_KEY) {
+                if(protocol_ != nullptr) protocol_->setPairingKey(cmd.key);
             } else if(cmd.type == RESET_ESTOP) {
                 NodeDescription droid;
                 bool ok = protocol_ != nullptr && currentDroid(droid) && protocol_->resetRemoteEstop(droid);
@@ -628,8 +644,10 @@ void Link::run() {
                     std::lock_guard<std::mutex> l(mutex_);
                     status_.message = "Not paired with a droid";
                 } else {
-                    static const char* busyTexts[] = {"", "", "", "Reading mappings...", "Sending mapping...", "Reading parameters...", "Setting parameter...", "Setting parameter...", "Saving on the droid..."};
-                    { std::lock_guard<std::mutex> l(mutex_); status_.busy = true; status_.busyText = busyTexts[cmd.type]; }
+                    // GET_INPUTS ... SAVE_PARAMS
+                    static const char* busyTexts[] = {"Reading mappings...", "Sending mapping...", "Reading parameters...", "Setting parameter...", "Setting parameter...", "Saving on the droid..."};
+                    static_assert(SAVE_PARAMS - GET_INPUTS + 1 == sizeof busyTexts / sizeof busyTexts[0], "busyTexts: one per command");
+                    { std::lock_guard<std::mutex> l(mutex_); status_.busy = true; status_.busyText = busyTexts[cmd.type - GET_INPUTS]; }
                     std::string msg;
                     if(cmd.type == GET_INPUTS) {
                         bool ok = protocol_->retrieveInputs(node);

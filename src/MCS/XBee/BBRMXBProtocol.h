@@ -4,6 +4,8 @@
 #include <Arduino.h>
 #include <vector>
 #include "../BBRMProtocol.h"
+#include <map>
+#include <set>
 #include <deque>
 
 // Channel table
@@ -85,6 +87,19 @@ public:
                                NodeAddr& addr, MPacket& packet, 
                                bool handleOthers, float timeout) override;
 
+	/**
+	 * Encryption: the XBee's AES (EE, KY) works for the whole radio -- an encrypting XBee drops everything
+	 * unencrypted, broadcasts included. So the key is the droid's pairing key itself (no per-pairing link keys):
+	 * a paired radio encrypts with it, an unpaired one doesn't. Discovery searches twice, unencrypted (droids
+	 * nobody has paired yet) and with our password's key (droids built with it that are paired already), and
+	 * pairing uses what the droid was found with.
+	 */
+	virtual bool discoverNodes(float timeout = 5) override;
+	virtual bool pairWith(const NodeDescription& descr) override;
+	virtual void setForwardKey(const NodeAddr& addr, const PairingKey& key) override;
+	virtual NodeAddr radioAddress() override { return hwAddress_; }
+	virtual void overrideRadioKey(bool active, const PairingKey& key = PairingKey()) override;
+
 	const NodeAddr& hwAddress() { return hwAddress_; }
 
 	typedef enum {
@@ -108,6 +123,21 @@ public:
 	virtual bool setChannel(uint8_t channel) override;
 
 protected:
+	virtual bool derivesLinkKeys() override { return false; }
+	virtual void linkKeysChanged() override { applyEncryption(); }
+	//! The key the radio should use now: a paired node's (all the same: one droid's key), else a bridged one's
+	const PairingKey* radioKey() const;
+	//! Sets EE / KY as radioKey() says (retried from step() until the XBee takes it)
+	void applyEncryption();
+	//! EE=1 with key, or EE=0 for nullptr
+	bool setEncryption(const PairingKey* key);
+	bool encryptionKnown_ = false, encrypting_ = false, encryptionPending_ = false;
+	PairingKey radioKey_;
+	std::map<NodeAddr, PairingKey> forwardKeys_;
+	std::set<NodeAddr> foundEncrypted_;   // discovered with our key in the last search
+	bool overrideActive_ = false;
+	PairingKey overrideKey_;
+
 	bool enterATModeIfNecessary();
 	bool leaveATMode(); // incurs a mandatory delay of 1000ms!
 	bool isInATMode();

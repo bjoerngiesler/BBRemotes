@@ -65,6 +65,12 @@ public:
     void requestRightSync(unsigned long delayMS = 0);
     bool syncRightRemote(ConsoleStream* stream = nullptr);
 
+    //! The default password: droids built with it pair without asking. Only its key is kept (NVS "rss/pw_key").
+    //! Applies to the protocols at once (pairings from now on; existing ones keep their link keys).
+    bool setPassword(const std::string& password);
+    bool setPairingKey(const PairingKey& key);
+    const PairingKey& pairingKey() const { return MProtocol::defaultPairingKey(); }
+
     //! Sat Bridge mode: forward everything between the radio protocol `type` (Monaco over XBee, ESP-NOW, BLE
     //! or UDP) and the USB serial port, where the other end runs MSatProtocol (see bb::rmt::SatBridge). Uses
     //! the current or interremote protocol if it has that type, else a stored one of that type (with its

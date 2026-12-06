@@ -82,8 +82,8 @@ $(APP): $(OBJ)
 
 check: $(APP)
 	@$(MAKE) -s -C ../../examples/MonacoHostTools monaco_rx
-	@rm -f $(BUILD)/monaco_rx_TxCheck_*.par $(BUILD)/monaco_rx_TxCheck_udp_state.bin; (cd $(BUILD) && ../../../examples/MonacoHostTools/monaco_rx TxCheck 9 > rx.log 2>&1) & rxpid=$$!; \
-	BBR_UDP_IF=127.0.0.1 ./$(APP) --headless --loopback --pair TxCheck --config-test --seconds 4 > $(BUILD)/tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \
+	@rm -f $(BUILD)/monaco_rx_TxCheck_*.par $(BUILD)/monaco_rx_TxCheck_udp_state.bin; (cd $(BUILD) && ../../../examples/MonacoHostTools/monaco_rx --password check-password TxCheck 9 > rx.log 2>&1) & rxpid=$$!; \
+	BBR_UDP_IF=127.0.0.1 ./$(APP) --headless --loopback --password check-password --pair TxCheck --config-test --seconds 4 > $(BUILD)/tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \
 	grep -hE "Paired|^  |config test|RX from|done|telemetry" $(BUILD)/tx.log $(BUILD)/rx.log | head -24; \
 	if [ $$tx -eq 0 ] && [ $$rx -eq 0 ]; then echo "check PASSED"; else echo "check FAILED (tx $$tx, rx $$rx)"; exit 1; fi
 

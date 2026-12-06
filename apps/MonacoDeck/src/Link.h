@@ -36,6 +36,7 @@ struct LinkOptions {
                                                                     // over Bluetooth LE (instead of Monaco)
     std::string bleIdFile;           // BLE: our node ID is kept here (droids pair with it); created if missing
     std::string stateFile;           // non-empty: pairing kept in this file, so the droid is still paired after a restart
+    bb::rmt::PairingKey pairingKey;  // Monaco: the password's key droids are paired with (the setup's own or the default)
 };
 
 //! One input of the paired droid and how it is computed from the transmitter axes (receiver-side mixing).
@@ -68,6 +69,8 @@ struct LinkStatus {
     bool inputStale = true;          // no fresh input from the UI: sending neutral values
     bool estopSending = false;       // our control packets carry the E-stop bit (button, or L1+R1+Start)
     std::string message;             // last notable event, for the UI
+    std::string passwordFor;         // pairing with this droid failed for the password: ask for its own
+    std::string pairedKey;           // the last pairing used a password asked for (requestPairing with a key): its key, hex
 
     // Configuration of the (first) paired droid, retrieved on request
     bool inputsLoaded = false;
@@ -109,7 +112,10 @@ public:
     //! Asks the droid to reset its latched E-stop (works only if the droid allows remote reset).
     void requestResetEstop();
     void requestDiscovery();
-    void requestPairing(const DiscoveredNode& node);
+    //! key: the droid's own password's key, for this pairing (invalid: the link's pairing key)
+    void requestPairing(const DiscoveredNode& node, const bb::rmt::PairingKey& key = bb::rmt::PairingKey());
+    //! The key for pairings from now on (the default password changed)
+    void setPairingKey(const bb::rmt::PairingKey& key);
     void requestUnpairAll();
 
     // Configuration of the first paired droid. All asynchronous; results and errors show up in status().
@@ -165,7 +171,7 @@ private:
     std::mutex mutex_;               // guards everything below
     ControlInput input_;
     unsigned long inputMs_ = 0;
-    enum CommandType { DISCOVER, PAIR, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS, GET_MODEL, RESET_ESTOP,
+    enum CommandType { DISCOVER, PAIR, SET_KEY, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS, GET_MODEL, RESET_ESTOP,
                        GET_ACTIONS, DO_ACTION };
     struct Command {
         CommandType type;
@@ -174,6 +180,7 @@ private:
         bb::rmt::AxisMix mix;
         double value = 0;
         std::string text;
+        bb::rmt::PairingKey key;
     };
     void push(const Command& c);
     void loadInputs(const bb::rmt::NodeDescription& node);

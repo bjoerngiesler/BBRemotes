@@ -2,6 +2,7 @@
 #define BBRMSATPROTOCOL_H
 
 #include "../BBRMProtocol.h"
+#include <set>
 
 namespace bb {
 namespace rmt {
@@ -38,6 +39,13 @@ public:
 
 
     virtual void printInfo() override;
+    virtual NodeAddr radioAddress() override { return bridgeAddr_; }
+    //! The bridge's radio, as it said with its address (INVALID_PROTOCOL until then)
+    ProtocolType bridgeRadio() const { return bridgeRadio_; }
+    //! Bridge on XBee: searches and pairs as MXBProtocol does (unencrypted and with our key), through the bridge
+    virtual bool discoverNodes(float timeout = 5) override;
+    virtual bool pairWith(const NodeDescription& descr) override;
+    virtual void overrideRadioKey(bool active, const PairingKey& key = PairingKey()) override;
 
     /**
      * For a Monaco remote as the bridge (Monaco Remotes): sends `command` (e.g. "rss satbridge ble 3") until the remote
@@ -54,6 +62,22 @@ public:
     void setOtherTextCallback(std::function<void(char)> cb) { otherTextCB_ = cb; }
 
 protected:
+    //! The bridge's radio encrypts with our link keys (ESP-NOW): sent as "~key" lines, on changes and every few
+    //! seconds (a bridge that restarted has forgotten them)
+    virtual void linkKeysChanged() override;
+    // Once the bridge has told its radio address ("~addr" line, see SatBridge), pairing goes by broadcast with
+    // the addressee's address suffix, as on ESP-NOW (else an encrypting bridge's peer can't receive it)
+    virtual bool pairingByBroadcast() override { return !bridgeAddr_.isZero(); }
+    virtual bool isOwnAddressSuffix(const uint8_t suffix[3]) override;
+    NodeAddr bridgeAddr_;
+    ProtocolType bridgeRadio_ = INVALID_PROTOCOL;
+    std::set<NodeAddr> foundEncrypted_;
+    bool radioKeyAck_ = false;
+    std::string text_;               // text outside Sat lines, for "~addr"
+    void sendKeys(bool all);
+    std::map<NodeAddr, PairingKey> sentKeys_;
+    unsigned long lastKeysMs_ = 0;
+    bool keysCleared_ = false;       // told the bridge to forget the keys of an earlier run
     //! Through a bridge on BLE, the bridge first has to find and connect to the node.
     virtual float pairingReplyTimeout() override { return 6.0f; }
     //! Reads one packet from the serial line if a complete line is available.

@@ -233,6 +233,9 @@ struct DroidsUI {
     bool focusName = false;
     DroidSetup sat;              // satellite options being chosen for a new droid
     bool searched = false, pairRequested = false;
+    char password[64] = "";      // a droid's own password, asked for after "wrong password"
+    char defaultPassword[64] = "";
+    bool customKey = false;      // the pairing requested used the password asked for
     std::string deleteId;
     std::vector<std::string> ports;
     bool portsScanned = false;
@@ -320,7 +323,21 @@ void searchList(Link& link, const LinkStatus& st, const char* searchLabel) {
         ImGui::AlignTextToFramePadding();
         ImGui::Text("%s", st.discovered[i].name.c_str());
         ImGui::SameLine(ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Pair").x - 2 * ImGui::GetStyle().FramePadding.x);
-        if(ImGui::Button("Pair")) { link.requestPairing(st.discovered[i]); D.pairRequested = true; }
+        if(ImGui::Button("Pair")) { link.requestPairing(st.discovered[i]); D.pairRequested = true; D.customKey = false; }
+        // the droid has another password than ours: ask for its own (kept with this droid's setup)
+        if(st.passwordFor == st.discovered[i].name) {
+            ImGui::TextColored(MUTED, "%s has another password. Its password:", st.discovered[i].name.c_str());
+            ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+            bool enter = ImGui::InputText("##pw", D.password, sizeof D.password, ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+            ImGui::SameLine();
+            ImGui::BeginDisabled(D.password[0] == 0);
+            if((ImGui::Button("Pair with it") || enter) && D.password[0] != 0) {
+                link.requestPairing(st.discovered[i], bb::rmt::PairingKey::fromPassword(D.password));
+                memset(D.password, 0, sizeof D.password);
+                D.pairRequested = D.customKey = true;
+            }
+            ImGui::EndDisabled();
+        }
         ImGui::PopID();
     }
     if(D.searched && st.discovered.empty()) ImGui::TextColored(MUTED, "No droids found.");
@@ -362,11 +379,14 @@ bool channelInput(int& channel) {
     return done;
 }
 
+void defaultPassword(Link& link, AppPrefs& prefs);
+
 void droidsList(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     DroidSetup* cur = prefs.currentSetup();
     if(cur == nullptr) {
         ImGui::TextColored(MUTED, "No droid set up yet.");
         if(ImGui::Button("New droid...")) D.step = NEW_TRANSPORT;
+        defaultPassword(link, prefs);
         return;
     }
     // the setup in use
@@ -430,6 +450,7 @@ void droidsList(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) 
         }
         ImGui::EndTable();
     }
+    defaultPassword(link, prefs);
 }
 
 void newTransport(AppPrefs& prefs, float scale) {
@@ -537,9 +558,42 @@ void confirmDelete(AppPrefs& prefs) {
     if(ImGui::Button("Cancel")) D.step = LIST;
 }
 
+// The default password: droids built with it pair without asking. Only its key is kept.
+void defaultPassword(Link& link, AppPrefs& prefs) {
+    ImGui::SeparatorText("Password");
+    if(prefs.defaultKey.empty()) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "No default password: pairing asks for each droid's password.");
+    else ImGui::TextColored(MUTED, "Default password set (key ID %08x).", (unsigned)bb::rmt::PairingKey::fromHex(prefs.defaultKey).keyID());
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.5f);
+    bool enter = ImGui::InputTextWithHint("##defpw", prefs.defaultKey.empty() ? "password" : "new password", D.defaultPassword,
+                                          sizeof D.defaultPassword, ImGuiInputTextFlags_Password | ImGuiInputTextFlags_EnterReturnsTrue);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(D.defaultPassword[0] == 0);
+    if((ImGui::Button("Set") || enter) && D.defaultPassword[0] != 0) {
+        bb::rmt::PairingKey key = bb::rmt::PairingKey::fromPassword(D.defaultPassword);
+        memset(D.defaultPassword, 0, sizeof D.defaultPassword);
+        prefs.defaultKey = key.toHex();
+        prefs.changed = true;
+        const DroidSetup* cur = prefs.currentSetup();
+        if(cur != nullptr && cur->pairingKey.empty()) link.setPairingKey(key);
+    }
+    ImGui::EndDisabled();
+    if(ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("The password your droids were built with. Droids with another one\nask for theirs when you pair. Pairings made before keep working.");
+}
+
 void droidsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     // a draft only lives in the search and name steps
     if(prefs.drafting && D.step != NEW_SEARCH && D.step != NAME) dropDraft(prefs);
+    // paired with a droid's own password: its setup keeps the key for pairing again
+    if(D.pairRequested && D.customKey && st.paired && !st.pairedKey.empty()) {
+        if(DroidSetup* cur = prefs.currentSetup()) {
+            if(cur->pairingKey != st.pairedKey) {
+                cur->pairingKey = st.pairedKey;
+                if(!prefs.drafting) Setups::save(prefs.setupsDir, *cur);   // a draft is saved once it's named
+            }
+        }
+        D.customKey = false;
+    }
     switch(D.step) {
     case LIST: droidsList(link, st, scale, prefs); break;
     case NEW_TRANSPORT: newTransport(prefs, scale); break;

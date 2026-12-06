@@ -117,6 +117,12 @@ public:
     //! Mark the stored state as changed, e.g. after changing mixes from the node's own UI. Saved after SAVE_DELAY_MS.
     void storedStateChanged();
     /**
+     * For apps that store protocols themselves (e.g. through ProtocolFactory, as Monaco Remotes does) instead of
+     * with setStorageFunctions(): called from `step()` SAVE_DELAY_MS after the stored state last changed -- also
+     * for changes no pairing callback reports, such as a new link key when an already paired node pairs again.
+     */
+    void setStoredStateChangedCallback(std::function<void(Protocol*)> cb) { storedStateCB_ = cb; }
+    /**
      * @}
      */
 
@@ -479,6 +485,8 @@ protected:
     //! Clears the given roles of a paired node; removes it (with its mixes and input names) if removeAll is
     //! set or no role is left. Calls the unpairing callback. Returns false if addr isn't paired.
     bool removePairedNodeRoles(const NodeAddr& addr, bool clearTransmitter, bool clearReceiver, bool clearConfigurator, bool removeAll);
+    //! Called when a node is removed from the paired nodes entirely (e.g. to drop its link key)
+    virtual void pairedNodeRemoved(const NodeAddr& addr) {}
 
     std::function<void(Protocol*,float)> commTimeoutWD_;
     std::function<void(Protocol*, const NodeAddr&, uint8_t seqnum, const Telemetry&)> telemReceivedCB_;
@@ -502,6 +510,7 @@ protected:
 
     BlockReadFunction storageReadFn_;
     BlockWriteFunction storageWriteFn_;
+    std::function<void(Protocol*)> storedStateCB_;
     bool storageDirty_ = false;
     unsigned long storageDirtyMS_ = 0;
 };

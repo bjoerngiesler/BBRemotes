@@ -10,6 +10,7 @@
 #include <vector>
 #include <mutex>
 #include <deque>
+#include <map>
 
 namespace bb {
 namespace rmt {
@@ -56,8 +57,25 @@ public:
                                NodeAddr& addr, MPacket& packet, 
                                bool handleOthers, float timeout) override;
 
+    virtual void setForwardKey(const NodeAddr& addr, const PairingKey& key) override;
+    virtual NodeAddr radioAddress() override;
+
 
 protected:
+    // Encryption: every paired node is an ESP-NOW peer encrypted with its link key (ESP-NOW's CCMP, per peer).
+    // An encrypted peer's unencrypted unicasts are dropped, so pairing packets go out as broadcasts, with the
+    // addressee's address suffix in them.
+    virtual bool pairingByBroadcast() override { return true; }
+    virtual bool isOwnAddressSuffix(const uint8_t suffix[3]) override;
+    virtual void linkKeysChanged() override;
+    virtual unsigned maxEncryptedPeers() override { return ESP_NOW_MAX_ENCRYPT_PEER_NUM; }
+    virtual void pairedNodeRemoved(const NodeAddr& addr) override;
+    //! Adds addr as an ESP-NOW peer, or changes it: encrypted with key, unencrypted if key is nullptr
+    bool setPeer(const NodeAddr& addr, const uint8_t* key);
+    //! The key addr's packets are encrypted with: its link key, or (bridging) the key the other end sent; nullptr if none
+    const uint8_t* peerKey(const NodeAddr& addr) const;
+    std::map<NodeAddr, PairingKey> forwardKeys_;
+
     void enterPairingModeIfNecessary();
     void addBroadcastAddress();
     void removeBroadcastAddress();

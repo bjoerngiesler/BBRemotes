@@ -57,6 +57,7 @@ struct AppOptions {
     std::string satRadio;     // --sat-bridge: the bridge is a Monaco remote, switched into bridge mode with this radio
     int satChannel = 0;
     std::string pairWith;
+    std::string password;     // --password: the default password (headless: the only one)
     float seconds = 0;
     bool demo = false;
     bool about = false;       // --about: open the info popup at start (screenshots)
@@ -90,6 +91,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--windowed") o.fullscreen = 0;
         else if(a == "--headless") o.headless = true;
         else if(a == "--pair" && next(v)) o.pairWith = v;
+        else if(a == "--password" && next(v) && !v.empty()) { o.password = v; o.link.pairingKey = bb::rmt::PairingKey::fromPassword(v); }
         else if(a == "--seconds" && next(v)) o.seconds = atof(v.c_str());
         else if(a == "--demo") o.demo = true;
         else if(a == "--screenshot" && next(v)) o.screenshot = v;
@@ -196,6 +198,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m, DroidSetup& legacy, 
         else if(k == "satChannel") legacy.satChannel = atoi(v.c_str());
         else if(k == "telemetryRate") m.telemetryRate = atoi(v.c_str());
         else if(k == "driveInMenu") m.driveInMenu = v == "1";
+        else if(k == "pairingKey") m.defaultKey = v;
         else {
             for(int i = 0; i < 2; i++) {
                 if(k == "label.stickTitle" + std::to_string(i)) m.stickTitle[i] = v;
@@ -212,6 +215,7 @@ static void savePrefs(const std::string& file, const AppPrefs& m) {
     f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
       << "\nsetup=" << (m.drafting ? m.draftPrevious : m.current)   // a setup being made isn't stored yet
       << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
+    if(!m.defaultKey.empty()) f << "pairingKey=" << m.defaultKey << "\n";
     for(int i = 0; i < 2; i++) {
         f << "label.stickTitle" << i << "=" << m.stickTitle[i] << "\nlabel.stickY" << i << "=" << m.stickY[i]
           << "\nlabel.stickX" << i << "=" << m.stickX[i] << "\n";
@@ -834,6 +838,8 @@ int main(int argc, char** argv) {
         lo.ble = su.transport == DroidSetup::BLUETOOTH;
         lo.commercial = su.transport == DroidSetup::DROIDDEPOT ? bb::rmt::DROIDDEPOT_BLE : su.transport == DroidSetup::SPHERO ? bb::rmt::SPHERO_BLE : bb::rmt::INVALID_PROTOCOL;
         if(!prefDir.empty()) lo.bleIdFile = prefDir + "ble-id.bin";
+        // --password: this run pairs with it (tests); else the setup's own password or the default one
+        if(!opt.link.pairingKey.valid) lo.pairingKey = bb::rmt::PairingKey::fromHex(su.pairingKey.empty() ? prefs.defaultKey : su.pairingKey);
         bool loopback = su.transport == DroidSetup::NETWORK && lo.udpInterface == "127.0.0.1";  // tests keep their own pairing
         if(!prefs.setupsDir.empty())
             lo.stateFile = loopback ? (std::filesystem::path(prefs.setupsDir) / (su.id + "-loopback.bin")).string() : Setups::pairingFile(prefs.setupsDir, su.id);

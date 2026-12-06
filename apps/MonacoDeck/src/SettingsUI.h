@@ -30,6 +30,7 @@ struct AppPrefs {
         for(auto& s: setups) if(s.id == current) return &s;
         return nullptr;
     }
+    std::string defaultKey;    // the default password's key (hex; never the password); empty: none; saved
     int telemetryRate = 25;    // extended telemetry stream from the droid, frames per second (0 = off); saved
     bool driveInMenu = true;   // the droid keeps getting the live input while the settings window is open (the
                                // gamepad then doesn't navigate it: touch or mouse); saved

@@ -44,6 +44,12 @@ public:
     void join(Bus& b, const NodeAddr& a) { bus = &b; self = a; b.nodes.push_back(this); }
     virtual bool init(const std::string& name) override { nodeName_ = name; return true; }
     virtual bool acceptsPairingRequests() override { return pairingMode; }
+    // Pairing packets as broadcasts with a target (as ESP-NOW does), if set
+    bool broadcastPairing = false;
+    int keyChanges = 0;
+    virtual bool pairingByBroadcast() override { return broadcastPairing; }
+    virtual bool isOwnAddressSuffix(const uint8_t s[3]) override { uint8_t o[3]; addressSuffix(self, o); return memcmp(o, s, 3) == 0; }
+    virtual void linkKeysChanged() override { keyChanges++; }
     virtual bool transmitRaw(const NodeAddr& addr, const MPacket& p) override {
         sent.push_back({addr, p, false});
         if(bus) for(auto n: bus->nodes) if(n->self == addr) bus->queue.push_back({n, self, p});
@@ -95,6 +101,10 @@ void Bus::pump() {
         m.to->deliver(m.from, m.packet);
     }
 }
+
+//! The droids' and remotes' password in the tests (deriving takes a while with the sanitizers: once)
+static const PairingKey& testKey() { static PairingKey k = PairingKey::fromPassword("droid password"); return k; }
+static const PairingKey& otherKey() { static PairingKey k = PairingKey::fromPassword("another builder"); return k; }
 
 static NodeAddr addr(uint8_t last) { NodeAddr a = {}; for(int i = 0; i < 8; i++) a.byte[i] = 0x10 + i; a.byte[7] = last; return a; }
 
@@ -684,10 +694,10 @@ static void testActiveTransmitter() {
 static void testProtocolVersion() {
     TestProtocol droid;
     droid.init("Droid");
+    droid.setPairingKey(testKey());
     MPacket req = {};
     req.type = MPacket::PACKET_TYPE_PAIRING;
     req.payload.pairing.type = MPairingPacket::PAIRING_REQUEST;
-    req.payload.pairing.pairingPayload.request.pairingSecret = 0xbabeface;
     req.payload.pairing.pairingPayload.request.pairAsTransmitter = true;
     req.payload.pairing.pairingPayload.request.protocolVersion = 0; // firmware from before 1.0
     droid.incomingPacket(addr(12), req);
@@ -695,13 +705,15 @@ static void testProtocolVersion() {
     CHECK(droid.sent.back().packet.payload.pairing.pairingPayload.reply.res == MPairingPacket::PAIRING_REPLY_INCOMPATIBLE_VERSION);
     CHECK(droid.sent.back().packet.payload.pairing.pairingPayload.reply.protocolVersion == MONACO_PROTOCOL_VERSION);
     req.payload.pairing.pairingPayload.request.protocolVersion = MONACO_PROTOCOL_VERSION;
-    droid.incomingPacket(addr(12), req);
-    CHECK(droid.isPaired(addr(12)));
-    CHECK(droid.sent.back().packet.payload.pairing.pairingPayload.reply.res == MPairingPacket::PAIRING_REPLY_OK);
+    droid.incomingPacket(addr(12), req);          // the right version: a challenge (pairing needs the proof)
+    CHECK(!droid.isPaired(addr(12)));
+    CHECK(droid.sent.back().packet.payload.pairing.type == MPairingPacket::PAIRING_CHALLENGE);
+    CHECK(droid.sent.back().packet.payload.pairing.pairingPayload.challenge.keyID == testKey().keyID());
 
     // Requester side: an old droid says OK with version 0 -- we don't pair
     TestProtocol remote;
     remote.init("Remote");
+    remote.setPairingKey(testKey());
     remote.createTransmitter();
     NodeDescription d = {};
     d.addr = addr(13); d.isReceiver = true; d.name = "OldDroid";
@@ -782,6 +794,7 @@ struct RemoteAndDroid {
     RemoteAndDroid() {
         remote.init("Remote"); remote.join(bus, addr(0x21)); remote.createTransmitter();
         droid.init("Droid"); droid.join(bus, addr(0x22));
+        remote.setPairingKey(testKey()); droid.setPairingKey(testKey());
         rx = droid.createReceiver();
         rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);
         rx->addInput(INPUT_NAME_TURN_RATE, turn, AXIS_JOY_H);
@@ -833,12 +846,13 @@ static void testPairing() {
     t.droid.deliver(t.remote.self, c);
     CHECK_NEAR(t.speed, 0.6f);   // unchanged (the failsafe would act on the timeout, not tested here)
 
-    // Wrong secret: refused, nobody paired
-    t.remote.setPairingSecret(0x12345678);
+    // Another password: the remote sees it in the challenge (key ID) and doesn't even send a proof
+    t.remote.setPairingKey(otherKey());
     CHECK(!t.remote.pairWith(t.droidDescr));
-    CHECK(t.remote.lastPairingError() == MProtocol::PAIRING_ERROR_REFUSED);
+    CHECK(t.remote.lastPairingError() == MProtocol::PAIRING_ERROR_WRONG_PASSWORD);
+    CHECK(t.remote.lastChallengeKeyID() == testKey().keyID());
     CHECK(!t.droid.isPaired(t.remote.self) && !t.remote.isPaired(t.droid.self));
-    t.remote.setPairingSecret(0xbabeface);
+    t.remote.setPairingKey(testKey());
 
     // Droid not in pairing mode: no discovery reply, no pairing reply
     t.droid.pairingMode = false;
@@ -853,7 +867,7 @@ static void testPairing() {
     CHECK(t.droid.isPaired(t.remote.self) && t.remote.isPaired(t.droid.self));
 
     // A lost pairing reply: the remote gives up (timeout) although the droid paired; pairing again works,
-    // because "already paired" counts as success
+    // because "already paired" counts as success (with a new link key on both sides)
     t.remote.unpairFrom(t.droidDescr, true, true, true); t.bus.pump();
     t.bus.tap = [](Bus::Msg& m) { return !(m.packet.type == MPacket::PACKET_TYPE_PAIRING &&
                                            m.packet.payload.pairing.type == MPairingPacket::PAIRING_REPLY); };
@@ -862,6 +876,121 @@ static void testPairing() {
     t.bus.tap = nullptr;
     CHECK(t.remote.pairWith(t.droidDescr));
     CHECK(t.remote.isPaired(t.droid.self));
+    const PairingKey* lr = t.remote.linkKey(t.droid.self), *ld = t.droid.linkKey(t.remote.self);
+    CHECK(lr != nullptr && ld != nullptr && *lr == *ld);
+}
+
+// Pairing keys: the handshake proves the password without sending it; link keys; recorded packets don't help
+static void testPairingKeys() {
+    {
+        RemoteAndDroid t;
+        std::vector<MPacket> pairing;   // everything a listener could record
+        t.bus.tap = [&](Bus::Msg& m) { if(m.packet.type == MPacket::PACKET_TYPE_PAIRING) pairing.push_back(m.packet); return true; };
+        // An app may store the state in the pairing callback: the link key must be there already
+        bool remoteKeyInCB = false, droidKeyInCB = false;
+        t.remote.setPairingCallback([&](Protocol*, const NodeDescription& n) { remoteKeyInCB = t.remote.linkKey(n.addr) != nullptr; });
+        t.droid.setPairingCallback([&](Protocol*, const NodeDescription& n) { droidKeyInCB = t.droid.linkKey(n.addr) != nullptr; });
+        CHECK(t.discoverAndPair());
+        CHECK(remoteKeyInCB && droidKeyInCB);
+        t.remote.setPairingCallback(nullptr);
+        t.droid.setPairingCallback(nullptr);
+        t.bus.tap = nullptr;
+        // Both sides have the same link key, derived (not the droid's key itself), and it differs per pairing
+        const PairingKey* lr = t.remote.linkKey(t.droid.self), *ld = t.droid.linkKey(t.remote.self);
+        CHECK(lr != nullptr && ld != nullptr && *lr == *ld && *lr != testKey());
+        PairingKey first = *lr;
+        CHECK(t.remote.keyChanges > 0 && t.droid.keyChanges > 0);
+        // Neither the key nor the link key appears in what went over the air
+        bool leaked = false;
+        for(auto& m: pairing) {
+            std::string bytes((const char*)&m, sizeof m);
+            for(size_t i = 0; i + 4 <= PairingKey::SIZE; i += 4) {
+                if(bytes.find(std::string((const char*)testKey().bytes + i, 4)) != std::string::npos) leaked = true;
+                if(bytes.find(std::string((const char*)first.bytes + i, 4)) != std::string::npos) leaked = true;
+            }
+        }
+        CHECK(!leaked);
+        // A recorded proof, replayed by a stranger after its own request: the droid's nonce is new, so it fails
+        TestProtocol stranger;
+        stranger.init("Remote"); stranger.join(t.bus, addr(0x21 + 0x10)); stranger.createTransmitter();
+        MPacket req, proof;
+        bool haveReq = false, haveProof = false;
+        for(auto& m: pairing) {
+            if(m.payload.pairing.type == MPairingPacket::PAIRING_REQUEST) { req = m; haveReq = true; }
+            if(m.payload.pairing.type == MPairingPacket::PAIRING_PROOF) { proof = m; haveProof = true; }
+        }
+        CHECK(haveReq && haveProof);
+        t.droid.sent.clear();
+        t.droid.deliver(stranger.self, req);
+        CHECK(!t.droid.sent.empty() && t.droid.sent.back().packet.payload.pairing.type == MPairingPacket::PAIRING_CHALLENGE);
+        t.droid.deliver(stranger.self, proof);
+        CHECK(!t.droid.isPaired(stranger.self));
+        CHECK(t.droid.sent.back().packet.payload.pairing.pairingPayload.reply.res == MPairingPacket::PAIRING_REPLY_INVALID_KEY);
+        // A proof without a challenge is ignored
+        size_t n = t.droid.sent.size();
+        t.droid.deliver(stranger.self, proof);
+        CHECK(t.droid.sent.size() == n && !t.droid.isPaired(stranger.self));
+        // Re-pairing (e.g. the remote lost its storage): a new link key on both sides
+        CHECK(t.remote.pairWith(t.droidDescr));
+        CHECK(*t.remote.linkKey(t.droid.self) == *t.droid.linkKey(t.remote.self));
+        CHECK(*t.remote.linkKey(t.droid.self) != first);
+        // Unpairing drops the link key
+        t.remote.unpairFrom(t.droidDescr, true, true, true); t.bus.pump();
+        CHECK(t.remote.linkKey(t.droid.self) == nullptr && t.droid.linkKey(t.remote.self) == nullptr);
+    }
+    {
+        // Another builder's droid: the default password doesn't fit; the remote is told the key ID, then pairs
+        // with that droid's password given for this pairing only. Its default stays.
+        RemoteAndDroid t;
+        t.droid.setPairingKey(otherKey());
+        CHECK(!t.discoverAndPair());
+        CHECK(t.remote.lastPairingError() == MProtocol::PAIRING_ERROR_WRONG_PASSWORD);
+        CHECK(t.remote.lastChallengeKeyID() == otherKey().keyID());
+        t.remote.setNextPairingKey(otherKey());
+        CHECK(t.remote.pairWith(t.droidDescr));
+        CHECK(t.remote.pairingKey() == testKey());
+        // used up: a second droid with that password isn't paired with it automatically
+        CHECK(t.remote.isPaired(t.droid.self));
+    }
+    {
+        // No key on the droid, or on the remote: refused, with the reason
+        RemoteAndDroid t;
+        t.droid.setPairingKey(PairingKey());
+        CHECK(!t.discoverAndPair());
+        CHECK(t.remote.lastPairingError() == MProtocol::PAIRING_ERROR_PEER_NO_KEY);
+        t.droid.setPairingKey(testKey());
+        t.remote.setPairingKey(PairingKey());
+        CHECK(!t.remote.pairWith(t.droidDescr));
+        CHECK(t.remote.lastPairingError() == MProtocol::PAIRING_ERROR_NO_KEY);
+    }
+    {
+        // An impostor answering in the droid's name without the key: its reply doesn't prove the key
+        RemoteAndDroid t;
+        CHECK(t.discoverAndPair());
+        t.remote.unpairFrom(t.droidDescr, true, true, true); t.bus.pump();
+        t.bus.tap = [](Bus::Msg& m) {
+            if(m.packet.type == MPacket::PACKET_TYPE_PAIRING && m.packet.payload.pairing.type == MPairingPacket::PAIRING_REPLY)
+                m.packet.payload.pairing.pairingPayload.reply.mac[0] ^= 1;
+            return true;
+        };
+        CHECK(!t.remote.pairWith(t.droidDescr));
+        CHECK(t.remote.lastPairingError() == MProtocol::PAIRING_ERROR_NOT_AUTHENTIC);
+        CHECK(!t.remote.isPaired(t.droid.self));
+    }
+    {
+        // Pairing packets as broadcasts (ESP-NOW): only the target reacts; two droids in pairing mode
+        RemoteAndDroid t;
+        TestProtocol droid2;
+        droid2.init("Droid2"); droid2.join(t.bus, addr(0x23)); droid2.createReceiver(); droid2.setPairingKey(testKey());
+        t.remote.broadcastPairing = t.droid.broadcastPairing = droid2.broadcastPairing = true;
+        CHECK(t.discoverAndPair());
+        CHECK(t.droid.isPaired(t.remote.self) && !droid2.isPaired(t.remote.self));
+        CHECK(t.remote.isPaired(t.droid.self) && !t.remote.isPaired(droid2.self));
+        bool unicast = false;
+        for(auto& s: t.remote.sent) if(s.packet.type == MPacket::PACKET_TYPE_PAIRING && !s.broadcast &&
+                                       s.packet.payload.pairing.type != MPairingPacket::PAIRING_UNPAIR_INFO) unicast = true;
+        CHECK(!unicast);
+    }
 }
 
 // ---------------------------------------------------------------------------------------------------------
@@ -1155,12 +1284,14 @@ static void testStorage(const std::string& dir) {
     auto read = [&block](void* data, size_t size) { if(block.size() != size) return false; memcpy(data, block.data(), size); return true; };
     auto write = [&block](const void* data, size_t size) { block.assign((const uint8_t*)data, (const uint8_t*)data + size); return true; };
     AxisMix potMix(AXIS_POT1, INTERP_LIN_POSITIVE);
+    PairingKey savedLink;
     {
         RemoteAndDroid t;
         t.droid.setStorageFunctions(read, write);
         t.droid.setPacketSource(MPacket::PACKET_SOURCE_DROID);
         t.droid.setCommTimeoutWatchdog(5.0f, [](Protocol*, float) {});   // else step() refuses to run (no failsafe)
         CHECK(t.discoverAndPair());
+        savedLink = *t.droid.linkKey(t.remote.self);
         // The remote can read the inputs; a mix changes (here locally; a remote's SET_MIX lands in the same
         // place). The droid saves SAVE_DELAY_MS after the last change, from step().
         CHECK(t.remote.retrieveInputs(t.droidDescr));
@@ -1181,6 +1312,7 @@ static void testStorage(const std::string& dir) {
         CHECK(droid.restore());
         const NodeDescription* r = pairedEntry(droid, addr(0x21));
         CHECK(r != nullptr && r->isTransmitter && r->isConfigurator);
+        CHECK(droid.linkKey(addr(0x21)) != nullptr && *droid.linkKey(addr(0x21)) == savedLink);   // the link key too
         CHECK(rx->mixForInput(0).axis1 == AXIS_POT1);
         CHECK(rx->mixForInput(1).axis1 == AXIS_JOY_H);
     }
@@ -1248,6 +1380,7 @@ int main(int argc, char** argv) {
     testBuilderId();
     testLinkStats();
     testPairing();
+    testPairingKeys();
     testParameters();
     std::string dir = argv[0];
     dir = dir.find('/') == std::string::npos ? "." : dir.substr(0, dir.rfind('/'));

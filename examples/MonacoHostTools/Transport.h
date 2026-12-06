@@ -28,6 +28,7 @@ struct TransportOptions {
     std::string udpInterface;      // empty: as the tool's default (loopback or LAN)
     bool udpLan = false;
     uint16_t udpPort = 0;          // 0: default (7710 or the next free one)
+    std::string password;          // --password: pairing password (also made the library's default pairing key)
 };
 
 //! Takes the transport options out of argv; the rest (positional arguments, tool options) stays in `rest`.
@@ -36,6 +37,7 @@ inline bool parseTransportOptions(int argc, char** argv, TransportOptions& o, st
     if(getenv("BBR_UDP_IF") != nullptr) o.udpInterface = getenv("BBR_UDP_IF");
     if(getenv("BBR_UDP_LAN") != nullptr) o.udpLan = true;
     if(getenv("BBR_UDP_PORT") != nullptr) o.udpPort = atoi(getenv("BBR_UDP_PORT"));
+    if(getenv("BBR_PASSWORD") != nullptr) o.password = getenv("BBR_PASSWORD");
     for(int i = 1; i < argc; i++) {
         std::string a = argv[i];
         auto value = [&](std::string& v) {
@@ -53,8 +55,11 @@ inline bool parseTransportOptions(int argc, char** argv, TransportOptions& o, st
         else if(a == "--lan") o.udpLan = true;
         else if(a == "--if") { if(!value(o.udpInterface)) return false; }
         else if(a == "--port") { if(!value(v)) return false; o.udpPort = atoi(v.c_str()); }
+        else if(a == "--password") { if(!value(o.password)) return false; }
         else rest.push_back(a);
     }
+    // Protocols made from now on pair with this password's key (a droid: only remotes that know it can pair)
+    if(!o.password.empty()) bb::rmt::MProtocol::setDefaultPairingKey(bb::rmt::PairingKey::fromPassword(o.password));
     return true;
 }
 
@@ -73,8 +78,11 @@ inline const char* transportHelp() {
         "                        espnow, xbee, ble or udp (\"rss satbridge <radio> [<channel>]\")\n"
         "    --sat-channel <n>   ... on this channel (default: the radio's own)\n"
         "  --ble                 Monaco over Bluetooth LE (macOS: CoreBluetooth, Linux: BlueZ)\n"
+        "  --password <pw>       pairing password: a droid pairs only with remotes that know it, a remote pairs only\n"
+        "                        with droids built with it\n"
         "\n"
-        "Environment: BBR_UDP_IF=<ip>, BBR_UDP_LAN=1, BBR_UDP_PORT=<n> (as --if, --lan, --port), BBR_BLE_ADAPTER=hci1\n"
+        "Environment: BBR_UDP_IF=<ip>, BBR_UDP_LAN=1, BBR_UDP_PORT=<n>, BBR_PASSWORD=<pw> (as --if, --lan, --port,\n"
+        "--password), BBR_BLE_ADAPTER=hci1\n"
         "(Linux: another Bluetooth adapter).\n";
 }
 

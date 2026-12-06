@@ -183,6 +183,11 @@ bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan,
 		}
 	}
 
+	// Unencrypted until paired (linkKeysChanged() switches it on): an XBee may still encrypt from before a restart
+	if(sendStringAndWaitForOK("ATEE=0") == false) printf("Couldn't switch encryption off (EE=0)\n");
+	encryptionKnown_ = true;
+	encrypting_ = false;
+
 	if(sendStringAndWaitForOK("ATWR") == false) {
 		printf("Couldn't write config!\n");
 		return false;
@@ -210,6 +215,7 @@ bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan,
 
 bool MXBProtocol::step() {
 	if(failsafeMissing()) return false;
+	if(encryptionPending_ && apiMode_) applyEncryption();
 	int packetsHandled = 0;
 	while(!pendingRX_.empty()) {
 		PendingPacket pp = pendingRX_.front();
@@ -504,7 +510,9 @@ bool MXBProtocol::receiveAPIMode(NodeAddr& srcAddr, uint8_t& rssi, MPacket& pack
 
 bool MXBProtocol::unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet) {
 	if(frame.is16BitRXPacket()) { // 16bit address frame
-		printf("16bit address packet!\n");
+		printf("16bit address packet! (%d):", frame.length());
+		for(int i = 0; i < frame.length() && i < 40; i++) printf(" %02x", frame.data()[i]);
+		printf("\n");
 		if(frame.length() != sizeof(MPacket) + 5) {
 			printf("Invalid API Mode 16bit addr packet size %d (expected %d)\n", frame.length(), sizeof(MPacket) + 5);
 			return false;
@@ -528,8 +536,15 @@ bool MXBProtocol::unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rss
 		printf("Source: %d Type: %d Seqnum: %d\n", packet.source, packet.type, packet.seqnum);
 #endif
 	} else {
-		printf("Unknown frame type 0x%x\n", frame.data()[0]);
+		printf("Unknown frame type 0x%x (%d):", frame.data()[0], frame.length());
+		for(int i = 0; i < frame.length() && i < 40; i++) printf(" %02x", frame.data()[i]);
+		printf("\n");
 		return false;
+	}
+	if(frame.is16BitRXPacket() || frame.length() != sizeof(MPacket) + 11) {
+		printf("Frame (%d):", frame.length());
+		for(int i = 0; i < frame.length() && i < 40; i++) printf(" %02x", frame.data()[i]);
+		printf("\n");
 	}
 
 	uint8_t crc = packet.calculateCRC();
@@ -719,10 +734,10 @@ bool MXBProtocol::sendAPIModeATCommand(uint8_t frameID, const char* cmd, uint32_
 }
 
 bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t paramLen, std::vector<uint8_t>& response, unsigned long timeoutMS) {
-	if(!apiMode_ || strlen(cmd) != 2 || paramLen > 8) return false;
+	if(!apiMode_ || strlen(cmd) != 2 || paramLen > 16) return false;
 	static uint8_t frameID = 0;
 	frameID = (frameID % 250) + 1; // never 0: 0 means "no response"
-	uint8_t buf[4 + 8];
+	uint8_t buf[4 + 16];
 	buf[0] = 0x08; // AT command
 	buf[1] = frameID;
 	buf[2] = cmd[0];
@@ -758,6 +773,110 @@ bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t param
 	}
 	printf("XBee: no response to AT%s\n", cmd);
 	return false;
+}
+
+// ---- Encryption ----
+
+// XBee AES (EE/KY) is off unless BBR_XBEE_ENCRYPTION is 1. Tested on XBee 3 802.15.4 (firmware 200D): with EE=1
+// in MAC mode 0 (Digi mode, which this driver uses for retries and duplicate filtering) the receiver delivers
+// garbled frames; MAC mode 2 works for unicasts but then channel changes (ATCH) time out. Until that is solved,
+// XBee pairing is authenticated (the password handshake) but the radio doesn't encrypt.
+#if !defined(BBR_XBEE_ENCRYPTION)
+#define BBR_XBEE_ENCRYPTION 0
+#endif
+
+const PairingKey* MXBProtocol::radioKey() const {
+	if(!BBR_XBEE_ENCRYPTION) return nullptr;
+	if(overrideActive_) return overrideKey_.valid ? &overrideKey_ : nullptr;
+	const PairingKey* key = nullptr;
+	for(auto& k: linkKeys_) {
+		if(!k.second.valid) continue;
+		if(key != nullptr && *key != k.second) {
+			printf("XBee: paired nodes with different keys -- the radio can only use one (%s's)\n", k.first.toString().c_str());
+			continue;
+		}
+		key = &k.second;
+	}
+	if(key == nullptr) for(auto& k: forwardKeys_) if(k.second.valid) { key = &k.second; break; }
+	return key;
+}
+
+bool MXBProtocol::setEncryption(const PairingKey* key) {
+	if(encryptionKnown_ && !encrypting_ && key == nullptr) return true;
+	if(encryptionKnown_ && encrypting_ && key != nullptr && radioKey_ == *key) return true;
+	std::vector<uint8_t> resp;
+	if(key != nullptr && !apiCommand("KY", key->bytes, PairingKey::SIZE, resp)) return false;
+	uint8_t ee = key != nullptr ? 1 : 0;
+	if(!apiCommand("EE", &ee, 1, resp)) { encryptionKnown_ = false; return false; }
+	apiCommand("AC", nullptr, 0, resp);   // apply now
+	// check: an XBee that kept the old setting would make every packet vanish
+	if(!apiCommand("EE", nullptr, 0, resp) || resp.size() != 1 || resp[0] != ee) {
+		printf("XBee: EE reads back %d, not %d\n", resp.size() == 1 ? resp[0] : -1, ee);
+		encryptionKnown_ = false;
+		return false;
+	}
+	encryptionKnown_ = true;
+	encrypting_ = key != nullptr;
+	radioKey_ = key != nullptr ? *key : PairingKey();
+	// Changing EE restarts the XBee's MAC: unicasts get lost until it reports ready again (AI = 0)
+	unsigned long start = millis();
+	int ai = -1;
+	while(millis() - start < 3000) {
+		if(apiCommand("AI", nullptr, 0, resp) && resp.size() == 1) {
+			ai = resp[0];
+			if(ai == 0) break;
+		}
+		delay(20);
+	}
+	printf("XBee: encryption %s (ready after %lu ms, AI %d)\n", key != nullptr ? "on" : "off", millis() - start, ai);
+	return true;
+}
+
+void MXBProtocol::applyEncryption() {
+	encryptionPending_ = !setEncryption(radioKey());
+}
+
+void MXBProtocol::setForwardKey(const NodeAddr& addr, const PairingKey& key) {
+	if(key.valid) forwardKeys_[addr] = key;
+	else forwardKeys_.erase(addr);
+	applyEncryption();
+}
+
+void MXBProtocol::overrideRadioKey(bool active, const PairingKey& key) {
+	overrideActive_ = active;
+	overrideKey_ = key;
+	applyEncryption();
+}
+
+bool MXBProtocol::discoverNodes(float timeout) {
+	if(!BBR_XBEE_ENCRYPTION) return MProtocol::discoverNodes(timeout);
+	PairingKey key = nextKey_.valid ? nextKey_ : ownKey_;
+	foundEncrypted_.clear();
+	setEncryption(nullptr);
+	bool res = MProtocol::discoverNodes(key.valid ? timeout / 2 : timeout);
+	if(key.valid && setEncryption(&key)) {
+		std::vector<NodeDescription> plain = discoveredNodes_;
+		MProtocol::discoverNodes(timeout / 2);
+		for(auto& n: discoveredNodes_) foundEncrypted_.insert(n.addr);
+		for(auto& p: plain) {
+			bool have = false;
+			for(auto& n: discoveredNodes_) if(n.addr == p.addr) have = true;
+			if(!have) discoveredNodes_.push_back(p);
+		}
+	}
+	applyEncryption();
+	return res;
+}
+
+bool MXBProtocol::pairWith(const NodeDescription& descr) {
+	if(!BBR_XBEE_ENCRYPTION) return MProtocol::pairWith(descr);
+	// as the droid was found: encrypted with our key if it's paired already (or we are paired with it)
+	PairingKey key = nextKey_.valid ? nextKey_ : ownKey_;
+	bool encrypted = key.valid && (foundEncrypted_.count(descr.addr) != 0 || isPaired(descr.addr));
+	setEncryption(encrypted ? &key : nullptr);
+	bool ok = MProtocol::pairWith(descr);
+	applyEncryption();
+	return ok;
 }
 
 std::vector<uint8_t> MXBProtocol::availableChannels() {

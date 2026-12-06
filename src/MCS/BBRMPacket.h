@@ -23,7 +23,11 @@ namespace rmt {
 	- Discovery broadcasts are sent by a node that searches for others (a remote)
 	- Discovery replies are sent by nodes in pairing mode in answer to a discovery broadcast
 	- Pairing requests are sent from configurators to discovered nodes
-	- Pairing replies are sent from nodes receiving a pairing request
+	- The node answers with a challenge (its key ID and a random number), the requester with a proof that it
+	  knows the node's pairing key (BBRCrypto.h), and the node with a pairing reply that proves the same back.
+	  Neither the key nor the password goes over the air. Transports where an encrypted peer drops unencrypted
+	  frames (ESP-NOW) send these four as broadcasts; `target` (the last 3 bytes of the receiver's address) says
+	  whom they are for.
 	- Pairing introductions are reserved (not used in 1.0)
 	- Come-alive packets are broadcast after boot and after a channel change
 	- Unpair infos are sent to a paired node before unpairing from it, without a reply (see Protocol::unpairFrom())
@@ -44,17 +48,21 @@ struct BBR_PACKED MPairingPacket {
 		PAIRING_REPLY               = 3,
 		PAIRING_INTRODUCTION        = 4,
 		PAIRING_COMEALIVE           = 5,
-		PAIRING_UNPAIR_INFO			= 6
+		PAIRING_UNPAIR_INFO			= 6,
+		PAIRING_CHALLENGE           = 7,
+		PAIRING_PROOF               = 8
 	};
 
 	enum PairingReplyResult {
 		PAIRING_REPLY_OK               = 0,
-		PAIRING_REPLY_INVALID_SECRET   = 1,
+		PAIRING_REPLY_INVALID_KEY      = 1,  // the proof was wrong: another password
 		PAIRING_REPLY_INVALID_ARGUMENT = 2,
 		PAIRING_REPLY_UNKNOWN_NODE     = 3,
 		PAIRING_REPLY_ALREADY_PAIRED   = 4,
 		PAIRING_REPLY_OTHER_ERROR      = 5,
-		PAIRING_REPLY_INCOMPATIBLE_VERSION = 6  // the reply's protocolVersion says which version the node speaks
+		PAIRING_REPLY_INCOMPATIBLE_VERSION = 6, // the reply's protocolVersion says which version the node speaks
+		PAIRING_REPLY_NO_KEY           = 7,  // the node has no pairing key (no password set)
+		PAIRING_REPLY_TOO_MANY         = 8   // the node can't take another encrypted peer
 	};
 
 	PairingType      type : 8;          // byte 0
@@ -71,7 +79,8 @@ struct BBR_PACKED MPairingPacket {
 	};
 
 	struct BBR_PACKED PairingRequest {
-		uint32_t pairingSecret;      // byte 1..4
+		uint8_t target[3];           // byte 1..3: the receiver's address, hashed (MProtocol::addressSuffix())
+		uint8_t reserved;            // byte 4
 		bool pairAsConfigurator : 1; // byte 5 bit 0
 		bool pairAsTransmitter  : 1; // byte 5 bit 1
 		bool pairAsReceiver     : 1; // byte 5 bit 2
@@ -79,9 +88,25 @@ struct BBR_PACKED MPairingPacket {
 		MaxlenString name;           // byte 6..15
 	};
 
+	static const uint8_t NONCE_SIZE = 8, PROOF_NONCE_SIZE = 4, MAC_SIZE = 8;
+
+	struct BBR_PACKED PairingChallenge {
+		uint8_t target[3];           // byte 1..3
+		uint32_t keyID;              // byte 4..7: PairingKey::keyID() of the node's key
+		uint8_t nonce[NONCE_SIZE];   // byte 8..15: the node's random number
+	};
+
+	struct BBR_PACKED PairingProof {
+		uint8_t target[3];               // byte 1..3
+		uint8_t nonce[PROOF_NONCE_SIZE]; // byte 4..7: the requester's random number
+		uint8_t mac[MAC_SIZE];           // byte 8..15: HMAC(key, "BBRp" | node nonce | this nonce | request byte 5 | name)
+	};
+
 	struct BBR_PACKED PairingReply {
 		PairingReplyResult res: 8;
 		uint8_t protocolVersion;     // byte 2: MONACO_PROTOCOL_VERSION of the replying node (0 before 1.0)
+		uint8_t target[3];           // byte 3..5
+		uint8_t mac[MAC_SIZE];       // byte 6..13: OK / ALREADY_PAIRED: HMAC(key, "BBRr" | node nonce | requester nonce | res)
 	};
 
 	struct BBR_PACKED UnpairInfo {
@@ -95,6 +120,8 @@ struct BBR_PACKED MPairingPacket {
 		PairingRequest   request;
 		PairingReply     reply;
 		UnpairInfo       unpairInfo;
+		PairingChallenge challenge;
+		PairingProof     proof;
 	} pairingPayload;
 };
 
@@ -557,6 +584,9 @@ static_assert(sizeof(MStatePacket) == 9, BBR_LAYOUT_MSG);
 static_assert(sizeof(MPairingPacket) == 16, BBR_LAYOUT_MSG);
 static_assert(sizeof(MPairingPacket::PairingDiscovery) == 14, BBR_LAYOUT_MSG);
 static_assert(sizeof(MPairingPacket::PairingRequest) == 15, BBR_LAYOUT_MSG);
+static_assert(sizeof(MPairingPacket::PairingChallenge) == 15, BBR_LAYOUT_MSG);
+static_assert(sizeof(MPairingPacket::PairingProof) == 15, BBR_LAYOUT_MSG);
+static_assert(sizeof(MPairingPacket::PairingReply) == 13, BBR_LAYOUT_MSG);
 static_assert(sizeof(MConfigPacket::MixPacket) == 13, BBR_LAYOUT_MSG);
 static_assert(sizeof(MConfigPacket::ParamInfoPacket) == 15, BBR_LAYOUT_MSG);
 static_assert(sizeof(MConfigPacket::ParamStringPacket) == 15, BBR_LAYOUT_MSG);

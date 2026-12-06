@@ -3,6 +3,7 @@
 
 #include "MCS/BBRMProtocol.h"
 #include "MCS/Sat/BBRMSatProtocol.h"
+#include <set>
 
 namespace bb {
 namespace rmt {
@@ -64,6 +65,9 @@ protected:
     bool running_ = false;
     std::string text_;
     std::function<void(const std::string&)> textLineCB_;
+    std::set<NodeAddr> keyed_;       // nodes the other end sent link keys for (MSatProtocol: "~key" lines)
+    //! "~key <addr> <32 hex digits | ->": the other end's link key for a node (see MProtocol::setForwardKey())
+    bool handleKeyLine(const std::string& line);
     unsigned long toSerial_ = 0, toRadio_ = 0, invalid_ = 0, sendFailures_ = 0;
     // timing report (microseconds, maxima since the last report)
     unsigned long reportMs_ = 5000, lastReport_ = 0, lastStepEnd_ = 0;

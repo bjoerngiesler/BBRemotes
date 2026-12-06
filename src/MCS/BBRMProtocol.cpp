@@ -19,8 +19,62 @@ using namespace bb::rmt;
 
 MProtocol::MProtocol(): packetReceivedCB_(nullptr) {
 	sentComealive_ = false;
-	pairingSecret_ = 0xbabeface;
     seqnum_ = 0;
+	ownKey_ = defaultKey();
+}
+
+PairingKey& MProtocol::defaultKey() {
+	static PairingKey key = [] {
+#if defined(BBR_PAIRING_KEY)
+		PairingKey k = PairingKey::fromHex(BBR_PAIRING_KEY);
+		if(!k.valid) printf("BBR_PAIRING_KEY is not 32 hex digits -- no pairing key\n");
+		return k;
+#else
+		return PairingKey();
+#endif
+	}();
+	return key;
+}
+
+void MProtocol::setPairingKey(const PairingKey& key) {
+	ownKey_ = key;
+	linkKeysChanged(); // XBee: the radio's key may be this one
+}
+
+void MProtocol::pairedNodeRemoved(const NodeAddr& addr) {
+	if(linkKeys_.erase(addr) > 0) linkKeysChanged();
+	challenges_.erase(addr);
+}
+
+void MProtocol::addressSuffix(const NodeAddr& addr, uint8_t out[3]) {
+	// 3 bytes of the address's hash: the address's own bytes may be the same for many nodes (every XBee's
+	// high word is Digi's 0013A200)
+	uint8_t h[SHA256::DIGEST_SIZE];
+	SHA256::hash(addr.byte, sizeof addr.byte, h);
+	out[0] = h[0]; out[1] = h[1]; out[2] = h[2];
+}
+
+bool MProtocol::sendPairingPacket(const NodeAddr& addr, MPacket& packet) {
+	return pairingByBroadcast() ? sendBroadcastPacket(packet) : sendPacket(addr, packet);
+}
+
+// The MACs of the handshake (see MPairingPacket): HMAC(key, tag | node nonce | requester nonce | extra)
+static void pairingMAC(const PairingKey& key, const char* tag, const uint8_t* nodeNonce, const uint8_t* reqNonce,
+                       const void* extra, size_t extraLen, uint8_t out[SHA256::DIGEST_SIZE]) {
+	uint8_t nonces[MPairingPacket::NONCE_SIZE + MPairingPacket::PROOF_NONCE_SIZE];
+	memcpy(nonces, nodeNonce, MPairingPacket::NONCE_SIZE);
+	memcpy(nonces + MPairingPacket::NONCE_SIZE, reqNonce, MPairingPacket::PROOF_NONCE_SIZE);
+	hmacSHA256(key.bytes, PairingKey::SIZE, tag, 4, nonces, sizeof nonces, extra, extraLen, out);
+}
+
+static PairingKey linkKeyFor(const PairingKey& key, bool derive, const uint8_t* nodeNonce, const uint8_t* reqNonce) {
+	if(!derive) return key;
+	uint8_t mac[SHA256::DIGEST_SIZE];
+	pairingMAC(key, "BBRl", nodeNonce, reqNonce, nullptr, 0, mac);
+	PairingKey k;
+	memcpy(k.bytes, mac, PairingKey::SIZE);
+	k.valid = true;
+	return k;
 }
 
 static_assert(sizeof(MProtocol::StoredSettings) <= sizeof(StorageBlock::protocolSpecific), "protocolSpecific too small");
@@ -31,7 +85,13 @@ bool MProtocol::serialize(StorageBlock& block) {
 	s.primary = primary_ ? 1 : 0;
 	s.channel = storedChannel_;
 	memcpy(block.protocolSpecific, &s, sizeof(s));
-	return Protocol::serialize(block);
+	bool res = Protocol::serialize(block);
+	for(int i = 0; i < block.numPairedNodes; i++) {
+		auto it = linkKeys_.find(block.pairedNodes[i].addr);
+		if(it != linkKeys_.end()) memcpy(block.pairedKeys[i], it->second.bytes, PairingKey::SIZE);
+		else memset(block.pairedKeys[i], 0, PairingKey::SIZE);
+	}
+	return res;
 }
     
 bool MProtocol::deserialize(StorageBlock& block) {
@@ -43,7 +103,18 @@ bool MProtocol::deserialize(StorageBlock& block) {
 	if(storedChannel_ != 0 && supportsChannelChange() && currentChannel() != storedChannel_) {
 		if(!setChannel(storedChannel_)) printf("Could not switch to stored channel %d\n", storedChannel_);
 	}
-	return Protocol::deserialize(block);
+	bool res = Protocol::deserialize(block);
+	linkKeys_.clear();
+	static const uint8_t zero[PairingKey::SIZE] = {0};
+	for(int i = 0; i < block.numPairedNodes && i < StorageBlock::MAX_NUM_NODES; i++) {
+		if(memcmp(block.pairedKeys[i], zero, PairingKey::SIZE) == 0) continue;
+		PairingKey k;
+		memcpy(k.bytes, block.pairedKeys[i], PairingKey::SIZE);
+		k.valid = true;
+		linkKeys_[block.pairedNodes[i].addr] = k;
+	}
+	linkKeysChanged();
+	return res;
 }
 
 static const char* packetSourceName(uint8_t source) {
@@ -922,68 +993,113 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 		return true;
 	}
 
-	if(packet.type == MPairingPacket::PAIRING_REQUEST) {
+	if(packet.type == MPairingPacket::PAIRING_REQUEST || packet.type == MPairingPacket::PAIRING_PROOF) {
 		if(!acceptsPairingRequests()) {
 			printf("Received pairing request but not in pairing mode. Ignoring.\n");
 			return false;
 		}
+		// Broadcast transports: only the packets meant for us
+		const uint8_t* target = packet.type == MPairingPacket::PAIRING_REQUEST ? packet.pairingPayload.request.target
+		                                                                       : packet.pairingPayload.proof.target;
+		if(pairingByBroadcast() && !isOwnAddressSuffix(target)) {
+			printf("Pairing packet from %s is meant for another node. Ignoring.\n", addr.toString().c_str());
+			return true;
+		}
+		printf("Received pairing %s from %s\n", packet.type == MPairingPacket::PAIRING_REQUEST ? "request" : "proof", addr.toString().c_str());
 
-		bb::rmt::printf("Received PAIRING_REQUEST packet from %s\n", addr.toString().c_str());
-
-		const MPairingPacket::PairingRequest& r = packet.pairingPayload.request;
-		
 		MPacket reply;
 		reply.source = source_;
 		reply.type = MPacket::PACKET_TYPE_PAIRING;
+		MPairingPacket::PairingReply& rep = reply.payload.pairing.pairingPayload.reply;
 		reply.payload.pairing.type = MPairingPacket::PAIRING_REPLY;
-		reply.payload.pairing.pairingPayload.reply.protocolVersion = MONACO_PROTOCOL_VERSION;
-
-		// Other protocol version? ==> error (the reply tells the requester which version we speak)
-		if(r.protocolVersion != MONACO_PROTOCOL_VERSION) {
-			printf("Pairing request from %s with protocol version %d, we speak %d. Refusing.\n", addr.toString().c_str(),
-			       r.protocolVersion, MONACO_PROTOCOL_VERSION);
-			reply.payload.pairing.pairingPayload.reply.res = MPairingPacket::PAIRING_REPLY_INCOMPATIBLE_VERSION;
-			sendPacket(addr, reply);
+		rep.protocolVersion = MONACO_PROTOCOL_VERSION;
+		addressSuffix(addr, rep.target);
+		auto refuse = [&](MPairingPacket::PairingReplyResult res) {
+			rep.res = res;
+			sendPairingPacket(addr, reply);
 			return true;
-		}
+		};
 
-		// Secret invalid? ==> error
-		if(r.pairingSecret != pairingSecret_) {
-			printf("Invalid secret.\n");
-			reply.payload.pairing.pairingPayload.reply.res = MPairingPacket::PAIRING_REPLY_INVALID_SECRET;
-			sendPacket(addr, reply);
-			return true;
-		}
-
-		// Pairing request nonsensical? ==> error
-		if(!r.pairAsConfigurator && !r.pairAsReceiver && !r.pairAsTransmitter) {
-			printf("Received pairing request but as neither configurator nor receiver nor transmitter.\n");
-			reply.payload.pairing.pairingPayload.reply.res = MPairingPacket::PAIRING_REPLY_INVALID_ARGUMENT;
-			sendPacket(addr, reply);
-			return true;
-		}
-
-		// Already have this node? ==> error
-		for(auto& n: pairedNodes_) {
-			if(n.addr == addr) {
-				printf("Already paired to %s.\n", addr.toString().c_str());
-				reply.payload.pairing.pairingPayload.reply.res = MPairingPacket::PAIRING_REPLY_ALREADY_PAIRED;
-				sendPacket(addr, reply);
-				return true;
+		if(packet.type == MPairingPacket::PAIRING_REQUEST) {
+			bb::rmt::printf("Received PAIRING_REQUEST packet from %s\n", addr.toString().c_str());
+			const MPairingPacket::PairingRequest& r = packet.pairingPayload.request;
+			// Other protocol version? ==> error (the reply tells the requester which version we speak)
+			if(r.protocolVersion != MONACO_PROTOCOL_VERSION) {
+				printf("Pairing request from %s with protocol version %d, we speak %d. Refusing.\n", addr.toString().c_str(),
+				       r.protocolVersion, MONACO_PROTOCOL_VERSION);
+				return refuse(MPairingPacket::PAIRING_REPLY_INCOMPATIBLE_VERSION);
 			}
+			if(!r.pairAsConfigurator && !r.pairAsReceiver && !r.pairAsTransmitter) {
+				printf("Received pairing request but as neither configurator nor receiver nor transmitter.\n");
+				return refuse(MPairingPacket::PAIRING_REPLY_INVALID_ARGUMENT);
+			}
+			if(!ownKey_.valid) {
+				printf("Pairing request from %s, but we have no pairing key (no password set). Refusing.\n", addr.toString().c_str());
+				return refuse(MPairingPacket::PAIRING_REPLY_NO_KEY);
+			}
+			// The challenge: our key ID and a fresh random number. The requester answers with a proof.
+			if(challenges_.size() >= 4 && challenges_.find(addr) == challenges_.end()) challenges_.erase(challenges_.begin());
+			PendingChallenge& c = challenges_[addr];
+			randomBytes(c.nonce, sizeof c.nonce);
+			memcpy(&c.rolesByte, ((const uint8_t*)&r) + 4, 1);   // request byte 5 (roles and version)
+			c.name = r.name;
+			c.asConfigurator = r.pairAsConfigurator; c.asTransmitter = r.pairAsTransmitter; c.asReceiver = r.pairAsReceiver;
+			c.sinceMS = millis();
+			MPacket ch;
+			ch.source = source_;
+			ch.type = MPacket::PACKET_TYPE_PAIRING;
+			ch.payload.pairing.type = MPairingPacket::PAIRING_CHALLENGE;
+			addressSuffix(addr, ch.payload.pairing.pairingPayload.challenge.target);
+			ch.payload.pairing.pairingPayload.challenge.keyID = ownKey_.keyID();
+			memcpy(ch.payload.pairing.pairingPayload.challenge.nonce, c.nonce, sizeof c.nonce);
+			sendPairingPacket(addr, ch);
+			return true;
 		}
 
-		NodeDescription descr = {};
-		descr.addr = addr;
-		descr.name = packet.pairingPayload.request.name;
-		descr.isConfigurator = packet.pairingPayload.request.pairAsConfigurator;
-		descr.isReceiver = packet.pairingPayload.request.pairAsReceiver;
-		descr.isTransmitter = packet.pairingPayload.request.pairAsTransmitter;
-		
-		Protocol::pairWith(descr);
-		
-		reply.payload.pairing.pairingPayload.reply.res = MPairingPacket::PAIRING_REPLY_OK;
-		sendPacket(addr, reply);
+		// PAIRING_PROOF: the answer to our challenge
+		auto it = challenges_.find(addr);
+		if(it == challenges_.end() || WRAPPEDDIFF(millis(), it->second.sinceMS, ULONG_MAX) > 5000) {
+			printf("Pairing proof from %s without a challenge. Ignoring.\n", addr.toString().c_str());
+			return true;
+		}
+		PendingChallenge c = it->second;
+		challenges_.erase(it); // one try per challenge
+		const MPairingPacket::PairingProof& pr = packet.pairingPayload.proof;
+		uint8_t extra[1 + sizeof(MaxlenString)];
+		extra[0] = c.rolesByte;
+		memcpy(extra + 1, &c.name, sizeof(MaxlenString));
+		uint8_t mac[SHA256::DIGEST_SIZE];
+		pairingMAC(ownKey_, "BBRp", c.nonce, pr.nonce, extra, sizeof extra, mac);
+		if(!equalConstantTime(mac, pr.mac, MPairingPacket::MAC_SIZE)) {
+			printf("Pairing proof from %s is wrong: another password. Refusing.\n", addr.toString().c_str());
+			return refuse(MPairingPacket::PAIRING_REPLY_INVALID_KEY);
+		}
+
+		bool already = isPaired(addr);
+		if(!already && maxEncryptedPeers() != 0 && linkKeys_.size() >= maxEncryptedPeers()) {
+			printf("Can't pair with %s: already %d encrypted peers, the most the transport allows.\n", addr.toString().c_str(), (int)linkKeys_.size());
+			return refuse(MPairingPacket::PAIRING_REPLY_TOO_MANY);
+		}
+		// the key first: the pairing callback (inside Protocol::pairWith()) may store the state right away
+		linkKeys_[addr] = linkKeyFor(ownKey_, derivesLinkKeys(), c.nonce, pr.nonce);
+		if(!already) {
+			NodeDescription descr = {};
+			descr.addr = addr;
+			descr.name = c.name;
+			descr.isConfigurator = c.asConfigurator;
+			descr.isReceiver = c.asReceiver;
+			descr.isTransmitter = c.asTransmitter;
+			Protocol::pairWith(descr);
+		} else {
+			printf("Already paired to %s: new link key.\n", addr.toString().c_str());
+		}
+		storedStateChanged();
+		rep.res = already ? MPairingPacket::PAIRING_REPLY_ALREADY_PAIRED : MPairingPacket::PAIRING_REPLY_OK;
+		uint8_t res = rep.res;
+		pairingMAC(ownKey_, "BBRr", c.nonce, pr.nonce, &res, 1, mac);
+		memcpy(rep.mac, mac, MPairingPacket::MAC_SIZE);
+		sendPairingPacket(addr, reply);   // as broadcast where encryption would drop it, so before or after doesn't matter
+		linkKeysChanged();
 		return true;
 	}
 
@@ -1126,6 +1242,8 @@ bool MProtocol::unpairFrom(const NodeDescription& node, bool asTransmitter, bool
 }
 
 bool MProtocol::pairWith(const NodeDescription& descr) {
+	// The key given for this pairing only is used up, whatever happens
+	struct ClearNext { PairingKey& k; ~ClearNext() { k = PairingKey(); } } clearNext{nextKey_};
 	uint8_t home = currentChannel();
 	uint8_t nodeChannel = descr.protoSpecific;
 	if(!supportsChannelChange() || nodeChannel == 0 || nodeChannel == home) return pairWithOnCurrentChannel(descr);
@@ -1146,77 +1264,150 @@ bool MProtocol::pairWith(const NodeDescription& descr) {
 }
 
 bool MProtocol::pairWithOnCurrentChannel(const NodeDescription& descr) {
+	NodeAddr addr = descr.addr;
 	MPacket packet;
 	packet.source = source_;
 	packet.type = MPacket::PACKET_TYPE_PAIRING;
 	MPairingPacket& p = packet.payload.pairing;
 
 	p.type = p.PAIRING_REQUEST;
-	p.pairingPayload.request.pairingSecret = pairingSecret_;
+	addressSuffix(addr, p.pairingPayload.request.target);
 	p.pairingPayload.request.pairAsConfigurator = true;
 	p.pairingPayload.request.pairAsReceiver = (receiver_ != nullptr);
 	p.pairingPayload.request.pairAsTransmitter = (transmitter_ != nullptr);
 	p.pairingPayload.request.protocolVersion = MONACO_PROTOCOL_VERSION;
 	p.pairingPayload.request.name = nodeName_;
 	lastPairingError_ = PAIRING_ERROR_NONE;
+	uint8_t rolesByte;
+	memcpy(&rolesByte, ((const uint8_t*)&p.pairingPayload.request) + 4, 1);
+	MaxlenString name = p.pairingPayload.request.name;
 
-	printf("Sending PAIRING_REQUEST packet to %s\n", descr.addr.toString().c_str());
-	sendPacket(descr.addr, packet);
+	printf("Sending PAIRING_REQUEST packet to %s\n", addr.toString().c_str());
+	sendPairingPacket(addr, packet);
 
-	MPacket pairingReplyPacket;
-	NodeAddr pairingReplyAddr;
-	NodeAddr addr = descr.addr;
-	std::function<bool(const MPacket&, const NodeAddr&)> fn = [addr](const MPacket& p, const NodeAddr& a) {
-			return p.type == p.PACKET_TYPE_PAIRING &&
-					p.payload.pairing.type == MPairingPacket::PAIRING_REPLY &&
-					a == addr; 
+	// A pairing packet from the node, of the given type, meant for us
+	bool byBroadcast = pairingByBroadcast();
+	auto fromNode = [this, addr, byBroadcast](const MPacket& q, const NodeAddr& a, bool challengeToo) {
+		if(q.type != MPacket::PACKET_TYPE_PAIRING || !(a == addr)) return false;
+		const MPairingPacket& pp = q.payload.pairing;
+		if(pp.type == MPairingPacket::PAIRING_REPLY) return !byBroadcast || isOwnAddressSuffix(pp.pairingPayload.reply.target);
+		if(challengeToo && pp.type == MPairingPacket::PAIRING_CHALLENGE)
+			return !byBroadcast || isOwnAddressSuffix(pp.pairingPayload.challenge.target);
+		return false;
 	};
-	if(waitForPacket(fn, pairingReplyAddr, pairingReplyPacket, true, pairingReplyTimeout()) == false) {
+	// Version and error checks on a pairing reply; true if it says OK or ALREADY_PAIRED
+	auto checkReply = [this, addr](const MPairingPacket::PairingReply& r) {
+		noteVersion(addr, r.protocolVersion);
+		// A node with another protocol version: one from before 1.0 doesn't check and says OK (with version 0),
+		// newer ones refuse. Either way we don't pair.
+		if(r.protocolVersion != MONACO_PROTOCOL_VERSION) {
+			printf("%s speaks Monaco protocol version %d, we speak %d. Not pairing.\n", addr.toString().c_str(),
+			       r.protocolVersion, MONACO_PROTOCOL_VERSION);
+			lastPairingError_ = r.protocolVersion < MONACO_PROTOCOL_VERSION ? PAIRING_ERROR_PEER_TOO_OLD : PAIRING_ERROR_PEER_TOO_NEW;
+			return false;
+		}
+		switch(r.res) {
+		case MPairingPacket::PAIRING_REPLY_OK: case MPairingPacket::PAIRING_REPLY_ALREADY_PAIRED: return true;
+		case MPairingPacket::PAIRING_REPLY_INVALID_KEY: lastPairingError_ = PAIRING_ERROR_WRONG_PASSWORD; break;
+		case MPairingPacket::PAIRING_REPLY_NO_KEY: lastPairingError_ = PAIRING_ERROR_PEER_NO_KEY; break;
+		case MPairingPacket::PAIRING_REPLY_TOO_MANY: lastPairingError_ = PAIRING_ERROR_TOO_MANY; break;
+		default: lastPairingError_ = PAIRING_ERROR_REFUSED; break;
+		}
+		printf("Pairing reply: Error %d.\n", r.res);
+		return false;
+	};
+
+	MPacket in;
+	NodeAddr inAddr;
+	if(!waitForPacket([&](const MPacket& q, const NodeAddr& a) { return fromNode(q, a, true); }, inAddr, in, true, pairingReplyTimeout())) {
+		printf("Timed out waiting for pairing challenge.\n");
+		lastPairingError_ = PAIRING_ERROR_TIMEOUT;
+		return false;
+	}
+	if(in.payload.pairing.type == MPairingPacket::PAIRING_REPLY) { // refused right away (version, no key, ...)
+		checkReply(in.payload.pairing.pairingPayload.reply);
+		if(lastPairingError_ == PAIRING_ERROR_NONE) lastPairingError_ = PAIRING_ERROR_REFUSED; // OK without a proof: old firmware
+		return false;
+	}
+
+	// The challenge: which key, and the node's random number
+	MPairingPacket::PairingChallenge ch = in.payload.pairing.pairingPayload.challenge;
+	lastChallengeKeyID_ = ch.keyID;
+	const PairingKey& key = nextKey_.valid ? nextKey_ : ownKey_;
+	if(!key.valid) {
+		printf("No pairing key (no password set): can't pair.\n");
+		lastPairingError_ = PAIRING_ERROR_NO_KEY;
+		return false;
+	}
+	if(key.keyID() != ch.keyID) {
+		printf("%s uses another password (key ID %08x, ours %08x).\n", addr.toString().c_str(), (unsigned)ch.keyID, (unsigned)key.keyID());
+		lastPairingError_ = PAIRING_ERROR_WRONG_PASSWORD;
+		return false;
+	}
+
+	MPacket proof;
+	proof.source = source_;
+	proof.type = MPacket::PACKET_TYPE_PAIRING;
+	MPairingPacket::PairingProof& pr = proof.payload.pairing.pairingPayload.proof;
+	proof.payload.pairing.type = MPairingPacket::PAIRING_PROOF;
+	addressSuffix(addr, pr.target);
+	randomBytes(pr.nonce, sizeof pr.nonce);
+	uint8_t extra[1 + sizeof(MaxlenString)];
+	extra[0] = rolesByte;
+	memcpy(extra + 1, &name, sizeof(MaxlenString));
+	uint8_t mac[SHA256::DIGEST_SIZE];
+	pairingMAC(key, "BBRp", ch.nonce, pr.nonce, extra, sizeof extra, mac);
+	memcpy(pr.mac, mac, MPairingPacket::MAC_SIZE);
+	uint8_t reqNonce[MPairingPacket::PROOF_NONCE_SIZE];
+	memcpy(reqNonce, pr.nonce, sizeof reqNonce);
+	sendPairingPacket(addr, proof);
+
+	if(!waitForPacket([&](const MPacket& q, const NodeAddr& a) { return fromNode(q, a, false); }, inAddr, in, true, pairingReplyTimeout())) {
 		printf("Timed out waiting for pairing reply.\n");
 		lastPairingError_ = PAIRING_ERROR_TIMEOUT;
 		return false;
 	}
-
-	printf("Received PACKET_TYPE_PAIRING reply from %s.\n", addr.toString().c_str());
-	const MPairingPacket::PairingReply& r = pairingReplyPacket.payload.pairing.pairingPayload.reply;
-	noteVersion(addr, r.protocolVersion);
-
-	// A node with another protocol version: one from before 1.0 doesn't check and says OK (with version 0),
-	// newer ones refuse. Either way we don't pair.
-	if(r.protocolVersion != MONACO_PROTOCOL_VERSION) {
-		printf("%s speaks Monaco protocol version %d, we speak %d. Not pairing.\n", addr.toString().c_str(),
-		       r.protocolVersion, MONACO_PROTOCOL_VERSION);
-		lastPairingError_ = r.protocolVersion < MONACO_PROTOCOL_VERSION ? PAIRING_ERROR_PEER_TOO_OLD : PAIRING_ERROR_PEER_TOO_NEW;
+	const MPairingPacket::PairingReply& r = in.payload.pairing.pairingPayload.reply;
+	if(!checkReply(r)) return false;
+	// The node proves it knows the key too -- else it's someone pretending to be it
+	uint8_t res = r.res;
+	pairingMAC(key, "BBRr", ch.nonce, reqNonce, &res, 1, mac);
+	if(!equalConstantTime(mac, r.mac, MPairingPacket::MAC_SIZE)) {
+		printf("%s's pairing reply doesn't prove the key. Not pairing.\n", addr.toString().c_str());
+		lastPairingError_ = PAIRING_ERROR_NOT_AUTHENTIC;
 		return false;
 	}
+	PairingKey link = linkKeyFor(key, derivesLinkKeys(), ch.nonce, reqNonce);
+	if(r.res == MPairingPacket::PAIRING_REPLY_ALREADY_PAIRED) printf("Node reports it is already paired with us: new link key.\n");
 
-	if(r.res == MPairingPacket::PAIRING_REPLY_ALREADY_PAIRED) {
-		// The node already has us paired (e.g. we lost our storage, it didn't). Treat as success.
-		printf("Node reports it is already paired with us.\n");
-	} else if(r.res != MPairingPacket::PAIRING_REPLY_OK) {
-		printf("Pairing reply: Error %d.\n", r.res);
-		lastPairingError_ = PAIRING_ERROR_REFUSED;
-		return false;
-	}
-
-	// Re-pairing a node we already know (e.g. loaded from storage, so not in the discovery list).
-	if(isPaired(addr)) return true;
-
-	for(auto& n: discoveredNodes_) {
-		if(n.addr == addr) {
+	// the key first: the pairing callback (inside Protocol::pairWith()) may store the state right away
+	bool hadKey = linkKeys_.count(addr) != 0;
+	PairingKey oldLink = hadKey ? linkKeys_[addr] : PairingKey();
+	linkKeys_[addr] = link;
+	bool ok = false;
+	if(isPaired(addr)) ok = true; // re-pairing a node we already know (e.g. loaded from storage, so not in the discovery list)
+	else {
+		for(auto& n: discoveredNodes_) {
+			if(!(n.addr == addr)) continue;
 			if(!n.isConfigurator && !n.isReceiver && !n.isTransmitter) {
 				printf("Huh. This node is neither configurator nor receiver nor transmitter. Ignoring.\n");
+				if(hadKey) linkKeys_[addr] = oldLink; else linkKeys_.erase(addr);
 				return false;
 			}
-
 			printf("Pairing with %s (configurator: %d receiver: %d transmitter: %d)\n",
 			n.addr.toString().c_str(), n.isConfigurator, n.isReceiver, n.isTransmitter);
-			return Protocol::pairWith(descr); // this calls pairingCB_() too
+			ok = Protocol::pairWith(descr); // this calls pairingCB_() too
+			break;
+		}
+		if(!ok) {
+			printf("Node sent a pairing reply but is not in our discovery list. Ignoring.\n");
+			if(hadKey) linkKeys_[addr] = oldLink; else linkKeys_.erase(addr);
+			return false;
 		}
 	}
-
-	printf("Node sent a pairing reply but is not in our discovery list. Ignoring.\n");
-	return false;
+	storedStateChanged();
+	linkKeysChanged();
+	return true;
 }
 
 bool MProtocol::retrieveInputs(const NodeDescription& descr) {
@@ -1434,6 +1625,11 @@ const char* MProtocol::pairingErrorText(PairingError e) {
 	case PAIRING_ERROR_REFUSED: return "Pairing refused";
 	case PAIRING_ERROR_PEER_TOO_OLD: return "Droid firmware too old -- update it to BBRemotes 1.0 or later";
 	case PAIRING_ERROR_PEER_TOO_NEW: return "Droid firmware too new -- update this remote";
+	case PAIRING_ERROR_WRONG_PASSWORD: return "The droid uses another password";
+	case PAIRING_ERROR_NO_KEY: return "No password set on this remote";
+	case PAIRING_ERROR_PEER_NO_KEY: return "The droid has no password set";
+	case PAIRING_ERROR_NOT_AUTHENTIC: return "The droid's answer doesn't prove the password -- not the real droid?";
+	case PAIRING_ERROR_TOO_MANY: return "The droid can't take another remote (encryption limit)";
 	}
 	return "";
 }

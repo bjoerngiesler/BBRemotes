@@ -25,8 +25,47 @@ bool SatBridge::begin() {
 
 void SatBridge::end() {
     if(!running_) return;
-    if(radio_ != nullptr) radio_->setForwardMode(nullptr);
+    if(radio_ != nullptr) {
+        for(auto& a: keyed_) radio_->setForwardKey(a, PairingKey());
+        radio_->overrideRadioKey(false);
+        radio_->setForwardMode(nullptr);
+    }
+    keyed_.clear();
     running_ = false;
+}
+
+bool SatBridge::handleKeyLine(const std::string& line) {
+    // "~radiokey <32 hex digits | none | ->": see MProtocol::overrideRadioKey() (none: unencrypted, -: end)
+    if(line.compare(0, 10, "~radiokey ") == 0) {
+        std::string arg = line.substr(10);
+        if(arg == "-") radio_->overrideRadioKey(false);
+        else radio_->overrideRadioKey(true, PairingKey::fromHex(arg));   // "none": invalid, i.e. unencrypted
+        serial_->write((const uint8_t*)"~radiokey ok\n", 13);
+        return true;
+    }
+    if(line.compare(0, 5, "~key ") != 0) return false;
+    size_t sp = line.find(' ', 5);
+    if(sp == std::string::npos) return true;
+    if(line.compare(5, sp - 5, "*") == 0) {   // "~key * -": the other end (re)started, forget all
+        for(auto& a: keyed_) radio_->setForwardKey(a, PairingKey());
+        keyed_.clear();
+        // and tell it our radio address: it's the other end's address for its peers (pairing packets name it)
+        NodeAddr own = radio_->radioAddress();
+        if(!own.isZero()) {
+            std::string reply = "~addr " + own.toString() + " " + char(radio_->protocolType()) + "\n";
+            serial_->write((const uint8_t*)reply.data(), reply.size());
+        }
+        return true;
+    }
+    NodeAddr addr;
+    addr.fromString(line.substr(5, sp - 5));
+    if(addr.isZero()) return true;
+    PairingKey key = PairingKey::fromHex(line.substr(sp + 1));   // "-": invalid, removes it
+    auto it = keyed_.find(addr);
+    if(key.valid || it != keyed_.end()) radio_->setForwardKey(addr, key);
+    if(key.valid) keyed_.insert(addr);
+    else if(it != keyed_.end()) keyed_.erase(it);
+    return true;
 }
 
 void SatBridge::step() {
@@ -45,6 +84,7 @@ void SatBridge::step() {
             if(c == '\n' || c == '\r') {
                 std::string line;
                 line.swap(text_);
+                if(handleKeyLine(line)) continue;
                 if(!line.empty() && textLineCB_ != nullptr) {
                     textLineCB_(line);
                     if(!running_) return; // the callback ended the bridge (e.g. to switch radios)

@@ -49,7 +49,9 @@ static const char *HELP =
 "\terase {all|<name>}                   Erase storage under the given name (written to flash)\n"\
 "\tdiscover {current|inter}             Run discovery on current\n"\
 "\tinfo {current|inter}                 Print information on the given protocol (paired nodes, etc)\n"\
-"\tpair {current|inter} {<name>|<addr>} Pair the given protocol with the given name/addr (must have been discovered earlier)\n"
+"\tpair {current|inter} {<name>|<addr>} [<password>]\n"\
+"\t                                     Pair with a discovered node; with the droid's own password if given\n"\
+"\tpassword [<password>]                Show whether a default password is set, or set it (only its key is kept)\n"
 "\tprint_storage                        Print a description of storage contents\n"\
 "\tcommit_storage                       Write storage to flash\n"\
 "\tparams list [<group>]                List parameter groups and parameters (type, bounds, value)\n"\
@@ -187,6 +189,45 @@ static void removeLegacyStorage() {
 }
 
 
+static const char* PW_KEY_NAME = "pw_key";
+
+static bool isMonacoType(ProtocolType t) {
+    return t == MONACO_XBEE || t == MONACO_ESPNOW || t == MONACO_UDP || t == MONACO_BLE || t == MONACO_SAT;
+}
+
+// The default password's key, kept in NVS; protocols made afterwards start with it
+static void loadPairingKey() {
+    nvs_handle_t handle;
+    if(nvs_open(STORAGE_NAMESPACE, NVS_READONLY, &handle) != ESP_OK) return;
+    PairingKey key;
+    size_t size = PairingKey::SIZE;
+    if(nvs_get_blob(handle, PW_KEY_NAME, key.bytes, &size) == ESP_OK && size == PairingKey::SIZE) {
+        key.valid = true;
+        MProtocol::setDefaultPairingKey(key);
+        bb::printf("Default password set (key ID %08x)\n", (unsigned)key.keyID());
+    } else bb::printf("No default password: set one (\"rss password <password>\") to pair\n");
+    nvs_close(handle);
+}
+
+bool RemoteSubsys::setPassword(const std::string& password) {
+    if(password.empty()) return false;
+    Runloop::runloop.excuseOverrun();   // PBKDF2 takes about a second
+    return setPairingKey(PairingKey::fromPassword(password));
+}
+
+bool RemoteSubsys::setPairingKey(const PairingKey& key) {
+    if(!key.valid) return false;
+    nvs_handle_t handle;
+    if(nvs_open(STORAGE_NAMESPACE, NVS_READWRITE, &handle) != ESP_OK) return false;
+    bool ok = nvs_set_blob(handle, PW_KEY_NAME, key.bytes, PairingKey::SIZE) == ESP_OK && nvs_commit(handle) == ESP_OK;
+    nvs_close(handle);
+    if(!ok) return false;
+    MProtocol::setDefaultPairingKey(key);
+    if(interremote_ != nullptr && isMonacoType(interremote_->protocolType())) static_cast<MProtocol*>(interremote_)->setPairingKey(key);
+    if(current_ != nullptr && current_ != interremote_ && isMonacoType(current_->protocolType())) static_cast<MProtocol*>(current_)->setPairingKey(key);
+    return true;
+}
+
 Result RemoteSubsys::initialize() {
     if(operationStatus() != RES_SUBSYS_NOT_INITIALIZED) {
         bb::printf("Already initialized!\n");
@@ -194,6 +235,7 @@ Result RemoteSubsys::initialize() {
     }
 
     removeLegacyStorage();
+    loadPairingKey();
     MUDPProtocol::setNetworkSetupCallback(udpNetworkSetup);
     ProtocolFactory::setMemoryReadFunction(memoryRead);
     ProtocolFactory::setMemoryWriteFunction(memoryWrite);
@@ -555,8 +597,20 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         return RES_OK;
     }
 
+    if(words[0] == "password") {
+        if(words.size() == 1) {
+            if(pairingKey().valid) stream->printf("Default password set (key ID %08x).\n", (unsigned)pairingKey().keyID());
+            else stream->printf("No default password.\n");
+            return RES_OK;
+        }
+        if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        if(!setPassword(words[1].c_str())) { stream->printf("Could not store the password.\n"); return RES_SUBSYS_RESOURCE_NOT_AVAILABLE; }
+        stream->printf("Default password set (key ID %08x).\n", (unsigned)pairingKey().keyID());
+        return RES_OK;
+    }
+
     if(words[0] == "pair") {
-        if(words.size() != 3) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        if(words.size() != 3 && words.size() != 4) return RES_CMD_INVALID_ARGUMENT_COUNT;
 
         Protocol *proto = (words[1]=="current" ? current_ : (words[1]=="inter" ? interremote_ : nullptr));
         if(proto == nullptr) {
@@ -581,12 +635,21 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
             stream->printf("Couldn't find %s in list of discovered nodes - try \"info\".", words[2].c_str());
             return RES_OK;
         }
+        if(words.size() == 4 && isMonacoType(proto->protocolType())) {
+            Runloop::runloop.excuseOverrun();
+            static_cast<MProtocol*>(proto)->setNextPairingKey(PairingKey::fromPassword(words[3].c_str()));
+        }
         stream->printf("Pairing with %s... ", words[2].c_str());
         if(proto->pairWith(nd) == true) {
             stream->printf("Success.\n");
             return RES_OK;
         } else {
-            stream->printf("Error.\n");
+            stream->printf("Error");
+            if(isMonacoType(proto->protocolType())) {
+                MProtocol* mp = static_cast<MProtocol*>(proto);
+                if(mp->lastPairingError() != MProtocol::PAIRING_ERROR_NONE) stream->printf(": %s", MProtocol::pairingErrorText(mp->lastPairingError()));
+            }
+            stream->printf(".\n");
             return RES_SUBSYS_COMM_ERROR;
         }
     }
@@ -846,6 +909,8 @@ void RemoteSubsys::attachStorageCallbacks(Protocol* proto) {
     if(proto == nullptr) return;
     proto->setPairingCallback([this](Protocol* p, const NodeDescription& n) { protocolPairingChanged(p, n, true); });
     proto->setUnpairingCallback([this](Protocol* p, const NodeDescription& n) { protocolPairingChanged(p, n, false); });
+    // Changes no callback above reports, e.g. a new link key from pairing again with a paired droid
+    proto->setStoredStateChangedCallback([this](Protocol* p) { bb::printf("Protocol state changed, "); storeProtocolState(p); });
     // A committed channel change -- ours as configurator, or one a configurator moved us to -- is stored like a pairing.
     proto->setChannelChangedCallback([this](Protocol* p, uint8_t channel) {
         bb::printf("Channel changed to %d, ", channel);

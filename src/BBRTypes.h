@@ -412,6 +412,7 @@ struct BBR_PACKED StorageBlock {
     ProtocolType type;
     uint8_t numPairedNodes;
     NodeDescription pairedNodes[MAX_NUM_NODES]; // 20 bytes each = 160 bytes
+    uint8_t pairedKeys[MAX_NUM_NODES][16];      // Monaco: each paired node's link key (all zero: none)
     uint8_t numMappings;
     NodeInputMixMapping mapping[MAX_NUM_MAPPINGS];  // 21 bytes each = 5334 bytes
     uint8_t protocolSpecific[100];              // 100 bytes
@@ -441,7 +442,7 @@ struct BBR_PACKED StorageBlock {
  */
 struct BBR_PACKED StorageDirectory {
     static const uint32_t STORAGE_MAGIC = 0x53524242;   // "BBRS" in memory (little endian)
-    static const uint16_t STORAGE_VERSION = 3;          // 2: per-block storage, 3: receiver mixes + version in blocks
+    static const uint16_t STORAGE_VERSION = 4;          // 2: per-block storage, 3: receiver mixes + version in blocks, 4: link keys
     static const uint8_t MAX_NUM_PROTOCOLS = BBR_MAX_NUM_PROTOCOLS;
 
     uint32_t magic;

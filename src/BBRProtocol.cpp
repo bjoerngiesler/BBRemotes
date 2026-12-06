@@ -186,7 +186,7 @@ bool Protocol::saveNow() {
 }
 
 void Protocol::storedStateChanged() {
-    if(storageWriteFn_ == nullptr) return;
+    if(storageWriteFn_ == nullptr && storedStateCB_ == nullptr) return;
     storageDirty_ = true;
     storageDirtyMS_ = millis();
 }
@@ -323,6 +323,7 @@ bool Protocol::removePairedNodeRoles(const NodeAddr& addr, bool clearTransmitter
             if(in != inputs_.end()) in->second.clear();
             remoteParameters_.erase(addr);
             linkCounters_.erase(addr);
+            pairedNodeRemoved(addr);
         } else {
             printf("Partly unpaired from %s (configurator: %s receiver: %s transmitter: %s)\n", addr.toString().c_str(),
                    it->isConfigurator ? "yes" : "no", it->isReceiver ? "yes" : "no", it->isTransmitter ? "yes" : "no");
@@ -394,7 +395,13 @@ bool Protocol::step() {
         if(receiver_->estopLatched()) actionRegistry_->stopAll();
     }
 
-    if(storageDirty_ && WRAPPEDDIFF(millis(), storageDirtyMS_, ULONG_MAX) >= SAVE_DELAY_MS) saveNow();
+    if(storageDirty_ && WRAPPEDDIFF(millis(), storageDirtyMS_, ULONG_MAX) >= SAVE_DELAY_MS) {
+        if(storageWriteFn_ != nullptr) saveNow();
+        else {
+            storageDirty_ = false;
+            if(storedStateCB_ != nullptr) storedStateCB_(this);
+        }
+    }
 
     bool retval = true;
     // Fixed period: advance the schedule by one gap instead of restarting it at "now". step() runs once per
