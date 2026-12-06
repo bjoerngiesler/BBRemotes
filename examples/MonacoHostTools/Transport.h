@@ -1,7 +1,7 @@
 // Transport choice shared by the Monaco host tools: UDP (default), a SatBridge on a serial port, or Bluetooth LE.
 //
 //   --udp              UDP (default); --loopback / --lan / --if <ip> pick the interface, --port <n> the local port
-//   --sat <device>     through a SatBridge (examples/SatBridge) on that serial port; peers see the bridge's address
+//   --sat <device>     through a SatBridge (apps/SatBridge) on that serial port; peers see the bridge's address
 //     --sat-bridge <radio> [--sat-channel <n>]   the bridge is a Monaco remote: switch it into bridge mode with this
 //                        radio (espnow, xbee, ble, udp) and channel ("rss satbridge <radio> [<channel>]")
 //   --ble              Bluetooth LE (Monaco over BLE)
@@ -72,7 +72,7 @@ inline const char* transportHelp() {
         "    --lan               the LAN interface (to reach remotes and droids on the network)\n"
         "    --if <ip>           this interface\n"
         "    --port <n>          this local port (default: 7710 or the next free one)\n"
-        "  --sat <device>        through a SatBridge on this serial port: a small ESP32 board with examples/SatBridge\n"
+        "  --sat <device>        through a SatBridge on this serial port: a small ESP32 board with apps/SatBridge\n"
         "                        (its radio as flashed), or a Monaco remote with --sat-bridge\n"
         "    --sat-bridge <radio>  the bridge is a Monaco remote: switch it into bridge mode with this radio:\n"
         "                        espnow, xbee, ble or udp (\"rss satbridge <radio> [<channel>]\")\n"

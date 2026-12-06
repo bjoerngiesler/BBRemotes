@@ -1,4 +1,5 @@
 #include "BBRMSatProtocol.h"
+#include <cstdlib>
 
 using namespace bb;
 using namespace bb::rmt;
@@ -36,11 +37,27 @@ bool MSatProtocol::receiveOne(NodeAddr& addr, MPacket& packet) {
             if(otherTextCB_ != nullptr) otherTextCB_(c);
             if(c == '\n' || c == '\r') {
                 if(text_ == "~radiokey ok") radioKeyAck_ = true;
+                if(text_.compare(0, 9, "~channel ") == 0) {
+                    // "~channel ok <n>" / "~channel failed <n>": the answer to setChannel(), with the radio's channel
+                    bool ok = text_.compare(9, 3, "ok ") == 0;
+                    size_t sp = text_.rfind(' ');
+                    int ch = sp != std::string::npos ? atoi(text_.c_str() + sp + 1) : 0;
+                    if(ch > 0 && ch < 256) bridgeChannel_ = uint8_t(ch);
+                    channelReply_ = ok ? 1 : -1;
+                }
                 if(text_.compare(0, 6, "~addr ") == 0) {
+                    // "~addr <address> <type> [<channel>]"
                     NodeAddr a;
                     std::string rest = text_.substr(6);
                     size_t sp = rest.find(' ');
-                    if(sp != std::string::npos) { bridgeRadio_ = ProtocolType(rest[sp + 1]); rest = rest.substr(0, sp); }
+                    if(sp != std::string::npos) {
+                        bridgeRadio_ = ProtocolType(rest[sp + 1]);
+                        size_t sp2 = rest.find(' ', sp + 1);
+                        int ch = sp2 != std::string::npos ? atoi(rest.c_str() + sp2 + 1) : 0;
+                        bridgeChannel_ = (ch > 0 && ch < 256) ? uint8_t(ch) : 0;
+                        if(bridgeChannel_ != 0 && storedChannel_ != 0 && storedChannel_ != bridgeChannel_) restoreChannel_ = true;
+                        rest = rest.substr(0, sp);
+                    }
                     a.fromString(rest);
                     if(!a.isZero() && a != bridgeAddr_) {
                         bridgeAddr_ = a;
@@ -80,6 +97,11 @@ bool MSatProtocol::step() {
     for(int i=0; i<32 && receiveOne(addr, packet); i++) incomingPacket(addr, packet);
     // at once on the first step (the bridge forgets an earlier run's keys and tells its address), then every 5 s
     if(!keysCleared_ || (!linkKeys_.empty() && millis() - lastKeysMs_ > 5000)) sendKeys(true);
+    if(restoreChannel_) {
+        restoreChannel_ = false;
+        if(!setChannel(storedChannel_)) bb::rmt::printf("Sat: could not switch the bridge to the stored channel %d\n", storedChannel_);
+        else bb::rmt::printf("Sat: bridge on the stored channel %d\n", storedChannel_);
+    }
     return MProtocol::step();
 }
 
@@ -99,6 +121,33 @@ void MSatProtocol::overrideRadioKey(bool active, const PairingKey& key) {
         else delay(5);
     }
     if(!radioKeyAck_) bb::rmt::printf("Sat: the bridge didn't confirm the radio key\n");
+}
+
+std::vector<uint8_t> MSatProtocol::availableChannels() {
+    std::vector<uint8_t> c;
+    if(bridgeChannel_ == 0) return c;
+    if(bridgeRadio_ == MONACO_ESPNOW) for(uint8_t i = 1; i <= 13; i++) c.push_back(i);
+    else if(bridgeRadio_ == MONACO_XBEE) for(uint8_t i = 11; i <= 26; i++) c.push_back(i);   // the bridge refuses those its XBee lacks
+    else c.push_back(bridgeChannel_);
+    return c;
+}
+
+bool MSatProtocol::setChannel(uint8_t channel) {
+    if(ser_ == nullptr || bridgeChannel_ == 0) return false;
+    if(channel == bridgeChannel_) return true;
+    std::string line = "~channel " + std::to_string(channel) + "\n";
+    channelReply_ = 0;
+    ser_->write((const uint8_t*)line.data(), line.size());
+    // the answer comes within a few ms; packets meanwhile are handled
+    NodeAddr a;
+    MPacket p;
+    unsigned long start = millis();
+    while(channelReply_ == 0 && millis() - start < 1000) {
+        if(receiveOne(a, p)) incomingPacket(a, p);
+        else delay(1);
+    }
+    if(channelReply_ == 0) bb::rmt::printf("Sat: the bridge didn't answer the channel change to %d\n", channel);
+    return channelReply_ == 1 && bridgeChannel_ == channel;
 }
 
 bool MSatProtocol::discoverNodes(float timeout) {

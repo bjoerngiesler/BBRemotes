@@ -1,7 +1,7 @@
 /*
   monaco_simbridge -- SimBridge on the PC: a Monaco receiver that serves browser pages (simulations, the
   remote viewer viewer.html) over a local WebSocket. Reaches the remotes over UDP (remote on Wi-Fi, no extra
-  hardware), through a SatBridge on a serial port (remote on ESP-NOW, examples/SatBridge), or over Bluetooth LE.
+  hardware), through a SatBridge on a serial port (remote on ESP-NOW, apps/SatBridge), or over Bluetooth LE.
 
   Like examples/SimBridge (the ESP-NOW/USB variant) it has D-O's inputs and default mixes, so a remote
   set up for D-O works unchanged. Remotes pair with it as "SimBridge". It speaks the same line protocol

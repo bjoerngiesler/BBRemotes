@@ -572,10 +572,16 @@ side (the host does the pairing, the bridge the radio):
 | `~key * -` | host | drop all keys (the host sends it when it starts) |
 | `~radiokey <32 hex digits>` / `none` / `-` | host | radios with one key (XBee): use this key / no encryption / the bridge's own setting |
 | `~radiokey ok` | bridge | the radio key is set |
-| `~addr <address> <type>` | bridge | in answer to `~key * -`: the bridge's radio address and protocol type letter (`E`, `X`, ...) |
+| `~addr <address> <type> [<channel>]` | bridge | in answer to `~key * -`: the bridge's radio address, protocol type letter (`E`, `X`, ...) and, if it can change it, its radio channel |
+| `~channel <n>` | host | switch the bridge's radio to channel n |
+| `~channel ok <n>` / `~channel failed <n>` | bridge | the answer, with the channel the radio is on now |
 
 The host resends its keys every 5 seconds, so a bridge that restarted gets them back. A host whose bridge
-radio is ESP-NOW pairs by broadcast, like ESP-NOW nodes.
+radio is ESP-NOW pairs by broadcast, like ESP-NOW nodes. A bridge that reports a channel can be moved: the
+host then searches all channels of the bridge's radio, pairs on the droid's channel, and keeps that channel
+with its pairing. A host with nothing else paired joins the droid's channel instead of moving the droid, so a
+droid that another remote drives stays where that remote expects it. Bridges without a channel in `~addr`
+(older firmware) stay on their channel.
 
 ## Versioning
 

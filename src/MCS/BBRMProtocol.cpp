@@ -1248,7 +1248,24 @@ bool MProtocol::pairWith(const NodeDescription& descr) {
 	uint8_t nodeChannel = descr.protoSpecific;
 	if(!supportsChannelChange() || nodeChannel == 0 || nodeChannel == home) return pairWithOnCurrentChannel(descr);
 
-	// Discovered on another channel: pair there, then move the node to our channel.
+	// Discovered on another channel. With nothing else paired here (a new setup), we join it there: the node may
+	// be paired with others on its channel (a remote that drives it), and moving it would cut them off.
+	bool othersPaired = false;
+	for(auto& n: pairedNodes_) if(n.addr != descr.addr) othersPaired = true;
+	if(!othersPaired) {
+		printf("%s is on channel %d, we are on %d: joining it there\n", descr.addr.toString().c_str(), nodeChannel, home);
+		uint8_t oldStored = storedChannel_;
+		if(!setChannel(nodeChannel)) return false;
+		storedChannel_ = nodeChannel;           // before pairing: the pairing callback stores the protocol
+		if(!pairWithOnCurrentChannel(descr)) {
+			storedChannel_ = oldStored;
+			setChannel(home);
+			return false;
+		}
+		return true;
+	}
+
+	// Others are paired on our channel: pair there, then move the node to ours.
 	printf("%s is on channel %d, we are on %d: pairing there, then moving it here\n", descr.addr.toString().c_str(), nodeChannel, home);
 	if(!setChannel(nodeChannel)) return false;
 	if(!pairWithOnCurrentChannel(descr)) {

@@ -50,14 +50,24 @@ public:
     virtual bool pairingByBroadcast() override { return broadcastPairing; }
     virtual bool isOwnAddressSuffix(const uint8_t s[3]) override { uint8_t o[3]; addressSuffix(self, o); return memcmp(o, s, 3) == 0; }
     virtual void linkKeysChanged() override { keyChanges++; }
+    // Radio channels, if set: packets only reach nodes on the sender's channel (at the time of sending)
+    bool channels = false;
+    uint8_t channel = 1;
+    virtual bool supportsChannelChange() override { return channels; }
+    virtual uint8_t currentChannel() override { return channels ? channel : 0; }
+    virtual std::vector<uint8_t> availableChannels() override {
+        std::vector<uint8_t> c; if(channels) for(uint8_t i = 1; i <= 13; i++) c.push_back(i); return c;
+    }
+    virtual bool setChannel(uint8_t ch) override { if(!channels || ch < 1 || ch > 13) return false; channel = ch; return true; }
+    bool hears(const TestProtocol* from) const { return !channels || !from->channels || channel == from->channel; }
     virtual bool transmitRaw(const NodeAddr& addr, const MPacket& p) override {
         sent.push_back({addr, p, false});
-        if(bus) for(auto n: bus->nodes) if(n->self == addr) bus->queue.push_back({n, self, p});
+        if(bus) for(auto n: bus->nodes) if(n->self == addr && n->hears(this)) bus->queue.push_back({n, self, p});
         return true;
     }
     virtual bool transmitRawBroadcast(const MPacket& p) override {
         sent.push_back({NodeAddr(), p, true});
-        if(bus) for(auto n: bus->nodes) if(n != this) bus->queue.push_back({n, self, p});
+        if(bus) for(auto n: bus->nodes) if(n != this && n->hears(this)) bus->queue.push_back({n, self, p});
         return true;
     }
     virtual bool step() override { if(bus) bus->pump(); return MProtocol::step(); }
@@ -880,6 +890,36 @@ static void testPairing() {
     CHECK(lr != nullptr && ld != nullptr && *lr == *ld);
 }
 
+// Channels: discovery finds a droid on another channel; a new setup joins it there (the droid may be driven by
+// others on its channel) and stores the channel; a protocol with other paired nodes moves the droid instead.
+static void testChannels() {
+    {
+        RemoteAndDroid t;
+        t.remote.channels = t.droid.channels = true;
+        t.remote.channel = 1; t.droid.channel = 6;
+        CHECK(t.discoverAndPair());
+        CHECK(t.droidDescr.protoSpecific == 6);
+        CHECK(t.remote.channel == 6 && t.droid.channel == 6);
+        CHECK(t.droid.isPaired(t.remote.self) && t.remote.isPaired(t.droid.self));
+        // stored with the protocol: a restored remote goes to channel 6
+        StorageBlock b = {};
+        CHECK(t.remote.serialize(b));
+        TestProtocol r2; r2.init("Remote"); r2.channels = true; r2.channel = 1;
+        CHECK(r2.deserialize(b));
+        CHECK(r2.channel == 6);
+    }
+    {
+        RemoteAndDroid t;
+        t.remote.channels = t.droid.channels = true;
+        t.remote.channel = 1; t.droid.channel = 9;
+        t.remote.addPaired(addr(0x30), true, false, false);   // e.g. the other remote, on channel 1
+        t.discoverAndPair();   // moving the droid (changeChannel's handshake) isn't modelled here: only who moves
+        CHECK(t.droidDescr.protoSpecific == 9);
+        CHECK(t.remote.channel == 1);                         // stays with the others
+        CHECK(t.droid.isPaired(t.remote.self));
+    }
+}
+
 // Pairing keys: the handshake proves the password without sending it; link keys; recorded packets don't help
 static void testPairingKeys() {
     {
@@ -1387,6 +1427,7 @@ int main(int argc, char** argv) {
     testLinkStats();
     testPairing();
     testPairingKeys();
+    testChannels();
     testParameters();
     std::string dir = argv[0];
     dir = dir.find('/') == std::string::npos ? "." : dir.substr(0, dir.rfind('/'));

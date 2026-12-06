@@ -48,6 +48,17 @@ public:
     virtual void overrideRadioKey(bool active, const PairingKey& key = PairingKey()) override;
 
     /**
+     * Channels: the bridge's radio's, switched with "~channel" lines. Only once the bridge has said its channel
+     * (with its address); older bridges don't, and stay on theirs. Discovery then searches all channels through
+     * the bridge, a pairing joins the droid's channel or moves it (MProtocol::pairWith()), and the channel is
+     * stored with the protocol and set again when the bridge reports in.
+     */
+    virtual bool supportsChannelChange() override { return bridgeChannel_ != 0; }
+    virtual uint8_t currentChannel() override { return bridgeChannel_; }
+    virtual std::vector<uint8_t> availableChannels() override;
+    virtual bool setChannel(uint8_t channel) override;
+
+    /**
      * For a Monaco remote as the bridge (Monaco Remotes): sends `command` (e.g. "rss satbridge ble 3") until the remote
      * confirms bridge mode, or says it already is in it -- once a second, so a remote that is still booting (e.g.
      * just powered through this USB port) gets it too, but no more once the remote has taken it (echoed it, or
@@ -73,6 +84,9 @@ protected:
     ProtocolType bridgeRadio_ = INVALID_PROTOCOL;
     std::set<NodeAddr> foundEncrypted_;
     bool radioKeyAck_ = false;
+    uint8_t bridgeChannel_ = 0;      // the bridge's radio channel, 0 = unknown / can't change
+    int channelReply_ = 0;           // 0: none yet, 1: ok, -1: failed (set by receiveOne() for setChannel())
+    bool restoreChannel_ = false;    // the bridge reported in: switch it to the stored channel (in step())
     std::string text_;               // text outside Sat lines, for "~addr"
     void sendKeys(bool all);
     std::map<NodeAddr, PairingKey> sentKeys_;

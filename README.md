@@ -170,7 +170,7 @@ See [`apps/Simulator`](apps/Simulator).
   the browser simulation and remote viewer
 - [`examples/MCSReceiver`](examples/MCSReceiver), [`examples/MCSTransmitter`](examples/MCSTransmitter):
   minimal Arduino starting points
-- [`examples/SatBridge`](examples/SatBridge): firmware for an ESP32 board as a USB radio bridge
+- [`apps/SatBridge`](apps/SatBridge): firmware for an ESP32 board as a USB radio bridge
 - [`apps/models`](apps/models): URDF droid models (D-O, BB-8, R2-D2) with telemetry bindings
 
 ## A minimal droid

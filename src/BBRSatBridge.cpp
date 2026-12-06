@@ -1,6 +1,7 @@
 #include "BBRSatBridge.h"
 #include <cstdio>
 #include <cstring>
+#include <cstdlib>
 
 using namespace bb;
 using namespace bb::rmt;
@@ -43,6 +44,16 @@ bool SatBridge::handleKeyLine(const std::string& line) {
         serial_->write((const uint8_t*)"~radiokey ok\n", 13);
         return true;
     }
+    // "~channel <n>": switch the radio (the host searches all channels, and follows a droid to its own).
+    // Answer "~channel ok <n>", or "~channel failed <current>" if the radio can't.
+    if(line.compare(0, 9, "~channel ") == 0) {
+        int ch = atoi(line.c_str() + 9);
+        bool ok = ch > 0 && ch < 256 && radio_->supportsChannelChange() && radio_->setChannel(uint8_t(ch));
+        char reply[40];
+        snprintf(reply, sizeof reply, "~channel %s %u\n", ok ? "ok" : "failed", (unsigned)radio_->currentChannel());
+        serial_->write((const uint8_t*)reply, strlen(reply));
+        return true;
+    }
     if(line.compare(0, 5, "~key ") != 0) return false;
     size_t sp = line.find(' ', 5);
     if(sp == std::string::npos) return true;
@@ -52,7 +63,10 @@ bool SatBridge::handleKeyLine(const std::string& line) {
         // and tell it our radio address: it's the other end's address for its peers (pairing packets name it)
         NodeAddr own = radio_->radioAddress();
         if(!own.isZero()) {
-            std::string reply = "~addr " + own.toString() + " " + char(radio_->protocolType()) + "\n";
+            // and its channel, if it can change it (older bridges don't send one: no "~channel" then)
+            std::string reply = "~addr " + own.toString() + " " + char(radio_->protocolType());
+            if(radio_->supportsChannelChange()) reply += " " + std::to_string(radio_->currentChannel());
+            reply += "\n";
             serial_->write((const uint8_t*)reply.data(), reply.size());
         }
         return true;
