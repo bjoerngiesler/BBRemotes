@@ -228,6 +228,12 @@ streams the transmitter's channels to whatever reads its serial line. Wrapped as
 lets a droid take a Spektrum transmitter with a small code change: the droid creates this protocol instead of (or
 next to) its Monaco one, and its inputs and mixes stay the same.
 
+- Start from future/SpektrumRC (an old, untested Arduino library from about 2010): frame parsing and sanity checks.
+  To change: it syncs on the gap between frames by blocking in `delay(1)` loops (up to 30 ms), which `step()`
+  can't do. Detect the gap without blocking (time stamps of arriving bytes, or the UART's idle/RX timeout on the
+  ESP32). It also relies on pre-1.0 Arduino `flush()` discarding input (today it waits for output), and accepts
+  only system byte 0x01 (DSM2, 1024 steps, 10-bit channel words); 2048-step and DSMX frames need the 11-bit
+  layout as well.
 - New `SpektrumProtocol` (+ `SpektrumReceiver`) for the reserved `SPEKTRUM_DSSS` type, under `src/Spektrum/`,
   behind a `BBR_HAS_SPEKTRUM` switch. Receiver only: `createTransmitter()` returns `nullptr`,
   `numTransmitterTypes()` 0. See "A protocol of its own" in CONTRIBUTING.md, especially the receiver
