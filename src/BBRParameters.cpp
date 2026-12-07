@@ -346,9 +346,24 @@ bool ParameterRegistry::load(bool notify) {
         bb::rmt::printf("Error: no parameter storage functions set\n");
         return false;
     }
-    std::vector<uint8_t> buf(PARAM_STORAGE_MAX_SIZE);
+    std::vector<uint8_t> buf;
     for(auto& g: groups_) {
-        int n = readFn_(storageKey(g->name()), buf.data(), buf.size());
+        // Start with room for what this group saves now, not PARAM_STORAGE_MAX_SIZE (~20 KB, too much for small
+        // boards such as the SAMD21 with 32 KB RAM). If the read fills the buffer, the stored group may be larger
+        // (a firmware update removed parameters): read again with twice the room.
+        size_t size = sizeof(ParamStorageHeader) + sizeof(uint32_t) + 64;
+        for(uint8_t i=0; i<g->numParameters(); i++) {
+            Parameter* p = g->parameterAt(i);
+            size += sizeof(ParamStorageRecordHeader) + (p->type() == Parameter::TYPE_STRING ? p->maxLength() : sizeof(uint32_t));
+        }
+        if(size > PARAM_STORAGE_MAX_SIZE) size = PARAM_STORAGE_MAX_SIZE;
+        int n;
+        while(true) {
+            buf.resize(size);
+            n = readFn_(storageKey(g->name()), buf.data(), buf.size());
+            if(n < int(size) || size == PARAM_STORAGE_MAX_SIZE) break;
+            size = 2 * size < PARAM_STORAGE_MAX_SIZE ? 2 * size : PARAM_STORAGE_MAX_SIZE;
+        }
         if(n < 0) continue; // never saved
         ParamStorageHeader h;
         uint32_t crc;

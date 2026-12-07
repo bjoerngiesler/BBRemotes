@@ -9,6 +9,7 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -1209,6 +1210,53 @@ static void testActions() {
     CHECK(waves == 2);
 }
 
+// ParameterRegistry::save() / load(): values by name, and a group that lost parameters in a firmware update (its
+// stored record is larger than what the current group would save) still loads.
+static void testParameterStorage() {
+    std::map<std::string, std::vector<uint8_t>> store;
+    auto read = [&](const std::string& key, void* data, size_t maxSize) -> int {
+        auto it = store.find(key);
+        if(it == store.end()) return -1;
+        size_t n = it->second.size() < maxSize ? it->second.size() : maxSize;
+        memcpy(data, it->second.data(), n);
+        return int(n);
+    };
+    auto write = [&](const std::string& key, const void* data, size_t size) {
+        store[key].assign((const uint8_t*)data, (const uint8_t*)data + size);
+        return true;
+    };
+
+    float speed = 1.5f, gains[30];
+    bool on = true;
+    ParameterRegistry before;
+    before.setStorageFunctions(read, write);
+    before.group("Drive").add("speed", speed).range(0, 2);
+    before.group("Drive").add("on", on);
+    for(int i=0; i<30; i++) { gains[i] = float(i); before.group("Gains").add("g" + std::to_string(i), gains[i]); }
+    CHECK(before.save());
+
+    // After the update: "Gains" keeps one of its 30 parameters, "Drive" is unchanged
+    float speed2 = 0, g29 = -1;
+    bool on2 = false;
+    ParameterRegistry after;
+    after.setStorageFunctions(read, write);
+    after.group("Drive").add("speed", speed2).range(0, 2);
+    after.group("Drive").add("on", on2);
+    after.group("Gains").add("g29", g29);
+    CHECK(after.load());
+    CHECK_NEAR(speed2, 1.5f);
+    CHECK(on2 == true);
+    CHECK_NEAR(g29, 29.0f);
+
+    // A stored value out of the new bounds keeps the default
+    float speed3 = 0.5f;
+    ParameterRegistry narrower;
+    narrower.setStorageFunctions(read, write);
+    narrower.group("Drive").add("speed", speed3).range(0, 1);
+    CHECK(narrower.load());
+    CHECK_NEAR(speed3, 0.5f);
+}
+
 static void testParameters() {
     RemoteAndDroid t;
     static float maxSpeed = 1.0f;
@@ -1429,6 +1477,7 @@ int main(int argc, char** argv) {
     testPairingKeys();
     testChannels();
     testParameters();
+    testParameterStorage();
     std::string dir = argv[0];
     dir = dir.find('/') == std::string::npos ? "." : dir.substr(0, dir.rfind('/'));
     testVersions(dir);
