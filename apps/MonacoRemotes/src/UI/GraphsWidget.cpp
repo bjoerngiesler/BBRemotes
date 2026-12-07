@@ -1,5 +1,4 @@
 #include "UI/GraphsWidget.h"
-#include "Todo/RRemote.h"
 
 GraphsWidget::GraphsWidget() {
   cursor_[TOP] = cursor_[MIDDLE] = cursor_[BOTTOM] = 0;

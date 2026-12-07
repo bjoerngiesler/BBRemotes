@@ -3,7 +3,6 @@
 static const uint8_t BATTERY_W = 20;   // top bar: the battery symbol (the fill says enough, no percentage)
 #include "UI/Icons.h"
 #include <algorithm>
-#include "Todo/RRemote.h"
 #include "RemoteSubsys.h"
 
 UI UI::ui;
@@ -786,89 +785,6 @@ void UI::showMain() {
 void UI::populateMenus() {
     mainMenu_ = make_shared<Menu>();
     mainMenu_->setEnterCallback([this](Menu* m) { populateMainMenu(m); });   // rebuilt each time: the droid changes
-
-#if 0
-    mainMenu_.setName("Main Menu");
-
-    pairMenu_.setName("Pair");
-    leftRemoteMenu_.setName("Left Remote");
-    rightRemoteMenu_.setName("Right Remote");
-    bothRemotesMenu_.setName("Both Remotes");
-    droidMenu_.setName("Droid");
-    
-    mainMenu_.clear();
-    mainMenu_.addEntry("Config...", [=]() {showMenu(&configMenu_);});
-#if 0
-    if(!RRemote::remote.droidAddress().isZero()) mainMenu_.addEntry("Droid...", [=]() { showMenu(&droidMenu_); });
-    mainMenu_.addEntry("Left Remote...", [=]() { showMenu(&leftRemoteMenu_); });
-    if(!RRemote::remote.otherRemoteAddress().isZero()) mainMenu_.addEntry("Right Remote...", [=]() { showMenu(&rightRemoteMenu_); });
-    mainMenu_.addEntry("Both Remotes...", [=](){showMenu(&bothRemotesMenu_);});
-    mainMenu_.addEntry("Pair...", [=]() { showMenu(&pairMenu_); });
-#endif
-    mainMenu_.addEntry("<--", [=]() { showMain(); });
-
-    configMenu_.clear();
-    configMenu_.setName("Config");
-    for(auto& n: ProtocolFactory::storedProtocolNames()) {
-        if(n=="inter") 
-            configMenu_.addEntry("D-O", [=]() {RemoteSubsys::inst.loadCurrent(n);});
-        else
-            configMenu_.addEntry(String(n.c_str()), [=]() {RemoteSubsys::inst.loadCurrent(n);});
-    }
-    configMenu_.addEntry("<--", [=]() { showMenu(&mainMenu_); });
-
-    pairMenu_.clear();
-    pairMenu_.addEntry("Right Remote...", [=]() { showPairRemoteMenu(); });
-    pairMenu_.addEntry("Droid...", [=]() { showPairDroidMenu(); });
-    pairMenu_.addEntry("<--", [=]() { showMenu(&mainMenu_); });
-
-    droidMenu_.clear();
-    droidMenu_.addEntry("<--", [=]() {showMenu(&mainMenu_);});
-
-    lRIncrRotMenu_.clear();
-    lRIncrRotMenu_.setName("Incr Rotation");
-    lRIncrRotMenu_.addEntry("Disable", [=]{setIncrRotButtonCB(Input::BUTTON_NONE, true);showMain();}, Input::BUTTON_NONE);
-    lRIncrRotMenu_.addEntry("Button 1", [=]{setIncrRotButtonCB(Input::BUTTON_1, true);showMain();}, Input::BUTTON_1);
-    lRIncrRotMenu_.addEntry("Button 2", [=]{setIncrRotButtonCB(Input::BUTTON_2, true);showMain();}, Input::BUTTON_2);
-    lRIncrRotMenu_.addEntry("Button 3", [=]{setIncrRotButtonCB(Input::BUTTON_3, true);showMain();}, Input::BUTTON_3);
-    lRIncrRotMenu_.addEntry("Button 4", [=]{setIncrRotButtonCB(Input::BUTTON_4, true);showMain();}, Input::BUTTON_4);
-    lRIncrRotMenu_.addEntry("<--", [=]{showMenu(&leftRemoteMenu_);});
-    lRIncrRotMenu_.highlightWidgetsWithTag(RRemote::remote.incrRotButton(PACKET_SOURCE_LEFT_REMOTE));
-
-    rRIncrRotMenu_.clear();
-    rRIncrRotMenu_.setName("Incr Rotation");
-    rRIncrRotMenu_.addEntry("Disable", [=]{setIncrRotButtonCB(Input::BUTTON_NONE, false);showMain();}, Input::BUTTON_NONE);
-    rRIncrRotMenu_.addEntry("Button 1", [=]{setIncrRotButtonCB(Input::BUTTON_1, false);showMain();}, Input::BUTTON_1);
-    rRIncrRotMenu_.addEntry("Button 2", [=]{setIncrRotButtonCB(Input::BUTTON_2, false);showMain();}, Input::BUTTON_2);
-    rRIncrRotMenu_.addEntry("Button 3", [=]{setIncrRotButtonCB(Input::BUTTON_3, false);showMain();}, Input::BUTTON_3);
-    rRIncrRotMenu_.addEntry("Button 4", [=]{setIncrRotButtonCB(Input::BUTTON_4, false);showMain();}, Input::BUTTON_4);
-    rRIncrRotMenu_.addEntry("<--", [=]{showMenu(&rightRemoteMenu_);});
-    rRIncrRotMenu_.highlightWidgetsWithTag(RRemote::remote.incrRotButton(PACKET_SOURCE_RIGHT_REMOTE));
-
-    leftRemoteMenu_.clear();
-    leftRemoteMenu_.addEntry("Incr Rot...", [=]{showMenu(&lRIncrRotMenu_);});
-    leftRemoteMenu_.addEntry("Calib Joystick", [=]{RRemote::remote.startCalibration();});
-    leftRemoteMenu_.addEntry("Set Primary", [=]{RRemote::remote.setLeftIsPrimary(true);showMain();}, 
-                             (RRemote::remote.primary() == PACKET_SOURCE_LEFT_REMOTE)?1:0);
-    leftRemoteMenu_.addEntry("Factory Reset", [=]{RRemote::remote.factoryReset();});
-    leftRemoteMenu_.addEntry("<--", [=]() {showMenu(&mainMenu_);});
-    leftRemoteMenu_.highlightWidgetsWithTag(1);
-
-    rightRemoteMenu_.clear();
-    rightRemoteMenu_.addEntry("Incr Rot...", [=]{showMenu(&rRIncrRotMenu_);});
-    rightRemoteMenu_.addEntry("Calib Joystick", [=]{RRemote::remote.sendStartCalibration();});
-    rightRemoteMenu_.addEntry("Set Primary", [=]{RRemote::remote.setLeftIsPrimary(false);showMain();}, 
-                              (RRemote::remote.primary() == PACKET_SOURCE_LEFT_REMOTE)?0:1);
-    rightRemoteMenu_.addEntry("Factory Reset", [=]() {RRemote::remote.sendFactoryReset();});
-    rightRemoteMenu_.addEntry("<--", [=]() {showMenu(&mainMenu_);});
-    rightRemoteMenu_.highlightWidgetsWithTag(1);
-
-    bothRemotesMenu_.clear();
-    bothRemotesMenu_.addEntry("LED Level", [=]{showLEDBrightnessDialog();});
-    bothRemotesMenu_.addEntry("Joy Deadband", [=]{showJoyDeadbandDialog();});
-    bothRemotesMenu_.addEntry("Send Repeats", [=]{showSendRepeatsDialog();});
-    bothRemotesMenu_.addEntry("<--", [=]() {showMenu(&mainMenu_);});
-#endif
 }
 
 void UI::drawGUI(int part) {
@@ -924,31 +840,6 @@ void UI::setTopTitle(const String& title) {
     }
 }  
 
-
-
-void UI::setIncrRotButtonCB(Input::Button button, bool left) {
-    if(left) {
-        if(RRemote::remote.incrRotButton(PACKET_SOURCE_LEFT_REMOTE) == button) return;
-        Input::inst.setIncrementalRot(button);
-        RRemote::remote.setIncrRotButton(PACKET_SOURCE_LEFT_REMOTE, button);
-        lRIncrRotMenu_->highlightWidgetsWithTag(button);
-        RRemote::remote.storeParams();
-    } else {
-        Input::Button tempBtn = RRemote::remote.incrRotButton(PACKET_SOURCE_RIGHT_REMOTE);
-        if(tempBtn == button) return;
-        RRemote::remote.setIncrRotButton(PACKET_SOURCE_RIGHT_REMOTE, button);
-        rRIncrRotMenu_->highlightWidgetsWithTag(button);
-        if(RRemote::remote.sendConfigToRightRemote() != RES_OK) {
-            // couldn't send to right remote -- roll back to old setting
-            RRemote::remote.setIncrRotButton(PACKET_SOURCE_RIGHT_REMOTE, tempBtn);
-        } else {
-            RRemote::remote.storeParams();
-        }
-    }
-    needsMenuRebuild_ = true;
-}
-       
-    
 void UI::showMessage(const String& msg, unsigned int delayms, uint8_t color) {
     message_->setTitle(msg);
     message_->setForegroundColor(color);
@@ -1021,9 +912,6 @@ void UI::editSharedParameter(const char* group, const char* name, const String& 
 void UI::showLEDBrightnessDialog() { editSharedParameter("display", "ledBrightness", "LED Bright."); }
 
 void UI::showJoyDeadbandDialog() { editSharedParameter("input", "joyDeadband", "Joy Deadband"); }
-  
-// Send repeats are gone: XBee MAC acknowledgements and retries do that job (BBRemotes TASK-xbee-acks.md).
-void UI::showSendRepeatsDialog() { showMessage("Not needed: radio retries", 2000); }
 
 void UI::showCalibration(PacketSource source) {
     switch(source) {

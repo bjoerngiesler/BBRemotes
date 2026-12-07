@@ -71,9 +71,6 @@ public:
 
     void setTopTitle(const String& title);
 
-    // Other callbacks
-    void setIncrRotButtonCB(Input::Button button, bool left);
-
     void showMessage(const String& str, unsigned int delayms=0, uint8_t color=Display::WHITE);
     void showDialog(Widget* dialog);
     //! Flag everything on screen (bars, seqnum boxes, dialog, main widget) for a full redraw. Use after drawing
@@ -89,7 +86,6 @@ public:
     void editSharedParameter(const char* group, const char* name, const String& title);
     void showLEDBrightnessDialog();
     void showJoyDeadbandDialog();
-    void showSendRepeatsDialog();
     void showCalibration(bb::PacketSource source);
     void hideCalibration(bb::PacketSource source);
 
@@ -117,9 +113,7 @@ protected:
     //MenuItem config_;
 
     shared_ptr<Button> testBtn_;
-    shared_ptr<Menu> mainMenu_, configMenu_, pairMenu_, pairDroidMenu_, pairRemoteMenu_;
-    shared_ptr<Menu>leftRemoteMenu_, rightRemoteMenu_, bothRemotesMenu_, droidMenu_;
-    shared_ptr<Menu>lRIncrRotMenu_, rRIncrRotMenu_;
+    shared_ptr<Menu> mainMenu_, pairDroidMenu_, pairRemoteMenu_;
     shared_ptr<MessageWidget> message_;
     shared_ptr<Dialog> valueDialog_;
     shared_ptr<MixCurveDialog> mixCurveDialog_;
