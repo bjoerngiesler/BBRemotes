@@ -218,4 +218,66 @@ expectations and keeps bug reports focused.
 - Large files: src/MCS/BBRMProtocol.cpp (~1500 lines), host/ble_bluez.cpp (~1200), apps/MonacoRemotes/src/
   RemoteSubsys.cpp (~1400), apps/MonacoDeck/src/main.cpp (~1200). Split along natural seams (pairing, config,
   telemetry; UI panels) when they next need larger changes, not as a separate refactoring.
-- CONTRIBUTING.md: how to build, run the tests, add a transport or a droid model, and the PR expectations.
+- CONTRIBUTING.md: how to build, run the tests, add a transport or a droid model, and the PR expectations. (done)
+
+## P1. Spektrum satellite receiver (after 1.0)
+
+A Spektrum (or Orange/Lemon) satellite receiver is a small DSSS receiver with a one-way serial output. It is bound
+to a Spektrum transmitter once, using a regular Spektrum receiver that can be unplugged afterwards, and then
+streams the transmitter's channels to whatever reads its serial line. Wrapped as a receiver-only `Protocol`, it
+lets a droid take a Spektrum transmitter with a small code change: the droid creates this protocol instead of (or
+next to) its Monaco one, and its inputs and mixes stay the same.
+
+- New `SpektrumProtocol` (+ `SpektrumReceiver`) for the reserved `SPEKTRUM_DSSS` type, under `src/Spektrum/`,
+  behind a `BBR_HAS_SPEKTRUM` switch. Receiver only: `createTransmitter()` returns `nullptr`,
+  `numTransmitterTypes()` 0. See "A protocol of its own" in CONTRIBUTING.md, especially the receiver
+  requirements.
+- Serial port and pins as protocol settings (`protocolSpecific`), or a setup callback like
+  `MUDPProtocol::setNetworkSetupCallback()`. Frame format, check against a real satellite: 115200 8N1, a 16-byte
+  frame every 11 or 22 ms, 2 bytes header (fades, system: DSM2 / DSMX, 1024 or 2048 steps), then 7 channel words
+  with the channel number in the upper bits. Detect the resolution from the header.
+- Map Spektrum channels to the Monaco axis IDs (throttle, aileron, elevator, rudder to the gimbal axes, the switches
+  to buttons), so default mixes written for the Monaco remotes work unchanged. The mapping can be changed, and
+  `neutralAxisValue()` gives "off" for the switch channels.
+- Pairing: there's nothing to negotiate, because the bind lives in the satellite. Discovery offers one node for the
+  serial port, and pairing records it. The usual safety still applies: `commHappened()` per valid frame, failsafe
+  when the frames stop (a satellite stops sending as soon as it loses the signal, so the comm timeout catches a
+  lost link without special handling), `deliver()` for re-arming at neutral.
+- One-way link: no configurator, no telemetry, no parameters. Mixes come from the droid's defaults or its
+  storage. Document that in Safety.md and Security.md.
+- Optional: bind directly with the pulse sequence on the data line at power-up, as flight controllers do, so no
+  Spektrum receiver is needed.
+
+Verify: host test with recorded satellite frames (golden bytes for 1024 and 2048 resolution, failsafe when the
+frames stop, arming at neutral); on hardware, drive examples/MCSReceiver or a droid with a Spektrum
+transmitter through a satellite.
+
+## P2. Protocols from outside the library (after 1.0)
+
+Today every protocol is wired into the library: a `ProtocolType` value in BBRTypes.h, a `case` in
+`ProtocolFactory::getOrCreateProtocol()` and `describeStoredProtocol()`, and type switches in the apps. So someone
+who implements a protocol for their own radio has to change BBRemotes or fork it. An abstract factory that
+protocols register with at run time would let them keep it in their own code or library.
+
+- A registration API on `ProtocolFactory`, called once at startup before anything is loaded from storage:
+  `registerProtocol(type, name, create)`, where `create` makes a new instance, and optionally a function that
+  describes stored settings (the job of `MProtocol::describeStored()` today). The built-in protocols register
+  through the same path, so the `switch` statements go away.
+- Type IDs: `ProtocolType` is a char that is stored on the boards. Reserve a range for protocols outside the
+  library, check for collisions when a protocol registers, and document how to choose a value.
+- Storage: a stored block whose type isn't registered in this build stays where it is. It isn't erased, isn't
+  loaded, and is listed as unknown. The `protocolSpecific` block is free-form for registered protocols as it is
+  now.
+- Apps: Monaco Remotes and Monaco Deck switch on the type for menus, icons and connection handling. They should ask
+  the protocol instead (name, `requiresConnection()`, `receiverSideMixing()`, maybe an icon hint), so that a
+  registered protocol shows up without app changes. Until then, out-of-tree protocols are for droids and custom
+  transmitters, not for the apps.
+- API stability: once registration exists, `Protocol`, `Transmitter` and `Receiver` (including the protected parts
+  a subclass uses: `commHappened()`, `noteIncoming()`, `deliver()`, ...) become public API that third-party code
+  depends on. Decide what is stable, and mark it in the headers.
+- CONTRIBUTING.md: describe the out-of-tree route in "A protocol of its own". The safety requirements for receivers
+  apply all the same.
+
+Verify: a host test registers a test protocol from outside `src/`, stores and reloads it through
+`ProtocolFactory`, and checks that a build without that registration keeps the stored block untouched and lists
+it as unknown.

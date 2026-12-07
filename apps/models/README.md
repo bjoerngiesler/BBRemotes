@@ -2,7 +2,7 @@
 
 URDF models for Monaco Deck and the Simulator, one folder per model: `<name>/model.urdf` plus its meshes. A droid names its model in the model query (e.g. `DO`); the apps look in their own model folder first (`<settings>/models/<name>/`), then here (or in `models/` next to the program, in packages).
 
-The format is a URDF subset with one extension, `bbr:source`, per joint: where the joint's value comes from -- an extended telemetry channel, a base telemetry field, an integral of one, or the odometry position. See `Documentation/Droid Models and Telemetry.md`.
+The format is a URDF subset with one extension, `bbr:source`, per joint: where the joint's value comes from -- an extended telemetry channel, a base telemetry field, an integral of one, or the odometry position. See [doc/Droid Models and Telemetry.md](../../doc/Droid%20Models%20and%20Telemetry.md).
 
 Conventions: ROS REP-103 (x forward, y left, z up, radians, metres). Every model has `base_x`, `base_y` (position over ground, from odometry) and `base_yaw` (heading). Each folder's `make_model.py` writes its STLs and `model.urdf`; the shared helpers are in `meshgen.py`.
 
@@ -50,7 +50,7 @@ A model there wins over the one here with the same name. **Keep CAD models that 
 1. **Export one STL per moving part** (and per colour, if a part has several): chassis, each wheel, neck, head, ... -- all in one coordinate system, straight from the assembly. Binary STL, any unit (the script converts).
 2. **Measure the joint positions** in that coordinate system: wheel axle, neck pivot, head rotation centre. A slicer or CAD measuring tool will do; the script keeps them as constants at the top.
 3. **Move each mesh into its link's frame** (subtract the joint position, rotate the axes to URDF's x forward, y left, z up, scale to metres) and write it out.
-4. **Write `model.urdf`**: the links with their meshes and colours (`material`), the joints with their origins, axes and limits, and per joint the `bbr:source` that drives it (a telemetry channel, a base telemetry field, an integral, odometry -- see `Documentation/Droid Models and Telemetry.md`). Copy the joint names and bindings from the model here, so the droid's telemetry drives yours unchanged.
+4. **Write `model.urdf`**: the links with their meshes and colours (`material`), the joints with their origins, axes and limits, and per joint the `bbr:source` that drives it (a telemetry channel, a base telemetry field, an integral, odometry -- see [doc/Droid Models and Telemetry.md](../../doc/Droid%20Models%20and%20Telemetry.md)). Copy the joint names and bindings from the model here, so the droid's telemetry drives yours unchanged.
 5. **Check it:** open it in Monaco Deck (Settings, Display) or the Simulator and move each joint -- with telemetry from the droid, or the sticks without one. Wrong sign: flip the joint's `axis`. Part swings about the wrong point: the joint origin or the mesh offset is off.
 
 Parts a mesh copy can't express (a mirrored wheel, a second antenna) are easiest in the script: mirror or move the triangles before writing.

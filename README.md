@@ -247,7 +247,8 @@ BBRemotes is **Free and Open Source Software**, released under the [Apache Licen
 the remote firmware, Monaco Deck and the simulator are all here: use them, study them, change them, and build your
 own remotes and droids on them, also in your own products, open or closed. The one thing we ask in return, and
 the license requires: keep the attribution in the [NOTICE](NOTICE) file with what you pass on. Improvements and
-new droids are very welcome as pull requests, under the same license.
+new droids are very welcome as pull requests, under the same license: see
+[CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Community and status
 
