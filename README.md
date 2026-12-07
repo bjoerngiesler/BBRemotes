@@ -23,11 +23,11 @@
 <table>
   <tr>
     <td width="50%" align="center"><img src="doc/images/deck-handheld.jpg" alt="Monaco Deck on a handheld, driving a D-O"></td>
-    <td width="50%" align="center"><img src="doc/images/remotes-pair.jpg" alt="The Monaco remotes"></td>
+    <td width="50%" align="center"><img src="doc/images/remotes-pair-real.jpg" alt="The Monaco remotes, left and right"></td>
   </tr>
   <tr>
     <td align="center"><b>Monaco Deck</b><br><sub>on a Steam Deck, ROG Ally or PC</sub></td>
-    <td align="center"><b>Monaco Remotes</b><br><sub>a concealable hardware pair (CAD renders)</sub></td>
+    <td align="center"><b>Monaco Remotes</b><br><sub>a concealable hardware pair</sub></td>
   </tr>
 </table>
 
@@ -88,7 +88,10 @@ run on Seeed XIAO ESP32-S3 boards and speak every Monaco transport.
 - Firmware: [`apps/MonacoRemotes`](apps/MonacoRemotes), menu: [menu structure](apps/MonacoRemotes/doc/menu-structure.md).
 - The Monaco Remotes are available for purchase as kits. <a href="https://discord.gg/wEAYUV2dQq">Join our Discord</a> to learn more!
 
-<!-- TODO: real photos of the remotes, ideally in hand and next to a droid -->
+<p align="center">
+  <img src="doc/images/remotes-pair-real-hand.jpg" alt="The left Monaco remote in hand" height="400">
+  <img src="doc/images/remotes-pair.jpg" alt="CAD render of the Monaco remotes" height="400">
+</p>
 
 ## Monaco Deck
 

@@ -203,8 +203,8 @@ holds every ~100 ms while held); check everything on the hardware.
 - (done) library.json: renamed to "BBRemotes", new description and keywords; library.properties (was empty)
   filled in for the Arduino Library Manager.
 - (done) FIXME builder ID: discovery ignores nodes whose builder ID is set and differs from ours (0 = any).
-- (links checked: all resolve) README images: the remotes still need real photos (Björn, see the TODO comment in
-  README.md).
+- (done) README images: links checked; real photos of the remotes (doc/images/remotes-pair-real*.jpg, resized,
+  without metadata) in the header table and the Monaco Remotes section, the CAD render next to the one in hand.
 
 ## R2. Stability matrix in the README (done)
 
