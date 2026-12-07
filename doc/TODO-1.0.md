@@ -197,7 +197,7 @@ holds every ~100 ms while held); check everything on the hardware.
 
 ## R1. Release cleanup
 
-- apps/MonacoRemotes/src/Todo/RRemote.cpp describes itself as "Main subsystem for the BB8 remote": rename/clean
+- (done) apps/MonacoRemotes/src/Todo/RRemote.cpp describes itself as "Main subsystem for the BB8 remote": rename/clean
   up or remove if unused; the `Todo` directory name should not ship in 1.0. (Björn: being removed; the .cpp is
   gone, include/Todo/RRemote.h and its includes in src/UI are still there.)
 - (done) library.json: renamed to "BBRemotes", new description and keywords; library.properties (was empty)
