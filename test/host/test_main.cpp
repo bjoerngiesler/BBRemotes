@@ -1078,7 +1078,8 @@ static void testVersions(const std::string& dir) {
 
     // The library version in the code is the one in library.json and library.properties
     char ver[32];
-    snprintf(ver, sizeof ver, "%d.%d.%d", BBR_VERSION_MAJOR, BBR_VERSION_MINOR, BBR_VERSION_PATCH);
+    snprintf(ver, sizeof ver, "%d.%d.%d%s%s", BBR_VERSION_MAJOR, BBR_VERSION_MINOR, BBR_VERSION_PATCH,
+             BBR_VERSION_PRERELEASE[0] ? "-" : "", BBR_VERSION_PRERELEASE);
     std::string json = readFile(dir + "/../../../library.json"), props = readFile(dir + "/../../../library.properties");
     CHECK(!json.empty() && !props.empty());
     CHECK(json.find(std::string("\"version\": \"") + ver + "\"") != std::string::npos);
