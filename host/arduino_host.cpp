@@ -6,6 +6,7 @@
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
 #include <windows.h>
+#include <timeapi.h>
 #include <string>
 #include <algorithm>
 #else
@@ -159,6 +160,16 @@ std::vector<std::string> hostSerialPorts() {
 #endif
     return ports;
 }
+
+#if defined(_WIN32)
+// Windows sleeps in steps of the system timer, 15.6 ms by default: delay(1) would take 15 ms, slowing every loop
+// that polls with short delays (control packets, waiting for replies) far below what it does on macOS and Linux.
+// 1 ms, for as long as the program runs.
+static struct TimerResolution {
+    TimerResolution() { timeBeginPeriod(1); }
+    ~TimerResolution() { timeEndPeriod(1); }
+} timerResolution;
+#endif
 
 static const auto startTime = std::chrono::steady_clock::now();
 

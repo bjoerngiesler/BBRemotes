@@ -5,6 +5,11 @@
 #endif
 #if defined(BBR_HOST)
 #include <cstdio>
+#if defined(_WIN32)
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#include <windows.h>
+#endif
 #endif
 
 using namespace bb;
@@ -58,6 +63,15 @@ void bb::rmt::useNVSStorage(ParameterRegistry& registry, const char* nameSpace) 
 #endif
 
 #if defined(BBR_HOST)
+// Replaces `to` with `from` in one step. POSIX rename() does that; Windows' rename() fails if `to` exists.
+static bool replaceFile(const std::string& from, const std::string& to) {
+#if defined(_WIN32)
+    return MoveFileExA(from.c_str(), to.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+    return rename(from.c_str(), to.c_str()) == 0;
+#endif
+}
+
 void bb::rmt::useFileStorage(Protocol& protocol, const std::string& path) {
     protocol.setStorageFunctions(
         [path](void* data, size_t size) {
@@ -73,7 +87,7 @@ void bb::rmt::useFileStorage(Protocol& protocol, const std::string& path) {
             if(f == nullptr) return false;
             bool ok = fwrite(data, size, 1, f) == 1;
             ok = (fclose(f) == 0) && ok;
-            return ok && rename(tmp.c_str(), path.c_str()) == 0;
+            return ok && replaceFile(tmp, path);
         });
 }
 #endif

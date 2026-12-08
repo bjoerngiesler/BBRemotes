@@ -28,7 +28,7 @@ BLE_LDFLAGS      :=
 
 ifeq ($(PLATFORM),windows)
 EXE              := .exe
-PLATFORM_LDFLAGS := -lws2_32
+PLATFORM_LDFLAGS := -lws2_32 -lwinmm   # Winsock; timeBeginPeriod (host/arduino_host.cpp)
 # the resource compiler that goes with the compiler: windres, or x86_64-w64-mingw32-windres next to
 # x86_64-w64-mingw32-g++ / -clang++
 WINDRES          ?= $(patsubst %g++,%windres,$(patsubst %clang++,%windres,$(firstword $(CXX))))
