@@ -93,7 +93,7 @@ The orientation comes from the gamepad's motion sensors (Steam Deck; ROG Ally wh
 - **Telemetry:** the droid's type and model, its base telemetry (speed, pitch, roll, heading, battery), and its extended telemetry stream: rate off/10/25/50/100 Hz (saved), statistics (frames/s, completeness, packets/s), and every channel's live value. Droids on XBee send base telemetry only.
 - **Parameters:** the droid's parameter groups, with a widget per type (slider for bounded numbers, checkbox, text, hidden text for secrets; read-only ones greyed out). A value goes to the droid when you finish editing it; "Save on droid" makes the changes permanent.
 
-While it is open, the gamepad steers the menu and the droid gets neutral values. Without a gamepad: WASD = left stick, arrow keys = right stick, 1-4 = A/B/X/Y.
+While it is open, the gamepad steers the menu and the droid gets neutral values. Without a gamepad: WASD = left stick, arrow keys = right stick, 1-4 = A/B/X/Y. With the mouse (or a finger on a touch screen) on the drive screen: drag a stick (it springs back when let go) or a pot, click and hold a button (L1, LS, R1, RS, Start and the eight buttons at the bottom).
 
 **Safety:** if the UI stops delivering input for more than 200 ms, the transmitter sends neutral values (sticks centered, buttons released) instead of the last command.
 

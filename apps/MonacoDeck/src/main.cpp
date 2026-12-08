@@ -533,6 +533,33 @@ struct Canvas {
     void textCentered(float cx, float y, float size, ImU32 c, const char* t) { text(cx - textWidth(size, t) / 2, y, size, c, t); }
 };
 
+// Mouse and touch on the drive screen: the sticks and buttons drawn there can be dragged and pressed, like on a touch
+// screen (the pots are dragged in drawPot). Filled while the screen is drawn, merged into the next frame's input.
+struct PointerInput {
+    bool stickHeld[2] = {};                          // [left/right stick]
+    float stick[2][2] = {};                          // [left/right stick][x/y], -1..1, right / up positive
+    bool buttons[ControlInput::NUM_BUTTONS] = {};
+
+    //! Into the input from the gamepad or keyboard: a held stick replaces its axes, a held button adds to its button
+    void applyTo(ControlInput& in) const {
+        if(stickHeld[0]) { in.leftX = stick[0][0]; in.leftY = stick[0][1]; }
+        if(stickHeld[1]) { in.rightX = stick[1][0]; in.rightY = stick[1][1]; }
+        for(int b = 0; b < ControlInput::NUM_BUTTONS; b++) in.buttons[b] = in.buttons[b] || buttons[b];
+    }
+};
+
+// An invisible button over an area of the canvas: true while it is held down (mouse button or finger)
+static bool pressArea(Canvas& c, const char* id, float x, float y, float w, float h) {
+    ImGui::SetNextWindowPos(c.P(x, y));
+    ImGui::SetNextWindowSize(ImVec2(w * c.s, h * c.s));
+    ImGui::Begin(id, nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
+    ImGui::SetCursorPos(ImVec2(0, 0));
+    ImGui::InvisibleButton("press", ImVec2(w * c.s, h * c.s));
+    bool held = ImGui::IsItemActive();
+    ImGui::End();
+    return held;
+}
+
 // Text that fits: the size, shrunk if needed so the text is at most maxW wide
 static float fitSize(Canvas& c, float size, float maxW, const char* t) {
     float w = c.textWidth(size, t);
@@ -564,7 +591,8 @@ static void drawPot(Canvas& c, const char* id, float x, float y, float h, const 
 // Stick card, 320 x 366: title, the stick with a pot on each side, the two axis values
 static const float CARD_W = 320, CARD_H = 366;
 static void drawStickCard(Canvas& c, float x, float y, const char* title, const char* sub, float sx, float sy,
-                          const char* l1, const char* v1, const char* l2, const char* v2, ImU32 color, float pots[2], int side) {
+                          const char* l1, const char* v1, const char* l2, const char* v2, ImU32 color, float pots[2], int side,
+                          PointerInput& pointer) {
     c.rect(x, y, CARD_W, CARD_H, ui::PANEL, 22);
     c.frame(x, y, CARD_W, CARD_H, ui::BORDER, 22);
     float subW = c.textWidth(20, sub);
@@ -583,6 +611,15 @@ static void drawStickCard(Canvas& c, float x, float y, const char* title, const 
     c.line(cx, cy, kx, ky, (color & 0x00ffffff) | 0x8c000000, 3);
     c.circle(kx, ky, 22, color);
     c.circle(kx, ky, 9, IM_COL32(255, 255, 255, 90));
+    // dragged with the mouse or a finger: the knob follows (within the ring), and springs back when let go
+    if(pressArea(c, side == 0 ? "##stickL" : "##stickR", cx - r, cy - r, 2 * r, 2 * r)) {
+        ImVec2 m = ImGui::GetIO().MousePos;
+        float vx = ((m.x - c.origin.x) / c.s - cx) / (r - 22), vy = -((m.y - c.origin.y) / c.s - cy) / (r - 22);
+        float len = sqrtf(vx * vx + vy * vy);
+        if(len > 1) { vx /= len; vy /= len; }
+        pointer.stickHeld[side] = true;
+        pointer.stick[side][0] = vx; pointer.stick[side][1] = vy;
+    }
     const float bw = (CARD_W - 36 - 12) / 2, by = y + 250, bh = 100;
     for(int k = 0; k < 2; k++) {
         float bx = x + 18 + k * (bw + 12);
@@ -596,14 +633,17 @@ static void drawStickCard(Canvas& c, float x, float y, const char* title, const 
     drawPot(c, side == 0 ? "##potL2" : "##potR2", x + CARD_W - 14 - 40, y + 60, 150, "Pot2", pots[1], color);
 }
 
-// A small indicator for a button without a label (shoulder buttons, stick clicks, Start)
-static void drawChip(Canvas& c, float x, float y, float w, const char* key, bool on) {
+// A small indicator for a button without a label (shoulder buttons, stick clicks, Start); returns whether it is
+// held with the mouse or a finger
+static bool drawChip(Canvas& c, float x, float y, float w, const char* key, bool on) {
     c.rect(x, y, w, 64, on ? IM_COL32(42, 29, 18, 255) : ui::PANEL, 16);
     c.frame(x, y, w, 64, on ? ui::ACCENT : ui::BORDER, 16);
     c.textCentered(x + w / 2, y + 18, fitSize(c, 26, w - 16, key), IM_COL32(201, 210, 222, 255), key);
+    return pressArea(c, (std::string("##chip") + key).c_str(), x, y, w, 64);
 }
 
-static void drawActionButton(Canvas& c, float x, float y, float w, const char* key, ImU32 badgeBg, ImU32 badgeFg, const char* label, bool on) {
+// One of buttons 1-4 of a remote; returns whether it is held with the mouse or a finger
+static bool drawActionButton(Canvas& c, float x, float y, float w, const char* key, ImU32 badgeBg, ImU32 badgeFg, const char* label, bool on) {
     c.rect(x, y, w, 88, on ? IM_COL32(42, 29, 18, 255) : IM_COL32(22, 28, 37, 255), 22);
     c.frame(x, y, w, 88, on ? ui::ACCENT : ui::TRACK, 22, on ? 2.0f : 1.0f);
     c.circle(x + 34, y + 44, 24, badgeBg);
@@ -611,6 +651,7 @@ static void drawActionButton(Canvas& c, float x, float y, float w, const char* k
     c.textCentered(x + 34, y + 44 - ks * 0.6f, ks, badgeFg, key);
     float ls = fitSize(c, 30, w - 66 - 10, label);
     c.text(x + 66, y + 44 - ls * 0.6f, ls, ui::TEXT, label);
+    return pressArea(c, (std::string("##button") + key).c_str(), x, y, w, 88);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -899,6 +940,7 @@ int main(int argc, char** argv) {
     unsigned long lastFrameMs = millis();
     Orientation orientation;
     float pots[2][2] = {{0, 0}, {0, 0}};   // the on-screen sliders; they keep their values like real pots
+    PointerInput pointer;                  // the on-screen sticks and buttons, as held in the last frame
     std::string shownModel = prefs.path + (prefs.zUp ? "|z" : "|y") + std::to_string(prefs.turns);
 
     SDL_Gamepad* pad = nullptr;
@@ -948,6 +990,8 @@ int main(int argc, char** argv) {
         else io.ConfigFlags &= ~ImGuiConfigFlags_NavEnableGamepad;
         // `liveInput` is what the controls do right now; the settings window previews mappings with it.
         ControlInput liveInput = opt.demo ? demoInput((millis() - appStart) / 1000.0f) : readInput(pad);
+        pointer.applyTo(liveInput);
+        pointer = PointerInput();   // filled again while the screen is drawn
         orientation.update(pad);
         liveInput.haveIMU = orientation.active;
         liveInput.roll = orientation.roll;
@@ -1045,17 +1089,17 @@ int main(int argc, char** argv) {
         auto label = [](const std::string& l, const char* fallback) { return l.empty() ? fallback : l.c_str(); };
         // Left half = the primary (left) remote, right half = the secondary (right) one
         drawStickCard(c, 16, 108, label(prefs.stickTitle[0], "Left stick"), "Left remote", in.leftX, in.leftY,
-                      label(prefs.stickY[0], "Up/down"), v1, label(prefs.stickX[0], "Left/right"), v2, ui::ACCENT, pots[0], 0);
+                      label(prefs.stickY[0], "Up/down"), v1, label(prefs.stickX[0], "Left/right"), v2, ui::ACCENT, pots[0], 0, pointer);
         drawStickCard(c, 1280 - 16 - CARD_W, 108, label(prefs.stickTitle[1], "Right stick"), "Right remote", in.rightX, in.rightY,
-                      label(prefs.stickY[1], "Up/down"), v4, label(prefs.stickX[1], "Left/right"), v3, ui::BLUE, pots[1], 1);
+                      label(prefs.stickY[1], "Up/down"), v4, label(prefs.stickX[1], "Left/right"), v3, ui::BLUE, pots[1], 1, pointer);
         // shoulder buttons, stick clicks and Start under the cards
         {
             const float cy = 108 + CARD_H + 12, w2 = (CARD_W - 12) / 2, w3 = (CARD_W - 24) / 3, rx = 1280 - 16 - CARD_W;
-            drawChip(c, 16, cy, w2, "L1", in.buttons[ControlInput::L1]);
-            drawChip(c, 16 + w2 + 12, cy, w2, "LS", in.buttons[ControlInput::LEFT_STICK]);
-            drawChip(c, rx, cy, w3, "R1", in.buttons[ControlInput::R1]);
-            drawChip(c, rx + w3 + 12, cy, w3, "RS", in.buttons[ControlInput::RIGHT_STICK]);
-            drawChip(c, rx + 2 * (w3 + 12), cy, w3, "Start", in.buttons[ControlInput::START]);
+            pointer.buttons[ControlInput::L1] = drawChip(c, 16, cy, w2, "L1", in.buttons[ControlInput::L1]);
+            pointer.buttons[ControlInput::LEFT_STICK] = drawChip(c, 16 + w2 + 12, cy, w2, "LS", in.buttons[ControlInput::LEFT_STICK]);
+            pointer.buttons[ControlInput::R1] = drawChip(c, rx, cy, w3, "R1", in.buttons[ControlInput::R1]);
+            pointer.buttons[ControlInput::RIGHT_STICK] = drawChip(c, rx + w3 + 12, cy, w3, "RS", in.buttons[ControlInput::RIGHT_STICK]);
+            pointer.buttons[ControlInput::START] = drawChip(c, rx + 2 * (w3 + 12), cy, w3, "Start", in.buttons[ControlInput::START]);
         }
         char imuText[48];
         if(orientation.active) snprintf(imuText, sizeof imuText, "IMU %.0f %.0f %.0f", in.roll, in.pitch, in.heading);
@@ -1182,7 +1226,7 @@ int main(int argc, char** argv) {
                                          IM_COL32(111, 224, 168, 255), IM_COL32(255, 154, 138, 255), IM_COL32(140, 188, 255, 255), IM_COL32(242, 211, 107, 255)};
         for(int i = 0; i < 8; i++) {
             float x = 16 + i * 156 + (i >= 4 ? 8 : 0);
-            drawActionButton(c, x, 616, 148, keys[i], badgeBg[i], badgeFg[i], label(prefs.buttonLabel[i], names[i]), in.buttons[buttonOf[i]]);
+            pointer.buttons[buttonOf[i]] = drawActionButton(c, x, 616, 148, keys[i], badgeBg[i], badgeFg[i], label(prefs.buttonLabel[i], names[i]), in.buttons[buttonOf[i]]);
         }
         if(st.inputStale || menuNeutral) c.textCentered(640, 488, 24, ui::WARN, menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values");
 
