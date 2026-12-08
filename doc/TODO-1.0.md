@@ -101,7 +101,8 @@ doc/Protocol.md (Keys, the pairing sequence, Sat `~key` lines). BBRCrypto (SHA-2
 ESP-NOW encrypted peers (hardware-verified: paired control at 25 Hz, a node with another key is dropped,
 re-pairing persists across reboots, Deck through two SatBridges); scripts/bbr_pairing_key.py as the library's
 PlatformIO extraScript (droids need no platformio.ini change; the remotes set `custom_bbr_password = optional`);
-the remotes' link is ESP-NOW, encrypted, at the lowest TX power while the droid link is XBee; password on the
+the remotes' link was ESP-NOW (encrypted) in 1.0.0 and is XBee again since (most ESP32s have no external
+antenna; unencrypted until XBee encryption comes, -DINTERREMOTE_TYPE='E' brings ESP-NOW back); password on the
 remote (Remotes > Password..., and a prompt when a droid uses another one), passed on to the right remote.
 Host tests cover the handshake and that Python and C++ derive the same key.
 

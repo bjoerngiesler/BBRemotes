@@ -15,11 +15,13 @@ using namespace bb::rmt;
 RemoteSubsys RemoteSubsys::inst;
 
 const std::string RemoteSubsys::INTERREMOTE_PROTOCOL_NAME = "default";
-// Type of the interremote protocol ("default"): ESP-NOW, encrypted once the remotes are paired. A stored "default"
-// of another type (XBee before 1.0) is replaced at boot; a droid paired on it is kept as a setup of its own.
-// Override with -DINTERREMOTE_TYPE=\'X\' (XBee) or \'U\' (UDP) in platformio.ini.
+// Type of the interremote protocol ("default"): XBee. Pairing needs the password, the traffic isn't encrypted (XBee
+// encryption comes later). Not ESP-NOW for now: most builders' ESP32s have no external antenna, and the remotes'
+// link was unreliable without one. A stored "default" of another type (ESP-NOW in 1.0.0) is replaced at boot; a
+// droid paired on it is kept as a setup of its own.
+// Override with -DINTERREMOTE_TYPE=\'E\' (ESP-NOW, encrypted) or \'U\' (UDP) in platformio.ini.
 #if !defined(INTERREMOTE_TYPE)
-#define INTERREMOTE_TYPE 'E'
+#define INTERREMOTE_TYPE 'X'
 #endif
 // ESP-NOW TX power for the remotes' link while the droid link is XBee: the remotes are a meter apart, and less
 // 2.4 GHz energy from the remote's own Wi-Fi radio leaves the XBee more room.
@@ -233,7 +235,7 @@ bool RemoteSubsys::setPairingKey(const PairingKey& key) {
     return true;
 }
 
-// A stored "default" of another type than INTERREMOTE_TYPE (the remotes' link was XBee before 1.0): a droid
+// A stored "default" of another type than INTERREMOTE_TYPE (the remotes' link was ESP-NOW in 1.0.0): a droid
 // paired on it moves to a setup of its own (ConfigN), then "default" is erased and made anew. The remotes have to
 // be paired again.
 // A stored setup other than "default" with the interremote protocol's type: the factory has one protocol per

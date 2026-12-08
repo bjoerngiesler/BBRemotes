@@ -34,8 +34,8 @@ node's name are dropped by the radio.
 
 | Transport | Pairing | Traffic |
 |---|---|---|
-| ESP-NOW (droids, and the link between the two Monaco remotes) | password handshake | encrypted, per pair of nodes |
-| XBee | password handshake | **not encrypted** in 1.0 (see below) |
+| ESP-NOW | password handshake | encrypted, per pair of nodes |
+| XBee (droids, and the link between the two Monaco remotes) | password handshake | **not encrypted** in 1.0 (see below) |
 | UDP | password handshake | not encrypted: use your own WPA2/WPA3 network |
 | Bluetooth LE (Monaco, experimental) | password handshake | not encrypted, no bonding |
 | SatBridge serial line | done by the host | as trustworthy as the computer it is plugged into |
