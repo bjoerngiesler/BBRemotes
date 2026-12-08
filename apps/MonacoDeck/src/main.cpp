@@ -35,6 +35,7 @@
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
+#include "SystemFont.h"
 #include "imgui_impl_sdl3.h"
 #include "imgui_impl_sdlrenderer3.h"
 
@@ -716,25 +717,7 @@ static ControlInput demoInput(float t) {
     return in;
 }
 
-static ImFont* loadFont(ImGuiIO& io) {
-    static const char* candidates[] = {
-        "/System/Library/Fonts/Supplemental/Arial.ttf",                 // macOS
-        "/System/Library/Fonts/Helvetica.ttc",
-        "/usr/share/fonts/google-noto/NotoSans-Regular.ttf",             // Fedora / Bazzite
-        "/usr/share/fonts/google-noto-vf/NotoSans[wght].ttf",
-        "/usr/share/fonts/noto/NotoSans-Regular.ttf",                    // Arch / SteamOS
-        "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",           // Debian / Ubuntu
-        "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-    };
-    for(const char* path: candidates) {
-        if(FILE* f = fopen(path, "rb")) {
-            fclose(f);
-            if(ImFont* font = io.Fonts->AddFontFromFileTTF(path, 16.0f)) return font;
-        }
-    }
-    return io.Fonts->AddFontDefault();
-}
+static ImFont* loadFont(ImGuiIO& io) { return loadSystemFont(io, 16.0f); }   // SystemFont.h
 
 // ------------------------------------------------------------------------------------------------
 // Main
@@ -777,8 +760,8 @@ int main(int argc, char** argv) {
     prefs.modelsDir = prefDir + "models";
     std::error_code ec;
     std::filesystem::create_directories(prefs.modelsDir, ec);
-#ifdef __APPLE__
-    prefs.fullscreen = false;  // the default; a saved choice overrides it
+#if defined(__APPLE__) || defined(_WIN32)
+    prefs.fullscreen = false;  // the default on desktops (full screen on Linux, for the handhelds); a saved choice overrides it
 #endif
     DroidSetup legacy;
     bool haveLegacy = false;
