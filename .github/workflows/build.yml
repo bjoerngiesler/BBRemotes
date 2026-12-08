@@ -73,6 +73,10 @@ jobs:
           make -C apps/MonacoDeck check STATIC=1 CXX="c++ -arch arm64 -arch x86_64"
           make -C apps/Simulator check STATIC=1 CXX="c++ -arch arm64 -arch x86_64"
 
+      - name: Test logs (on failure)
+        if: failure()
+        run: for f in examples/MonacoHostTools/build/*.log apps/MonacoDeck/build/*.log apps/Simulator/build/*.log; do echo "=== $f"; cat "$f"; done 2>/dev/null; true
+
       - name: Package
         run: |
           d=bbremotes-macos-universal
