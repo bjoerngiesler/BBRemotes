@@ -132,12 +132,6 @@
 #if !defined(BBR_PACKED)
 #  define BBR_PACKED __attribute__((packed))
 #endif
-// GCC notes "offset of packed bit-field ... has changed in GCC 4.4" for every packed struct with uint8_t bit fields:
-// GCC before 4.4 (2008) laid them out differently. Nothing to do with today's layout (checked as above); silenced so
-// it doesn't bury real warnings. Clang doesn't have the warning.
-#if defined(__GNUC__) && !defined(__clang__)
-#  pragma GCC diagnostic ignored "-Wpacked-bitfield-compat"
-#endif
 #if defined(_MSC_VER) && !defined(__clang__)
 #  error "BBRemotes needs GCC or Clang (on Windows: MinGW-w64, or Clang with -mno-ms-bitfields). MSVC can't lay out the Monaco packets."
 #endif

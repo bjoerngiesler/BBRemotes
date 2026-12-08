@@ -5,7 +5,7 @@ HOST     := ../../host
 BUILD    := build
 CXX      ?= c++
 include $(HOST)/platform.mk
-CXXFLAGS := -std=gnu++17 -g -O1 -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 -I$(HOST)/include -I$(LIB)
+CXXFLAGS := -std=gnu++17 -g -O1 -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 -I$(HOST)/include -I$(LIB) $(PLATFORM_CXXFLAGS)
 LDFLAGS  += $(PLATFORM_LDFLAGS)
 ifneq ($(PLATFORM),windows)
 CXXFLAGS += -fsanitize=address,undefined -fno-omit-frame-pointer

@@ -27,7 +27,7 @@ LDFLAGS    += $(STATIC_LDFLAGS)
 endif
 
 # 32-bit draw list indices: the droid model alone has more vertices than 16 bits can address
-CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 '-DImDrawIdx=unsigned int' -I$(HOST)/include -I$(LIB) -I$(IMGUI) -I$(IMGUI)/backends -Isrc -I$(BUILD)/gen $(SDL_CFLAGS)
+CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 '-DImDrawIdx=unsigned int' -I$(HOST)/include -I$(LIB) -I$(IMGUI) -I$(IMGUI)/backends -Isrc -I$(BUILD)/gen $(SDL_CFLAGS) $(PLATFORM_CXXFLAGS)
 LDFLAGS  += $(SDL_LIBS) -lpthread $(PLATFORM_LDFLAGS)
 
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp

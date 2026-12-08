@@ -6,6 +6,7 @@
 # Sets:
 #   PLATFORM            macos, linux or windows
 #   EXE                 the suffix of programs: .exe on Windows
+#   PLATFORM_CXXFLAGS   compiler options for all PC builds
 #   PLATFORM_LDFLAGS    system libraries the library needs (Winsock on Windows)
 #   STATIC_LDFLAGS      with STATIC=1, the C++ runtime linked in (Linux, Windows; macOS has it anyway)
 #   BLE_SRC             the Bluetooth LE backend in host/: CoreBluetooth on macOS, BlueZ on Linux if libsystemd is
@@ -22,6 +23,11 @@ endif
 
 EXE              :=
 PLATFORM_LDFLAGS :=
+# GCC notes "offset of packed bit-field ... has changed in GCC 4.4" for every packed struct with uint8_t bit fields
+# (GCC before 4.4, from 2008, laid them out differently): hundreds of lines about nothing that concerns us -- the
+# layout is checked by BBRMPacket.h and the host tests. Only this option silences it (a pragma doesn't); Clang
+# doesn't have the note, and would warn about the unknown option.
+PLATFORM_CXXFLAGS := $(if $(shell $(CXX) --version 2>/dev/null | grep -i clang),,-Wno-packed-bitfield-compat)
 STATIC_LDFLAGS   :=
 BLE_CXXFLAGS     :=
 BLE_LDFLAGS      :=
