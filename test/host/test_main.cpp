@@ -1480,7 +1480,7 @@ int main(int argc, char** argv) {
     testParameters();
     testParameterStorage();
     std::string dir = argv[0];
-    dir = dir.find('/') == std::string::npos ? "." : dir.substr(0, dir.rfind('/'));
+    dir = dir.find_last_of("/\\") == std::string::npos ? "." : dir.substr(0, dir.find_last_of("/\\"));   // Windows: either
     testVersions(dir);
     testActions();
     testStorage(dir);

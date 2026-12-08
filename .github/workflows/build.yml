@@ -198,6 +198,9 @@ jobs:
     env:
       SDL_BRANCH: release-3.4.x
     steps:
+      # LF line ends, as on the other systems (and in MSYS2's own git): the tests compare text files
+      - run: git config --global core.autocrlf false
+        shell: pwsh
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0   # git describe: the version in the About box
