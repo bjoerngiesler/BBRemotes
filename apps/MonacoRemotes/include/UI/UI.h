@@ -72,6 +72,10 @@ public:
     void setTopTitle(const String& title);
 
     void showMessage(const String& str, unsigned int delayms=0, uint8_t color=Display::WHITE);
+    //! A message that stays on screen, in place of the main widget and the bars, until clearBanner() (a dialog or
+    //! menu still goes over it). For states that last, like the droid's E-stop being latched.
+    void setBanner(const String& str, uint8_t color);
+    void clearBanner();
     void showDialog(Widget* dialog);
     //! Flag everything on screen (bars, seqnum boxes, dialog, main widget) for a full redraw. Use after drawing
     //! something that may cover more than the main area, like a long message.
@@ -115,6 +119,9 @@ protected:
     shared_ptr<Button> testBtn_;
     shared_ptr<Menu> mainMenu_, pairDroidMenu_, pairRemoteMenu_;
     shared_ptr<MessageWidget> message_;
+    shared_ptr<MessageWidget> banner_;
+    String bannerText_;     // empty: no banner
+    uint8_t bannerColor_ = 0;
     shared_ptr<Dialog> valueDialog_;
     shared_ptr<MixCurveDialog> mixCurveDialog_;
     shared_ptr<MixDiagramWidget> mixDiagram_;

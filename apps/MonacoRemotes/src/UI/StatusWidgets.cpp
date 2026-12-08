@@ -18,6 +18,12 @@ void SignalWidget::packetReceived(uint8_t seqnum, int modulo) {
 
 int SignalWidget::bars() {
     if(!active_ || lastMs_ == 0 || millis() - lastMs_ > NOCOMM_MS) return 0;
+    if(byGap_) {   // telemetry comes every 40 ms (25 Hz); Wi-Fi delays a packet by 100 ms now and then
+        if(maxGapMS_ < 150) return 4;
+        if(maxGapMS_ < 250) return 3;
+        if(maxGapMS_ < 400) return 2;
+        return 1;
+    }
     if(loss_ < 0.05f) return 4;
     if(loss_ < 0.15f) return 3;
     if(loss_ < 0.35f) return 2;

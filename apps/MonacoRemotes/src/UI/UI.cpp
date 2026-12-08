@@ -10,6 +10,8 @@ UI UI::ui;
 UI::UI() {
     message_ = make_shared<MessageWidget>();
     message_->setTitle("?");
+    banner_ = make_shared<MessageWidget>();
+    banner_->setTitle("?");
 
     remoteVisL_ = make_shared<RemoteVisWidget>();
     remoteVisL_->setRepresentsLeftRemote(true);
@@ -790,6 +792,11 @@ void UI::populateMenus() {
 void UI::drawGUI(int part) {
     // part 0..3 draws a quarter (one per runloop cycle, so a single cycle doesn't carry the whole screen over
     // the display UART); -1 draws everything.
+    if(bannerText_.length() != 0 && dialog_ == nullptr) {   // the banner may cover the bars: nothing else is drawn
+        if(part <= 0) banner_->draw();
+        needsScreensaverRedraw_ = true;
+        return;
+    }
     if(part < 0 || part == 1) {
         if(Input::inst.faceButtonsLocked()) {
             lockedLabel_->draw();
@@ -850,7 +857,24 @@ void UI::showMessage(const String& msg, unsigned int delayms, uint8_t color) {
     setNeedsFullRedrawAll();
 }
 
+void UI::setBanner(const String& str, uint8_t color) {
+    if(str == bannerText_ && color == bannerColor_) return;
+    bannerText_ = str;
+    bannerColor_ = color;
+    banner_->setTitle(str);
+    banner_->setForegroundColor(color);
+    banner_->setFrameColor(color);
+    banner_->setNeedsFullRedraw();
+}
+
+void UI::clearBanner() {
+    if(bannerText_.length() == 0) return;
+    bannerText_ = "";
+    setNeedsFullRedrawAll();
+}
+
 void UI::setNeedsFullRedrawAll() {
+    banner_->setNeedsFullRedraw();
     topLabel_->setNeedsFullRedraw();
     battery_->setNeedsFullRedraw();
     lockedLabel_->setNeedsFullRedraw();
@@ -961,7 +985,7 @@ void UI::setSeqnumState(bb::PacketSource source, bool active) {
 void UI::setNoComm(bb::PacketSource source, bool nocomm) {
     switch(source) {
         case PACKET_SOURCE_DROID:
-            if(nocomm) droidSignal_->setNoComm();
+            if(nocomm) { droidSignal_->setNoComm(); clearBanner(); }
             droidVis_->reset();
             break;
         case PACKET_SOURCE_LEFT_REMOTE:
@@ -997,35 +1021,19 @@ void UI::updateRightSeqnum(uint8_t seqnum) {
 
 
 void UI::visualizeFromTelemetry(Protocol* proto, const NodeAddr& addr, uint8_t seqnum, const Telemetry& telem) {
-    // No loss count here: a node numbers all its packets in one sequence, not per recipient, so a droid that
-    // also talks to others shows gaps that aren't losses. Several senders: only compare within one.
-    if(addr == lastDroidAddr_) droidSignal_->packetReceived(seqnum, 8);
+    // Bars from the timing, not from sequence gaps: a node numbers all its packets in one sequence, not per
+    // recipient, so a droid that also talks to others (a second remote, Monaco Deck) shows gaps that aren't losses
+    if(proto != nullptr) droidSignal_->packetReceivedWithGap(proto->linkStats(addr).maxGapMS);
     lastDroidAddr_ = addr;
     lastDroidSeqnum_ = seqnum;
 
     droidVis_->visualizeFromTelemetry(telem);
 
-    // The droid's E-stop is latched: say so, and again every few seconds (no delay: the loop must keep running)
-    static bool wasLatched = false;
-    static unsigned long lastShown = 0;
-    if(telem.estopLatched && (!wasLatched || millis() - lastShown > 3000)) {
-        showMessage("E-STOP\nlatched", 0, Display::LIGHTRED1);
-        lastShown = millis();
-    } else if(!telem.estopLatched && wasLatched) {
-        setNeedsFullRedrawAll();
-    }
-    wasLatched = telem.estopLatched;
-
-    // Another remote drives the droid: we are ignored until we take over by holding any button (2 s)
-    static bool wasInactive = false;
-    static unsigned long lastInactiveShown = 0;
-    if(!telem.activeTransmitter && !telem.estopLatched && (!wasInactive || millis() - lastInactiveShown > 5000)) {
-        showMessage("Not active\nHold any\nbutton 2s", 0, Display::YELLOW);
-        lastInactiveShown = millis();
-    } else if(telem.activeTransmitter && wasInactive) {
-        setNeedsFullRedrawAll();
-    }
-    wasInactive = !telem.activeTransmitter;
+    // States that last stay on screen until they end (or the link drops, setNoComm): the droid's E-stop is
+    // latched; another remote drives the droid, and we are ignored until we take over by holding any button (2 s)
+    if(telem.estopLatched) setBanner("E-STOP\nlatched", Display::LIGHTRED1);
+    else if(!telem.activeTransmitter) setBanner("Not active\nHold any\nbutton 2s", Display::YELLOW);
+    else clearBanner();
 }
 
 void UI::reportMissed() {
