@@ -50,7 +50,7 @@ The app starts in full screen. F11 switches to a window, if a keyboard is attach
 
 ### SimBridge on the Mac
 
-In Terminal:
+Either download `bbremotes-macos-universal.zip` from the same release, unpack it and use `monaco_simbridge` from it (`README-macOS.txt` there says how to get past macOS's first-start check), or build it. In Terminal:
 
 ```
 git clone https://github.com/bjoerngiesler/BBRemotes.git

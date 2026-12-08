@@ -8,7 +8,7 @@ HOST     := ../../host
 BUILD    := build
 CXX      ?= c++
 CXXFLAGS := -std=gnu++17 -g -O1 -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 -I$(HOST)/include -I$(LIB)
-ifeq ($(STATIC),1)
+ifeq ($(STATIC)$(shell uname),1Linux)
 LDFLAGS  += -static-libstdc++ -static-libgcc   # release builds: run without the build machine's C++ runtime
 endif
 ifeq ($(SAN),1)

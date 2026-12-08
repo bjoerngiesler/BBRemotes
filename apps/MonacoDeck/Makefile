@@ -1,7 +1,7 @@
 # Monaco Deck -- builds on macOS and Linux (SDL3 required: brew install sdl3 / dnf install SDL3-devel).
 #   make            build MonacoDeck (on macOS also "Monaco Deck.app", the app bundle with icon and models)
 #   make app        just the app bundle (macOS)
-#   make STATIC=1   release build for Linux: SDL3 and the C++ runtime linked in
+#   make STATIC=1   release build: SDL3 linked in (on Linux also the C++ runtime)
 #   make check      headless test: transmitter -> monaco_rx over loopback, including changing a mapping and
 #                   parameters (needs ../../examples/MonacoHostTools)
 #   make clean
@@ -15,11 +15,13 @@ CXX      ?= c++
 
 SDL_CFLAGS := $(shell pkg-config --cflags sdl3 2>/dev/null || (test -d /opt/homebrew/include/SDL3 && echo -I/opt/homebrew/include) || (test -d /usr/local/include/SDL3 && echo -I/usr/local/include))
 SDL_LIBS   := $(shell pkg-config --libs sdl3 2>/dev/null || (test -d /opt/homebrew/lib && echo -L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -lSDL3) || echo -lSDL3)
-# STATIC=1 (release builds, Linux): SDL3 and the C++ runtime linked in -- the binary then only needs glibc (and
+# STATIC=1 (release builds): SDL3 linked in. On Linux also the C++ runtime -- the binary then only needs glibc (and
 # libsystemd for Bluetooth), so one build runs on Bazzite, SteamOS and other distributions.
 ifeq ($(STATIC),1)
 SDL_LIBS   := $(shell pkg-config --static --libs sdl3)
+ifneq ($(shell uname),Darwin)
 LDFLAGS    += -static-libstdc++ -static-libgcc
+endif
 endif
 
 # 32-bit draw list indices: the droid model alone has more vertices than 16 bits can address

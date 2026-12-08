@@ -1,11 +1,14 @@
 # Builds Monaco Deck, the Simulator and the Monaco host tools for Linux (x86_64: Steam Deck, ROG Ally with Bazzite, desktop
-# Linux), runs their tests, and packs everything into bbremotes-linux-x86_64.tar.gz:
+# Linux) and macOS (universal: Apple silicon and Intel), runs their tests, and packs everything into
+# bbremotes-linux-x86_64.tar.gz and bbremotes-macos-universal.zip:
 #  - on every push and pull request: downloadable from the run's page (Actions -> the run -> Artifacts),
-#  - for a version tag (v0.1, v1.0.2, ...): also attached to a GitHub Release.
+#  - for a version tag (v0.1, v1.0.2, ...): also attached to a GitHub Release, once both builds have passed.
 #
-# Built on Ubuntu 22.04 (glibc 2.35), with SDL3 and the C++ runtime linked in, so the binaries run on any newer
+# Linux: built on Ubuntu 22.04 (glibc 2.35), with SDL3 and the C++ runtime linked in, so the binaries run on any newer
 # distribution; at run time they only need glibc, libsystemd (Bluetooth LE through BlueZ) and the desktop's own
 # graphics, sound and input libraries, which SDL loads when it starts.
+# macOS: SDL3 linked in, for macOS 11 and newer; the app bundles are signed ad hoc only (no Apple Developer ID), so
+# macOS asks once before opening them (README-macOS.txt in the zip).
 name: Build
 
 on:
@@ -19,13 +22,92 @@ permissions:
   contents: write   # to attach files to a release
 
 jobs:
-  # The library's host tests (wire format golden bytes included) with another compiler and CPU: Apple Clang on arm64.
-  macos-tests:
+  # Also runs the library's host tests (wire format golden bytes included) with another compiler and CPU: Apple Clang.
+  macos:
     runs-on: macos-latest
+    env:
+      SDL_BRANCH: release-3.4.x
+      MACOSX_DEPLOYMENT_TARGET: '11.0'
+      PKG_CONFIG_PATH: ${{ github.workspace }}/../sdl3/lib/pkgconfig
     steps:
       - uses: actions/checkout@v4
+
       - name: Host tests
         run: make -C test/host check
+
+      - name: SDL3 version
+        id: sdl
+        run: echo "sha=$(git ls-remote https://github.com/libsdl-org/SDL.git refs/heads/$SDL_BRANCH | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: SDL3 from the cache
+        id: sdlcache
+        uses: actions/cache@v4
+        with:
+          path: ${{ github.workspace }}/../sdl3
+          key: sdl3-static-macos11-universal-${{ steps.sdl.outputs.sha }}
+
+      - name: SDL3 (static library, arm64 and x86_64)
+        if: steps.sdlcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SDL_BRANCH" https://github.com/libsdl-org/SDL.git ../sdl
+          cmake -S ../sdl -B ../sdl/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/../sdl3" \
+            -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build ../sdl/build --parallel
+          cmake --install ../sdl/build
+
+      # Universal binaries: both architectures in one compiler run. The Makefiles build the app bundles on macOS.
+      - name: Monaco Deck
+        run: |
+          make -C apps/MonacoDeck STATIC=1 CXX="c++ -arch arm64 -arch x86_64" -j4
+          apps/MonacoDeck/MonacoDeck --version
+
+      - name: Host tools
+        run: make -C examples/MonacoHostTools STATIC=1 CXX="c++ -arch arm64 -arch x86_64" -j4
+
+      - name: Simulator
+        run: make -C apps/Simulator STATIC=1 CXX="c++ -arch arm64 -arch x86_64" -j4
+
+      - name: Tests
+        run: |
+          make -C examples/MonacoHostTools check STATIC=1 CXX="c++ -arch arm64 -arch x86_64"
+          make -C apps/MonacoDeck check STATIC=1 CXX="c++ -arch arm64 -arch x86_64"
+          make -C apps/Simulator check STATIC=1 CXX="c++ -arch arm64 -arch x86_64"
+
+      - name: Package
+        run: |
+          d=bbremotes-macos-universal
+          mkdir -p $d
+          cp -R "apps/MonacoDeck/Monaco Deck.app" "apps/Simulator/Monaco Simulator.app" $d/
+          cp examples/MonacoHostTools/monaco_simbridge examples/MonacoHostTools/monaco_rx examples/MonacoHostTools/monaco_tx \
+             examples/MonacoHostTools/viewer.html $d/
+          cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
+          cat > $d/README-macOS.txt <<'EOF'
+          Monaco Deck and Monaco Simulator for macOS 11 or newer, Apple silicon and Intel.
+
+          The apps are not signed with an Apple Developer ID, so macOS refuses to open them the first time
+          ("Apple could not verify ..."). To open one anyway:
+            - Try to open it once and close the message.
+            - System Settings > Privacy & Security, scroll down: "Monaco Deck" was blocked -> Open Anyway.
+            (On macOS 14 and older, right-clicking the app and choosing Open also works.)
+          Or, in Terminal, in this folder, for the apps and the command line tools at once:
+            xattr -dr com.apple.quarantine .
+
+          The droid models are inside the apps. Your own models go in
+          ~/Library/Application Support/Bavarian Builders/MonacoDeck/models (see Settings > Display).
+          EOF
+          echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
+          $d/"Monaco Deck.app"/Contents/MacOS/MonacoDeck --version >> $d/VERSION.txt
+          echo "--- architectures and libraries:"
+          for b in $d/"Monaco Deck.app"/Contents/MacOS/MonacoDeck $d/"Monaco Simulator.app"/Contents/MacOS/MonacoSimulator $d/monaco_simbridge; do
+            echo "$b: $(lipo -archs "$b")"; otool -L "$b" | tail -n +2
+          done
+          codesign -v --deep $d/*.app
+          ditto -c -k --norsrc --keepParent $d $d.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bbremotes-macos-universal
+          path: bbremotes-macos-universal.zip
 
   linux:
     runs-on: ubuntu-22.04
@@ -100,8 +182,17 @@ jobs:
           name: bbremotes-linux-x86_64
           path: bbremotes-linux-x86_64.tar.gz
 
-      - name: Release (version tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+  # Version tags: both archives to the GitHub Release, in one job (two jobs could each create the release)
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, macos]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
         with:
-          files: bbremotes-linux-x86_64.tar.gz
+          merge-multiple: true
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            bbremotes-linux-x86_64.tar.gz
+            bbremotes-macos-universal.zip
