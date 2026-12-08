@@ -1205,8 +1205,11 @@ void MProtocol::discoverOnCurrentChannel(MPacket& packet, float timeout) {
 		delay(5);
 	}
 	unsigned long msSinceDiscoveryPacket = millis();
+	// By the clock, not by counting passes: step() can take a while (slow machines, a busy droid or remote),
+	// and the caller's timeout must still hold
+	unsigned long start = millis(), timeoutMs = timeout > 0 ? (unsigned long)(timeout * 1000.0f) : 0;
 
-	while(timeout > 0) {
+	while(WRAPPEDDIFF(millis(), start, ULONG_MAX) < timeoutMs) {
 		step();
 
 		if(WRAPPEDDIFF(millis(), msSinceDiscoveryPacket, ULONG_MAX) > 1000) {
@@ -1215,7 +1218,6 @@ void MProtocol::discoverOnCurrentChannel(MPacket& packet, float timeout) {
 			msSinceDiscoveryPacket = millis();
 		}
 		delay(10);
-		timeout -= .01;
 	}
 }
 

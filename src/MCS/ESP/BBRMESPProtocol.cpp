@@ -468,6 +468,8 @@ void MESPProtocol::enqueuePacket(const NodeAddr& addr, const MPacket& packet) {
 bool MESPProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)> fn, 
                                  NodeAddr& addr, MPacket& packet, 
                                  bool handleOthers, float timeout) {
+    // By the clock: handling a packet can take long (a flash write), so counting passes would wait too long
+    unsigned long start = millis(), timeoutMs = timeout > 0 ? (unsigned long)(timeout * 1000.0f) : 0;
     while(true) {
         std::deque<AddrAndPacket> queue;
         packetQueueMutex_.lock();
@@ -494,8 +496,7 @@ bool MESPProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAd
                 incomingPacket(ap.addr, ap.packet);
             }
         }
-        timeout -= .01;
-        if(timeout < 0) break;
+        if(millis() - start >= timeoutMs) break;
         delay(10);
     }
     return false;

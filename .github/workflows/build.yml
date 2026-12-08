@@ -75,7 +75,7 @@ jobs:
 
       - name: Test logs (on failure)
         if: failure()
-        run: for f in examples/MonacoHostTools/build/*.log apps/MonacoDeck/build/*.log apps/Simulator/build/*.log; do echo "=== $f"; cat "$f"; done 2>/dev/null; true
+        run: for f in examples/MonacoHostTools/build/*.log apps/MonacoDeck/build/*.log apps/Simulator/build/*.log; do if [ -f "$f" ]; then echo "=== $f"; cat "$f"; fi; done
 
       - name: Package
         run: |
