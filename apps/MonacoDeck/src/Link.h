@@ -56,6 +56,7 @@ struct LinkStatus {
     std::string transport;           // e.g. "UDP 192.168.1.5:7710" or "SatBridge /dev/cu.usbmodem2101"
     std::string error;
     bool busy = false;               // discovering or pairing
+    int pending = 0;                 // commands queued or running: 0 once everything asked for is done (headless mode)
     std::string busyText;
     std::vector<DiscoveredNode> discovered;
     bool paired = false;
@@ -186,6 +187,7 @@ private:
     void loadInputs(const bb::rmt::NodeDescription& node);
     void copyParams(const bb::rmt::NodeDescription& node);
     std::deque<Command> commands_;
+    bool running_ = false;           // a command taken from commands_ is being carried out (under mutex_)
     LinkStatus status_;
     unsigned long telemetryMs_ = 0;
     // extended telemetry (guarded by mutex_)

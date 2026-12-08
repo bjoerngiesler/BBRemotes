@@ -124,7 +124,8 @@ static int runConfigTest(Link& link) {
     auto same = [](const bb::rmt::AxisMix& a, const bb::rmt::AxisMix& b) {
         return a.axis1 == b.axis1 && a.axis2 == b.axis2 && a.mixType == b.mixType && a.interp1 == b.interp1 && a.interp2 == b.interp2;
     };
-    auto wait = [&] { delay(50); while(link.status().busy) delay(10); return link.status(); };
+    // until the link has carried out what was asked (busy alone isn't set until the link thread takes the command)
+    auto wait = [&] { while(link.status().pending > 0) delay(10); return link.status(); };
     int failures = 0;
     auto check = [&](bool ok, const std::string& what) { printf("  %s %s\n", ok ? "ok  " : "FAIL", what.c_str()); if(!ok) failures++; };
 
@@ -435,13 +436,11 @@ static int runHeadless(const AppOptions& o) {
         bool paired = false;
         for(int attempt = 0; attempt < 3 && !paired; attempt++) {
             link.requestDiscovery();
-            delay(50);
-            while(link.status().busy) delay(20);
+            while(link.status().pending > 0) delay(20);
             for(auto& n: link.status().discovered) {
                 if(n.name == o.pairWith) {
                     link.requestPairing(n);
-                    delay(50);
-                    while(link.status().busy) delay(20);
+                    while(link.status().pending > 0) delay(20);
                     paired = link.status().paired;
                     break;
                 }

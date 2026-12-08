@@ -269,6 +269,7 @@ void Link::copyParams(const NodeDescription& node) {
 LinkStatus Link::status() {
     std::lock_guard<std::mutex> l(mutex_);
     LinkStatus s = status_;
+    s.pending = int(commands_.size()) + (running_ ? 1 : 0);
     s.telemetryAgeMs = s.haveTelemetry ? millis() - telemetryMs_ : 0;
     return s;
 }
@@ -537,6 +538,7 @@ void Link::run() {
         {
             std::lock_guard<std::mutex> l(mutex_);
             if(!commands_.empty()) { cmd = commands_.front(); commands_.pop_front(); haveCmd = true; }
+            running_ = haveCmd;   // with the pop, so pending never reads 0 in between
         }
         if(haveCmd) {
             if(cmd.type == DISCOVER) {
@@ -693,6 +695,8 @@ void Link::run() {
                 modelRequested_ = false;
             }
             refreshPairedStatus();
+            std::lock_guard<std::mutex> l(mutex_);
+            running_ = false;
         }
 
         // Current input, or neutral values if the UI stopped delivering it.
