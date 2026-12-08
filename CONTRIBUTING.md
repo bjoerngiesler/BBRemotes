@@ -26,7 +26,7 @@ Details per app: [Monaco Deck](apps/MonacoDeck/README.md), [Simulator](apps/Simu
 `apps/MonacoRemotes/bbr_password.txt` if it exists (git ignores it; see `scripts/bbr_pairing_key.py`).
 
 To try things without a droid: `monaco_rx` is a receiver that behaves like a small droid; pair Monaco Deck with it
-over loopback (`monaco_deck --loopback`), see [Monaco Deck: trying it out without a droid](apps/MonacoDeck/README.md#trying-it-out-without-a-droid).
+over loopback (`MonacoDeck --loopback`), see [Monaco Deck: trying it out without a droid](apps/MonacoDeck/README.md#trying-it-out-without-a-droid).
 
 ## Tests
 
@@ -203,7 +203,7 @@ A droid shows up in three places, and you can do any of them on its own:
   `model.urdf` and a `make_model.py` that writes it and its meshes (helpers in `meshgen.py`). The joints'
   `bbr:source` bindings must match the droid's telemetry channel names; see
   [doc/Droid Models and Telemetry.md](doc/Droid%20Models%20and%20Telemetry.md). Preview it with
-  `monaco_deck --model apps/models/<name>/model.urdf`. **Simple shapes only:** the droids are other people's
+  `MonacoDeck --model apps/models/<name>/model.urdf`. **Simple shapes only:** the droids are other people's
   designs, so no CAD geometry goes into the repository (detailed models belong in your app's model folder).
 - **A simulated droid:** a plugin in `apps/Simulator/plugins/<name>` against the C interface in
   [apps/Simulator/include/BBSimPlugin.h](apps/Simulator/include/BBSimPlugin.h); start from the D-O or BB-8

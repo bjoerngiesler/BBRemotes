@@ -1,3 +1,4 @@
 build/
-monaco_deck
+MonacoDeck
+*.app/
 src/models/

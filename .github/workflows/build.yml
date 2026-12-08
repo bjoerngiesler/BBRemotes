@@ -64,7 +64,7 @@ jobs:
 
       - name: Monaco Deck
         run: PKG_CONFIG_PATH="$HOME/sdl3/lib/pkgconfig" make -C apps/MonacoDeck STATIC=1 -j4
-          apps/MonacoDeck/monaco_deck --version
+          apps/MonacoDeck/MonacoDeck --version
 
       - name: Host tools
         run: make -C examples/MonacoHostTools STATIC=1 -j4
@@ -83,16 +83,16 @@ jobs:
         run: |
           d=bbremotes-linux-x86_64
           mkdir -p $d
-          cp apps/MonacoDeck/monaco_deck apps/Simulator/bbr_simulator examples/MonacoHostTools/monaco_simbridge examples/MonacoHostTools/monaco_rx \
+          cp apps/MonacoDeck/MonacoDeck apps/Simulator/MonacoSimulator examples/MonacoHostTools/monaco_simbridge examples/MonacoHostTools/monaco_rx \
              examples/MonacoHostTools/monaco_tx examples/MonacoHostTools/viewer.html $d/
           cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
-          mkdir -p $d/models && cp -r apps/models/DO apps/models/BB8 apps/models/R2 $d/models/   # droid models (URDF), found next to the programs
+          mkdir -p $d/models && for m in apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py   # droid models (URDF), found next to the programs
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
-          $d/monaco_deck --version >> $d/VERSION.txt
+          $d/MonacoDeck --version >> $d/VERSION.txt
           echo "--- what the binaries need at run time:"
-          for b in $d/monaco_deck $d/bbr_simulator $d/monaco_simbridge; do echo "$b:"; ldd $b; done
+          for b in $d/MonacoDeck $d/MonacoSimulator $d/monaco_simbridge; do echo "$b:"; ldd $b; done
           echo "--- newest glibc symbol used:"
-          objdump -T $d/monaco_deck | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
+          objdump -T $d/MonacoDeck | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
           tar czf $d.tar.gz $d
 
       - uses: actions/upload-artifact@v4

@@ -120,7 +120,7 @@ Build and run: [`apps/MonacoDeck`](apps/MonacoDeck).
 ## Simulator
 
 <p align="center">
-  <img src="doc/images/simulator.png" alt="BBRemotes Simulator: a simulated D-O on the obstacle course" width="90%">
+  <img src="doc/images/simulator.png" alt="Monaco Simulator: a simulated D-O on the obstacle course" width="90%">
 </p>
 
 A simulated twin of your real droid: a Monaco receiver with the droid's inputs, mixes, parameters and telemetry. Behind it run a 1 ms physics simulation and a replica of the droid's firmware control loop. Drive it from the remotes or the Deck, try mixes and controller gains without risking hardware, or run the obstacle course: slalom, ramps and a seesaw. Droids currently supported by the simulator are D-O and BB-8, and more are coming.

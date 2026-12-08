@@ -12,19 +12,19 @@ The models folder is `~/Library/Application Support/Bavarian Builders/MonacoDeck
 
 ## Build
 
-- **macOS:** `brew install sdl3`, then `make`.
+- **macOS:** `brew install sdl3`, then `make`. Besides the program `MonacoDeck` this makes **Monaco Deck.app**, an app bundle with the Bavarian Builders logo as its icon and the droid models inside: double-click it, or drag it into Applications. (Signed ad hoc: it runs on the Mac it was built on; other Macs would need it signed with a Developer ID.)
 - **Linux (Fedora):** `sudo dnf install SDL3-devel systemd-devel gcc-c++ make`, then `make`. Other distributions: the SDL3 development package, libsystemd's (for Bluetooth LE through BlueZ; without it the app builds without BLE) and a C++17 compiler.
 - **Bazzite (ROG Ally, Steam Deck):** see below.
 
-`make check` runs a headless end-to-end test against `examples/MonacoHostTools/monaco_rx` over loopback.
+`make check` runs headless end-to-end tests against `examples/MonacoHostTools/monaco_rx` over loopback: pairing, mappings and parameters, and the droid's model with a stored pairing when the droid comes up after the Deck.
 
 ## Run
 
 ```
-./monaco_deck                       # as chosen in the settings (default: UDP on the LAN)
-./monaco_deck --loopback            # UDP on this computer only, e.g. with monaco_rx for testing
-./monaco_deck --sat /dev/cu.usbmodem2101   # ESP-NOW droids through a SatBridge (also in the settings)
-./monaco_deck --windowed            # in a window (default: full screen, except on macOS)
+./MonacoDeck                       # as chosen in the settings (default: UDP on the LAN)
+./MonacoDeck --loopback            # UDP on this computer only, e.g. with monaco_rx for testing
+./MonacoDeck --sat /dev/cu.usbmodem2101   # ESP-NOW droids through a SatBridge (also in the settings)
+./MonacoDeck --windowed            # in a window (default: full screen, except on macOS)
 ```
 
 **Network or SatBridge:** over the network (UDP), the droid must be on the same Wi-Fi as the handheld. A **SatBridge** -- a small ESP32 board (e.g. Seeed XIAO ESP32-S3/C3) running `apps/SatBridge`, plugged into the handheld's USB -- brings ESP-NOW to it instead: the range of the Monaco remotes, no network needed, and it reaches every ESP-NOW droid. A Monaco remote can be the bridge too (with a Monaco Remotes firmware that has bridge mode): pick its protocol and channel, and the app switches it into bridge mode (`rss satbridge <radio> [<channel>]`) when it connects. **Bluetooth** (Monaco over BLE, or `--ble`): no network and no extra hardware, but shorter range than ESP-NOW.
@@ -44,7 +44,7 @@ sudo dnf install -y SDL3-devel systemd-devel gcc-c++ make git python3
 git clone https://github.com/bjoerngiesler/BBRemotes.git ~/BBRemotes
 cd ~/BBRemotes/apps/MonacoDeck
 make && make check
-./monaco_deck                    # try it in Desktop Mode first
+./MonacoDeck                    # try it in Desktop Mode first
 ```
 
 Copy model files (e.g. `D-O.obj` and `D-O.mtl`) into `~/.local/share/Bavarian Builders/MonacoDeck/models/`.
@@ -53,7 +53,7 @@ For Game Mode, make a start script, e.g. `~/bbr-transmitter.sh`, and make it exe
 
 ```
 #!/bin/sh
-exec distrobox enter bbr -- "$HOME/BBRemotes/apps/MonacoDeck/monaco_deck"
+exec distrobox enter bbr -- "$HOME/BBRemotes/apps/MonacoDeck/MonacoDeck"
 ```
 
 Then in Steam (Desktop Mode): Games > Add a Non-Steam Game > Browse > the script. In Game Mode, set its controller layout to plain "Gamepad" so Steam Input doesn't turn a stick into a mouse. If "Search for droids" finds nothing on the LAN, check the firewall (`sudo firewall-cmd --list-all`): the transmitter uses UDP port 7701 (multicast group 239.255.66.82) and ports from 7711 up.
@@ -101,7 +101,7 @@ While it is open, the gamepad steers the menu and the droid gets neutral values.
 ```
 cd ../../examples/MonacoHostTools && make
 ./monaco_rx MyDroid                            # terminal 1: a receiver on this computer
-../../apps/MonacoDeck/monaco_deck --loopback   # terminal 2: View/C -> Droids -> search -> pair MyDroid
+../../apps/MonacoDeck/MonacoDeck --loopback   # terminal 2: View/C -> Droids -> search -> pair MyDroid
 ```
 
 Or watch it in the remote viewer: `./monaco_simbridge --loopback`, open `viewer.html`, and pair the transmitter (`--loopback`) with "SimBridge" -- it shows up as the left remote.

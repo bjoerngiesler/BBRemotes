@@ -39,11 +39,11 @@ For each test, please note: did it work, the packet rate the viewer shows (it sh
    - a released version from https://github.com/bjoerngiesler/BBRemotes/releases;
    - or the newest build: https://github.com/bjoerngiesler/BBRemotes/actions, click the newest "Build" run, then "bbremotes-linux-x86_64" under Artifacts. This needs a GitHub login and comes as a zip around the tar.gz.
 3. Extract it: in the file manager, right-click it and choose "Extract".
-4. Start `monaco_deck` from the extracted folder by double-clicking it.
-   - To see what it prints, open a terminal (Konsole) in the folder and run `./monaco_deck --windowed`.
-   - If it doesn't start, make it executable first: `chmod +x monaco_deck`.
+4. Start `MonacoDeck` from the extracted folder by double-clicking it.
+   - To see what it prints, open a terminal (Konsole) in the folder and run `./MonacoDeck --windowed`.
+   - If it doesn't start, make it executable first: `chmod +x MonacoDeck`.
 5. For Game Mode:
-   - In Steam, choose Games > Add a Non-Steam Game > Browse and select `monaco_deck`.
+   - In Steam, choose Games > Add a Non-Steam Game > Browse and select `MonacoDeck`.
    - Then set its controller layout to plain **"Gamepad"**, so Steam Input doesn't turn a stick into a mouse.
 
 The app starts in full screen. F11 switches to a window, if a keyboard is attached. `VERSION.txt` in the folder says which build you have.
@@ -157,7 +157,7 @@ Monaco Deck talks to these droids directly over the handheld's Bluetooth, in the
 4. Drive gently. If forward/back or left/right are swapped, note which. R2-Q5 lowers its third leg first when you start driving (about 1.5 s) and raises it after 3 s standing still; it has no animations yet (its animation command is a different one). On both R2s the D-pad down switches between two and three legs (it stays on three legs until you press again). The rest of the D-pad switches lights: right the next colour (R2 front and back lights, BB-8 body, BB-9E), left the R2 logic displays on/off, up the R2 holoprojector or BB-8's back light on/off.
 5. Sphero droids report their battery on connecting. If it is low or critical, or the droid goes to sleep, the Deck says so: charge it. A BB-8 with a critical battery goes to sleep two seconds after connecting and ignores everything.
 
-From a terminal, to see the log: `./monaco_deck --droiddepot` (or `--sphero`). The pairing is kept; next time the Deck reconnects by itself when the droid is on.
+From a terminal, to see the log: `./MonacoDeck --droiddepot` (or `--sphero`). The pairing is kept; next time the Deck reconnects by itself when the droid is on.
 
 ## Serial port permission
 
@@ -186,6 +186,6 @@ For tests 3, 4 and 6: the USB serial port of a remote or bridge belongs to a gro
 
 - For each test: worked or not, the packet rate, how driving felt, anything odd;
 - the Terminal output of `monaco_simbridge`;
-- Monaco Deck's output: start it with `./monaco_deck --windowed > transmitter.log 2>&1` and send `transmitter.log`;
+- Monaco Deck's output: start it with `./MonacoDeck --windowed > transmitter.log 2>&1` and send `transmitter.log`;
 - `VERSION.txt` from Monaco Deck's folder;
 - a description of what you did and what happened.

@@ -5,8 +5,10 @@
   (Link) that sends at 25 Hz. Transports: UDP (droid or SimBridge on Wi-Fi) or a SatBridge on a serial port
   (ESP-NOW droids).
 
-    monaco_deck [--sat <serial device> [--sat-bridge <radio> [--sat-channel <n>]] | --ble | --droiddepot | --sphero] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
-    monaco_deck --headless [--pair <droid name>] [--seconds <n>] [--script <file>] [transport options]   (tests, no window)
+    MonacoDeck [--sat <serial device> [--sat-bridge <radio> [--sat-channel <n>]] | --ble | --droiddepot | --sphero] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
+    MonacoDeck --headless [--pair <droid name>] [--seconds <n>] [--script <file>] [transport options]   (tests, no window)
+    --state <file> (headless): keep the pairing in this file; --expect-model <name> (headless): exit 4 unless the droid
+    tells this model before --seconds are up (tests the model query, e.g. with a droid that comes up after the Deck).
     --script (also in window mode, instead of the gamepad, from pairing on): instead of the demo signal, timed inputs from a file (for tests on real droids: everything neutral
     unless the script sets it), and a log of base telemetry and all channels; see runScript().
     Window mode also takes --pair <droid> (pair at start), --demo (test signal instead of the gamepad),
@@ -28,6 +30,7 @@
 #include "ModelAnimator.h"
 #include "ModelFiles.h"
 #include "SettingsUI.h"
+#include "AppIcon.h"
 #include "About.h"
 
 #include <SDL3/SDL.h>
@@ -63,6 +66,7 @@ struct AppOptions {
     bool about = false;       // --about: open the info popup at start (screenshots)
     std::string script;       // headless: timed inputs from this file instead of the demo signal
     bool configTest = false;  // headless: change a mapping and parameters on the paired droid, check, restore
+    std::string expectModel;  // headless: fail unless the droid's model (the model query's answer) is this, in time
     std::string screenshot;
     float screenshotAfter = 5;
     std::string model;        // model file to show (overrides the saved choice)
@@ -100,6 +104,8 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--camera" && next(v)) { o.camAzimuth = atof(v.c_str()); if(v.find(',') != std::string::npos) o.camElevation = atof(v.c_str() + v.find(',') + 1); }
         else if(a == "--channel" && next(v) && v.find('=') != std::string::npos) o.channels[v.substr(0, v.find('='))] = atof(v.c_str() + v.find('=') + 1);
         else if(a == "--config-test") o.configTest = true;
+        else if(a == "--state" && next(v)) o.link.stateFile = v;        // headless: pairing kept in this file
+        else if(a == "--expect-model" && next(v)) o.expectModel = v;
         else if(a == "--script" && next(v)) o.script = v;
         else if(a == "--about") o.about = true;
         else if(a == "--version") { printf("Monaco Deck %s\n", about::version()); exit(0); }
@@ -459,7 +465,16 @@ static int runHeadless(const AppOptions& o) {
     }
 
     unsigned long sendStart = millis(), lastPrint = 0;
+    bool modelSeen = false;
     while(o.seconds <= 0 || millis() - sendStart < o.seconds * 1000) {
+        if(!o.expectModel.empty() && !modelSeen) {   // --expect-model: done once the droid has told it
+            LinkStatus s = link.status();
+            if(s.modelKnown && s.modelName == o.expectModel) {
+                modelSeen = true;
+                printf("model %s after %.1f s\n", s.modelName.c_str(), (millis() - sendStart) / 1000.0f);
+                break;
+            }
+        }
         float t = (millis() - sendStart) / 1000.0f;
         ControlInput in = demoInput(t);
         in.rightX = in.rightY = in.triggerL = 0;
@@ -470,6 +485,12 @@ static int runHeadless(const AppOptions& o) {
             if(s.haveTelemetry) printf("telemetry: speed %.2f heading %.0f\n", s.telemetry.speed, s.telemetry.imuHeading);
         }
         delay(10);
+    }
+    if(!o.expectModel.empty() && !modelSeen) {
+        LinkStatus s = link.status();
+        printf("model %s expected, got %s\n", o.expectModel.c_str(), !s.modelKnown ? "none (the droid didn't answer)" : s.modelName.c_str());
+        link.stop();
+        return 4;
     }
     link.stop();
     return 0;
@@ -781,6 +802,7 @@ int main(int argc, char** argv) {
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (prefs.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
     SDL_Window* window = SDL_CreateWindow("Monaco Deck", 1280, 720, flags);
     if(window == nullptr) { fprintf(stderr, "SDL_CreateWindow: %s\n", SDL_GetError()); return 1; }
+    appicon::setWindowIcon(window);
     SDL_SetWindowFullscreenMode(window, nullptr);   // nullptr = desktop mode, no video mode switch
     SDL_SetWindowFullscreen(window, prefs.fullscreen);
     bool windowFullscreen = prefs.fullscreen;

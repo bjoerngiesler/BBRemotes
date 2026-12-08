@@ -13,7 +13,7 @@ Conventions: ROS REP-103 (x forward, y left, z up, radians, metres). Every model
 | **R2** | simple R2-D2, 2-leg and 3-leg stance | `leg_tilt` (outer legs on their ankles), `body_tilt` (at the shoulders, relative to the legs), `center_leg` (prismatic, along the body), `center_foot` (mimics half the body tilt: stays flat), `dome` (`dome.heading`). The stance: `legs.mode` (0 = 2-leg: all upright; 1 = 3-leg: legs 18 degrees forward, body 36 degrees to them = 18 degrees back, centre leg down on the floor in front), or `legs.leg_tilt` / `legs.body_tilt` / `legs.center_ext` directly |
 | **MSE6** | generic MSE-6 mouse droid (BBDroids `MouseDroid`), about 30 cm long | `wheel_fl`, `wheel_fr`, `wheel_rl`, `wheel_rr` (speed / wheel radius, integrated), `steer_l`, `steer_r` (front wheels: `drive.steer`, rad, + = left; straight without it). The long, low shape is framed by its length on Monaco Deck's stage |
 
-To see a model without its droid: Settings, Display, or `monaco_deck --model <folder>/model.urdf`; `--channel legs.mode=1` sets a telemetry value for the preview (here: R2-D2 in 3-leg stance).
+To see a model without its droid: Settings, Display, or `MonacoDeck --model <folder>/model.urdf`; `--channel legs.mode=1` sets a telemetry value for the preview (here: R2-D2 in 3-leg stance).
 
 **D-O's meshes** (one per part and colour, each in its link's frame -- `DO/do_urdf.py` writes the URDF for both the mock and `make_from_cad.py`, so their files are interchangeable):
 
