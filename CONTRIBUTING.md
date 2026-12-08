@@ -9,8 +9,15 @@ submit in a pull request is licensed under the same terms).
 
 ## Building
 
-The library ([`src/`](src/)) builds three ways: as a PlatformIO / Arduino library for the boards, and on macOS and Linux
-through the Arduino compatibility layer in [`host/`](host/) (`-DBBR_HOST=1`), which the apps, tools and tests use.
+The library ([`src/`](src/)) builds two ways: as a PlatformIO / Arduino library for the boards, and on macOS, Linux and
+Windows through the Arduino compatibility layer in [`host/`](host/) (`-DBBR_HOST=1`), which the apps, tools and tests
+use. What differs between the three PC systems is in [`host/platform.mk`](host/platform.mk) and, for sockets,
+[`host/include/HostNet.h`](host/include/HostNet.h).
+
+On Windows, build in an [MSYS2](https://www.msys2.org) UCRT64 shell
+(`pacman -S make git vim mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-pkgconf`), with the
+same `make` commands as below. MSVC can't build the library: it can't lay out the packets the way the protocol needs. A MinGW
+cross-compiler works too: `make CXX=x86_64-w64-mingw32-g++`.
 
 | What | How | Needs |
 |---|---|---|

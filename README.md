@@ -99,8 +99,8 @@ A full Monaco transmitter for handheld gaming PCs and desktops. It treats the ha
 left half acts as the left remote and the right half as the right one, gyro included. The droid can't tell the
 difference.
 
-- Runs on **Steam Deck and ROG Ally** (Bazzite, Game Mode), Linux and macOS. One executable, built with SDL3 and
-  Dear ImGui.
+- Runs on **Steam Deck and ROG Ally** (Bazzite, SteamOS, Game Mode), Linux, macOS and Windows. One executable, built
+  with SDL3 and Dear ImGui.
 - Reaches droids over **Wi-Fi, Bluetooth LE, or a satellite transceiver** on USB (a SatBridge board or a Monaco
   remote: ESP-NOW, XBee, ...). It also drives **Droid Depot** and **Sphero** droids (R2-D2, R2-Q5, BB-8, BB-9E) directly.
 - Keeps a **setup per droid**, like the remotes: pick a droid from the list and drive.
@@ -165,8 +165,8 @@ See [`apps/Simulator`](apps/Simulator).
 
 **Platforms**
 - **ESP32** (Arduino core 3, NimBLE), Arduino **SAMD** and **mbed Nano** boards
-- **macOS and Linux**
-- **Windows** coming soon (built with MinGW-w64 or Clang; MSVC can't lay out the packets)
+- **macOS, Linux and Windows** (Windows: built with MinGW-w64, as MSVC can't lay out the packets; no Bluetooth LE
+  there yet)
 
 **Tools**
 - [`examples/MonacoHostTools`](examples/MonacoHostTools): command-line receiver, transmitter and a bridge to
@@ -236,7 +236,7 @@ afford more.
 | Path | What |
 |---|---|
 | [`src`](src) | The library (PlatformIO / Arduino: [`LibBBRemotes.h`](src/LibBBRemotes.h)) |
-| [`host`](host) | Arduino compatibility layer and BLE backends for macOS and Linux |
+| [`host`](host) | Arduino compatibility layer for macOS, Linux and Windows, and the BLE backends for macOS and Linux |
 | [`apps/MonacoRemotes`](apps/MonacoRemotes) | Firmware of the Monaco remotes |
 | [`apps/MonacoDeck`](apps/MonacoDeck) | Monaco Deck, the handheld and PC transmitter |
 | [`apps/Simulator`](apps/Simulator) | Simulated droids (D-O, BB-8) as plugins, and a batch runner for tuning |

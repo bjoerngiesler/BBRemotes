@@ -34,16 +34,11 @@
 #include "Transport.h"
 #include "../SimBridge/src/SimBridgeCore.h"
 
-#include <sys/socket.h>
+#include <HostNet.h>
 #include <chrono>
+#include <thread>
 #include <deque>
 #include <algorithm>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <arpa/inet.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <errno.h>
 #include <vector>
 #include <string>
 
@@ -112,28 +107,33 @@ static int listenFd = -1;
 static std::vector<WSClient> clients;
 
 static bool wsListen(uint16_t port) {
-    listenFd = socket(AF_INET, SOCK_STREAM, 0);
-    int one = 1;
-    setsockopt(listenFd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    listenFd = hostnet::socket(AF_INET, SOCK_STREAM, 0);
+    if(listenFd < 0) { Serial.printf("Could not create a socket: %s\n", hostnet::lastError()); return false; }
+#if !defined(_WIN32)
+    hostnet::setIntOption(listenFd, SOL_SOCKET, SO_REUSEADDR, 1);   // on Windows this would let a second copy steal the port
+#endif
     sockaddr_in a = {};
     a.sin_family = AF_INET;
     a.sin_addr.s_addr = htonl(INADDR_LOOPBACK); // only this computer
     a.sin_port = htons(port);
     if(bind(listenFd, (sockaddr*)&a, sizeof(a)) != 0 || listen(listenFd, 4) != 0) {
-        Serial.printf("Could not listen on port %u: %s\n", port, strerror(errno));
+        Serial.printf("Could not listen on port %u: %s\n", port, hostnet::lastError());
         return false;
     }
-    fcntl(listenFd, F_SETFL, O_NONBLOCK);
+    hostnet::setNonBlocking(listenFd);
     return true;
 }
 
 static void wsSendRaw(WSClient& c, const std::string& data) {
     size_t off = 0;
     while(off < data.size()) {
-        ssize_t n = send(c.fd, data.data() + off, data.size() - off, 0);
+        int n = (int)send(c.fd, data.data() + off, int(data.size() - off), 0);
         if(n <= 0) {
-            if(n < 0 && errno == EAGAIN) { usleep(200); continue; } // tiny messages; the socket buffer is rarely full
-            c.open = false; close(c.fd); c.fd = -1; return;
+            if(n < 0 && hostnet::wouldBlock()) {   // tiny messages; the socket buffer is rarely full
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+                continue;
+            }
+            c.open = false; hostnet::close(c.fd); c.fd = -1; return;
         }
         off += n;
     }
@@ -282,23 +282,22 @@ static bool wsParse(WSClient& c) {
 
 static void wsStep() {
     int fd;
-    while((fd = accept(listenFd, nullptr, nullptr)) >= 0) {
-        fcntl(fd, F_SETFL, O_NONBLOCK);
-        int one = 1;
-        setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)); // control data: latency over throughput
+    while((fd = hostnet::accept(listenFd)) >= 0) {
+        hostnet::setNonBlocking(fd);
+        hostnet::setIntOption(fd, IPPROTO_TCP, TCP_NODELAY, 1); // control data: latency over throughput
         clients.push_back({fd});
     }
     for(auto& c: clients) {
         char buf[2048];
-        ssize_t n;
+        int n = -1;
         bool alive = true;
-        while(alive && (n = recv(c.fd, buf, sizeof(buf), 0)) != 0) {
-            if(n < 0) { if(errno != EAGAIN && errno != EWOULDBLOCK) alive = false; break; }
+        while(alive && (n = (int)recv(c.fd, buf, sizeof(buf), 0)) != 0) {
+            if(n < 0) { if(!hostnet::wouldBlock()) alive = false; break; }
             c.in.append(buf, n);
         }
         if(n == 0) alive = false;
         if(alive) alive = wsParse(c);
-        if(!alive && c.fd >= 0) { close(c.fd); c.fd = -1; Serial.printf("Simulation disconnected\n"); }
+        if(!alive && c.fd >= 0) { hostnet::close(c.fd); c.fd = -1; Serial.printf("Simulation disconnected\n"); }
     }
     std::vector<WSClient> keep;
     for(auto& c: clients) if(c.fd >= 0) keep.push_back(c);

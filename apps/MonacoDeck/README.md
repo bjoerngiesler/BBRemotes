@@ -6,7 +6,7 @@ Drive Monaco droids from a PC or a handheld (ROG Ally, Steam Deck) with a gamepa
 
 **Droid view:** the center shows a 3D model of the droid, loaded from an OBJ (with its .mtl colours) or STL file. Pick it in the settings, tab "Display": from the models folder (listed there, gamepad-friendly) or with "Choose a file...". The choice is saved. Models are scaled to droid size and centred; "Z up" and "Turn 90 degrees" fix the orientation (the front should face the viewer's right at the start). Models from files are unarticulated for now -- they turn as a whole with the steering. Articulated models need the simulation's joint data (head pivot etc.), which will come with the simulation engine. Drag to orbit the camera, double-click to reset. A small software renderer ([`src/DroidView.cpp`](src/DroidView.cpp)) draws it through ImGui -- no extra GPU API; up to 400,000 triangles.
 
-The models folder is `~/Library/Application Support/Bavarian Builders/MonacoDeck/models` on macOS and `~/.local/share/Bavarian Builders/MonacoDeck/models` on Linux.
+The models folder is `~/Library/Application Support/Bavarian Builders/MonacoDeck/models` on macOS, `~/.local/share/Bavarian Builders/MonacoDeck/models` on Linux and `%APPDATA%\Bavarian Builders\MonacoDeck\models` on Windows.
 
 **Droid models:** URDF folders (see [`apps/models`](../models/)): the app shows the model the droid names (D-O without a droid), from your models folder first, then the ones that come with the app (D-O, BB-8, R2-D2 -- simple shapes). Settings, Display lists them all; choose one there for the droid in use (kept with its setup, so each droid shows its own; "Automatic" is the droid's announced model, with a generic one for its droid type as fallback), or a single OBJ or STL file (it turns as a whole). CAD models of the droids are not part of this repository; see [`apps/models/README.md`](../models/README.md) for building your own. `python3 tools/export_obj.py <path>/DODroid/sim/do-model.js "<models folder>/D-O.obj"` converts the browser simulation's D-O into a single OBJ file.
 
@@ -14,6 +14,7 @@ The models folder is `~/Library/Application Support/Bavarian Builders/MonacoDeck
 
 - **macOS:** `brew install sdl3`, then `make`. Besides the program `MonacoDeck` this makes **Monaco Deck.app**, an app bundle with the Bavarian Builders logo as its icon and the droid models inside: double-click it, or drag it into Applications. (Signed ad hoc: it runs on the Mac it was built on; other Macs would need it signed with a Developer ID.)
 - **Linux (Fedora):** `sudo dnf install SDL3-devel systemd-devel gcc-c++ make`, then `make`. Other distributions: the SDL3 development package, libsystemd's (for Bluetooth LE through BlueZ; without it the app builds without BLE) and a C++17 compiler.
+- **Windows:** in an [MSYS2](https://www.msys2.org) UCRT64 shell, `pacman -S make git vim mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-pkgconf`, then `make`: `MonacoDeck.exe`, with the logo as its icon. No Bluetooth LE on Windows yet; Wi-Fi and a satellite transceiver on a COM port work.
 - **Bazzite (ROG Ally, Steam Deck):** see below.
 
 `make check` runs headless end-to-end tests against `examples/MonacoHostTools/monaco_rx` over loopback: pairing, mappings and parameters, and the droid's model with a stored pairing when the droid comes up after the Deck.

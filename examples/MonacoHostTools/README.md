@@ -1,6 +1,6 @@
 # MonacoHostTools: Monaco on a PC
 
-Small programs that run BBRemotes on macOS or Linux, without Arduino. They use the real protocol code (discovery, pairing, control, telemetry, mixes, parameters), so they are useful for trying out protocol changes, for testing remotes without a droid, and for driving simulations.
+Small programs that run BBRemotes on macOS, Linux or Windows, without Arduino. They use the real protocol code (discovery, pairing, control, telemetry, mixes, parameters), so they are useful for trying out protocol changes, for testing remotes without a droid, and for driving simulations.
 
 - `monaco_rx`: a receiver that behaves like a small droid. It has the inputs `turn` and `vel` (default mixes from axes 0 and 1), accepts pairing, prints what it receives, and sends telemetry back at 10 Hz. Example parameters of every type for configurators (see the comment at the top of [`monaco_rx.cpp`](monaco_rx.cpp)).
 - `monaco_tx`: a transmitter. It discovers receivers, pairs with one, sends a sine on axis 1 and a cosine on axis 0 at 25 Hz, and prints the telemetry it gets back.

@@ -2,7 +2,6 @@
 #include "MCS/BBRMTransmitter.h"
 #include <cerrno>
 #include <cstring>
-#include <glob.h>
 #include <algorithm>
 
 using namespace bb::rmt;
@@ -195,23 +194,7 @@ void Link::stepTelemetryStream() {
 }
 
 std::vector<std::string> Link::serialPorts() {
-    std::vector<std::string> ports;
-    auto add = [&ports](const char* pattern) {
-        glob_t g;
-        if(glob(pattern, 0, nullptr, &g) == 0) for(size_t i = 0; i < g.gl_pathc; i++) ports.push_back(g.gl_pathv[i]);
-        globfree(&g);
-    };
-#if defined(__APPLE__)
-    add("/dev/cu.usbmodem*");
-    add("/dev/cu.usbserial*");
-    add("/dev/cu.wchusbserial*");
-    add("/dev/cu.SLAB_USBtoUART*");
-#else
-    add("/dev/serial/by-id/*");      // stable, readable names (e.g. ...Espressif_USB_JTAG_serial_debug_unit...)
-    if(ports.empty()) { add("/dev/ttyACM*"); add("/dev/ttyUSB*"); }
-#endif
-    std::sort(ports.begin(), ports.end());
-    return ports;
+    return hostSerialPorts();
 }
 
 const char* Link::axisName(int axis) { return axis >= 0 && axis < NUM_AXES ? defaultAxisName(AxisID(axis)) : ""; }

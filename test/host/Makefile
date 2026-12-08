@@ -1,12 +1,16 @@
-# Host unit tests for the BBRemotes core (macOS, Linux). No radio, no sockets: see test_main.cpp.
-#   make check      build and run the tests (with AddressSanitizer and UBSan)
+# Host unit tests for the BBRemotes core (macOS, Linux, Windows). No radio, no sockets: see test_main.cpp.
+#   make check      build and run the tests (with AddressSanitizer and UBSan; not on Windows, where MinGW has neither)
 LIB      := ../../src
 HOST     := ../../host
 BUILD    := build
 CXX      ?= c++
-CXXFLAGS := -std=gnu++17 -g -O1 -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 -I$(HOST)/include -I$(LIB) \
-            -fsanitize=address,undefined -fno-omit-frame-pointer
+include $(HOST)/platform.mk
+CXXFLAGS := -std=gnu++17 -g -O1 -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 -I$(HOST)/include -I$(LIB)
+LDFLAGS  += $(PLATFORM_LDFLAGS)
+ifneq ($(PLATFORM),windows)
+CXXFLAGS += -fsanitize=address,undefined -fno-omit-frame-pointer
 LDFLAGS  += -fsanitize=address,undefined
+endif
 
 # The whole library, with the BLE backend that does nothing
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp $(HOST)/ble_none.cpp

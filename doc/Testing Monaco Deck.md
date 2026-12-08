@@ -50,7 +50,7 @@ The app starts in full screen. F11 switches to a window, if a keyboard is attach
 
 ### SimBridge on the Mac
 
-Either download `bbremotes-macos-universal.zip` from the same release, unpack it and use `monaco_simbridge` from it (`README-macOS.txt` there says how to get past macOS's first-start check), or build it. In Terminal:
+Either download `bbremotes-macos-universal.zip` from the same release, unpack it and use `monaco_simbridge` from it (`README-macOS.txt` there says how to get past macOS's first-start check), or build it. (On a Windows PC: `monaco_simbridge.exe` from `bbremotes-windows-x86_64.zip`, in a Command Prompt in that folder; Wi-Fi only, as Bluetooth LE isn't there on Windows yet.) In Terminal:
 
 ```
 git clone https://github.com/bjoerngiesler/BBRemotes.git

@@ -1,4 +1,4 @@
-// Minimal Arduino API for building BBRemotes on a PC (macOS, Linux). Real time: millis() and delay()
+// Minimal Arduino API for building BBRemotes on a PC (macOS, Linux, Windows). Real time: millis() and delay()
 // use the system clock. Serial prints to stdout; Serial1 (XBee, Sat) is a dummy that never receives.
 // Only what the library itself needs -- not a general Arduino emulation.
 #pragma once
@@ -11,6 +11,7 @@
 #include <string>
 #include <functional>
 #include <deque>
+#include <vector>
 #include <mutex>
 
 #if !defined(BBR_HOST)
@@ -60,7 +61,7 @@ struct HardwareSerial: public Print {
     void end();
     void flush() { fflush(stdout); }
     void connect(HardwareSerial* peer) { peer_ = peer; peer->peer_ = this; }
-    //! Host only: use a real serial device, e.g. "/dev/cu.usbmodem1101". Returns false if it can't be opened.
+    //! Host only: use a real serial device, e.g. "/dev/cu.usbmodem1101" or "COM5". Returns false if it can't be opened.
     bool openDevice(const char* path, unsigned long baud = 115200);
     int available() {
         if(fd_ >= 0) return deviceAvailable();
@@ -89,12 +90,16 @@ private:
     std::deque<uint8_t> rx_;
     std::mutex m_;
     HardwareSerial* peer_ = nullptr;
-    int fd_ = -1;
+    intptr_t fd_ = -1;   // the open device: a file descriptor, on Windows a HANDLE
 };
 typedef HardwareSerial Stream; // the host has only one serial class
 extern HardwareSerial Serial, Serial1;
 
 #define constrain(a,l,h) ((a)<(l)?(l):((a)>(h)?(h):(a)))
+
+//! Host only: the serial ports present now, for a user to pick from: on macOS the USB serial devices
+//! (/dev/cu.usbmodem*, ...), on Linux /dev/serial/by-id/* (else /dev/ttyACM*, /dev/ttyUSB*), on Windows COM1, COM5, ...
+std::vector<std::string> hostSerialPorts();
 
 unsigned long millis();
 unsigned long micros();

@@ -1,14 +1,16 @@
 # Builds Monaco Deck, the Simulator and the Monaco host tools for Linux (x86_64: Steam Deck, ROG Ally with Bazzite, desktop
-# Linux) and macOS (universal: Apple silicon and Intel), runs their tests, and packs everything into
-# bbremotes-linux-x86_64.tar.gz and bbremotes-macos-universal.zip:
+# Linux), macOS (universal: Apple silicon and Intel) and Windows (x86_64), runs their tests, and packs everything into
+# bbremotes-linux-x86_64.tar.gz, bbremotes-macos-universal.zip and bbremotes-windows-x86_64.zip:
 #  - on every push and pull request: downloadable from the run's page (Actions -> the run -> Artifacts),
-#  - for a version tag (v0.1, v1.0.2, ...): also attached to a GitHub Release, once both builds have passed.
+#  - for a version tag (v0.1, v1.0.2, ...): also attached to a GitHub Release, once all three builds have passed.
 #
 # Linux: built on Ubuntu 22.04 (glibc 2.35), with SDL3 and the C++ runtime linked in, so the binaries run on any newer
 # distribution; at run time they only need glibc, libsystemd (Bluetooth LE through BlueZ) and the desktop's own
 # graphics, sound and input libraries, which SDL loads when it starts.
 # macOS: SDL3 linked in, for macOS 11 and newer; the app bundles are signed ad hoc only (no Apple Developer ID), so
 # macOS asks once before opening them (README-macOS.txt in the zip).
+# Windows: built with MinGW-w64 (MSYS2, UCRT), SDL3 and the C++ runtime linked in: single .exe files for Windows 10 and
+# newer. Not signed, so SmartScreen asks once (README-Windows.txt in the zip). No Bluetooth LE yet.
 name: Build
 
 on:
@@ -173,6 +175,7 @@ jobs:
              examples/MonacoHostTools/monaco_tx examples/MonacoHostTools/viewer.html $d/
           cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
           mkdir -p $d/models && for m in apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py   # droid models (URDF), found next to the programs
+          mkdir -p $d/droids && cp apps/Simulator/droids/*.so $d/droids/   # the Simulator's droids (plugins), found next to it
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
           $d/MonacoDeck --version >> $d/VERSION.txt
           echo "--- what the binaries need at run time:"
@@ -186,10 +189,117 @@ jobs:
           name: bbremotes-linux-x86_64
           path: bbremotes-linux-x86_64.tar.gz
 
-  # Version tags: both archives to the GitHub Release, in one job (two jobs could each create the release)
+  # Also runs the library's host tests with a third compiler and C library: MinGW-w64 GCC and the UCRT.
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      SDL_BRANCH: release-3.4.x
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0   # git describe: the version in the About box
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            make git diffutils vim zip
+            mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-cmake mingw-w64-ucrt-x86_64-ninja mingw-w64-ucrt-x86_64-pkgconf
+
+      - name: Host tests
+        run: make -C test/host check
+
+      - name: SDL3 version
+        id: sdl
+        run: echo "sha=$(git ls-remote https://github.com/libsdl-org/SDL.git refs/heads/$SDL_BRANCH | cut -f1)" >> "$GITHUB_OUTPUT"
+
+      - name: SDL3 from the cache
+        id: sdlcache
+        uses: actions/cache@v4
+        with:
+          path: D:/sdl3
+          key: sdl3-static-ucrt64-${{ steps.sdl.outputs.sha }}
+
+      # Built here like on the other systems, rather than MSYS2's package: the same SDL version everywhere, and a
+      # static library for sure
+      - name: SDL3 (static library)
+        if: steps.sdlcache.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SDL_BRANCH" https://github.com/libsdl-org/SDL.git ../sdl
+          cmake -S ../sdl -B ../sdl/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=D:/sdl3 \
+            -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
+          cmake --build ../sdl/build
+          cmake --install ../sdl/build
+
+      - name: Monaco Deck
+        run: |
+          export PKG_CONFIG_PATH=/d/sdl3/lib/pkgconfig
+          make -C apps/MonacoDeck STATIC=1 -j4
+          apps/MonacoDeck/MonacoDeck.exe --version
+
+      - name: Host tools
+        run: make -C examples/MonacoHostTools STATIC=1 -j4
+
+      - name: Simulator
+        run: PKG_CONFIG_PATH=/d/sdl3/lib/pkgconfig make -C apps/Simulator STATIC=1 -j4
+
+      - name: Tests
+        run: |
+          export PKG_CONFIG_PATH=/d/sdl3/lib/pkgconfig
+          make -C apps/MonacoDeck check STATIC=1
+          make -C apps/Simulator check STATIC=1
+          make -C examples/MonacoHostTools check STATIC=1
+
+      - name: Test logs (on failure)
+        if: failure()
+        run: for f in examples/MonacoHostTools/build/*.log apps/MonacoDeck/build/*.log apps/Simulator/build/*.log; do if [ -f "$f" ]; then echo "=== $f"; cat "$f"; fi; done
+
+      - name: Package
+        run: |
+          d=bbremotes-windows-x86_64
+          mkdir -p $d/droids $d/models
+          cp apps/MonacoDeck/MonacoDeck.exe apps/Simulator/MonacoSimulator.exe examples/MonacoHostTools/monaco_simbridge.exe \
+             examples/MonacoHostTools/monaco_rx.exe examples/MonacoHostTools/monaco_tx.exe examples/MonacoHostTools/viewer.html $d/
+          cp apps/Simulator/droids/*.dll $d/droids/
+          for m in apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py
+          cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
+          cat > $d/README-Windows.txt <<'EOF'
+          Monaco Deck and Monaco Simulator for Windows 10 and 11 (64-bit).
+
+          Unpack the whole folder and start MonacoDeck.exe or MonacoSimulator.exe from it: the droid models (models)
+          and the simulated droids (droids) have to stay next to the programs.
+
+          The programs are not signed, so Windows SmartScreen may stop them the first time ("Windows protected your
+          PC"): click "More info", then "Run anyway". When Windows Firewall asks, allow access on private networks:
+          Wi-Fi droids and the Simulator talk over the local network (UDP).
+
+          Not on Windows yet: Bluetooth LE (Monaco BLE droids, Droid Depot, Sphero). Droids over Wi-Fi work, and so does
+          a SatBridge board on USB (ESP-NOW; see HOWTO.md), which shows up as a COM port.
+
+          Your own models go in %APPDATA%\Bavarian Builders\MonacoDeck\models (see Settings > Display).
+          EOF
+          sed -i 's/$/\r/' $d/README-Windows.txt   # Notepad-friendly line ends
+          echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
+          $d/MonacoDeck.exe --version >> $d/VERSION.txt
+          echo "--- DLLs the programs need (only Windows' own):"
+          for b in $d/*.exe $d/droids/*.dll; do echo "$b: $(objdump -p "$b" | awk '/DLL Name/ {printf "%s ", $3}')"; done
+          echo "--- UTF-8 manifest embedded:"
+          for b in $d/MonacoDeck.exe $d/MonacoSimulator.exe; do windres -i "$b" -O rc 2>/dev/null | grep -q activeCodePage && echo "$b: yes" || { echo "$b: NO"; exit 1; }; done
+          zip -qr $d.zip $d
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bbremotes-windows-x86_64
+          path: bbremotes-windows-x86_64.zip
+
+  # Version tags: all archives to the GitHub Release, in one job (several jobs could each create the release)
   release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [linux, macos]
+    needs: [linux, macos, windows]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v4
@@ -200,3 +310,4 @@ jobs:
           files: |
             bbremotes-linux-x86_64.tar.gz
             bbremotes-macos-universal.zip
+            bbremotes-windows-x86_64.zip

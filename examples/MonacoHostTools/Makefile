@@ -1,4 +1,4 @@
-# Builds BBRemotes and the Monaco host tools for the PC (macOS, Linux). No Arduino needed.
+# Builds BBRemotes and the Monaco host tools for the PC (macOS, Linux, Windows with MSYS2 MinGW). No Arduino needed.
 #   make            build monaco_rx, monaco_tx and monaco_simbridge
 #   make check      an unpaired sender must be ignored; a receiver and a transmitter for a few seconds;
 #                   the receiver, restarted, must still know the transmitter
@@ -7,10 +7,9 @@ LIB      := ../../src
 HOST     := ../../host
 BUILD    := build
 CXX      ?= c++
+include $(HOST)/platform.mk
 CXXFLAGS := -std=gnu++17 -g -O1 -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 -I$(HOST)/include -I$(LIB)
-ifeq ($(STATIC)$(shell uname),1Linux)
-LDFLAGS  += -static-libstdc++ -static-libgcc   # release builds: run without the build machine's C++ runtime
-endif
+LDFLAGS  += $(STATIC_LDFLAGS) $(PLATFORM_LDFLAGS)   # STATIC=1, release builds: run without the build machine's C++ runtime
 ifeq ($(SAN),1)
 CXXFLAGS += -fsanitize=address,undefined -fno-omit-frame-pointer
 LDFLAGS  += -fsanitize=address,undefined
@@ -18,20 +17,17 @@ endif
 
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 LIBOBJ   := $(patsubst ../../%.cpp,$(BUILD)/%.o,$(LIBSRC))
-# Bluetooth LE backend: CoreBluetooth on macOS (with the Info.plist it needs), BlueZ on Linux (needs libsystemd:
-# dnf install systemd-devel / apt install libsystemd-dev), else none. "make BLE=0": without BLE
-ifeq ($(shell uname),Darwin)
-LIBOBJ   += $(BUILD)/host/ble_macos.o
-LDFLAGS  += -framework CoreBluetooth -framework Foundation -Wl,-sectcreate,__TEXT,__info_plist,$(HOST)/Info.plist
-else ifeq ($(BLE)$(shell pkg-config --exists libsystemd && echo yes),yes)
-LIBOBJ   += $(BUILD)/host/ble_bluez.o
-CXXFLAGS += $(shell pkg-config --cflags libsystemd)
-LDFLAGS  += $(shell pkg-config --libs libsystemd)
-else
-LIBOBJ   += $(BUILD)/host/ble_none.o
-endif
+# Bluetooth LE backend (host/platform.mk): CoreBluetooth on macOS, BlueZ on Linux, none on Windows; "make BLE=0": none
+LIBOBJ   += $(BUILD)/host/$(BLE_OBJ)
+CXXFLAGS += $(BLE_CXXFLAGS)
+LDFLAGS  += $(BLE_LDFLAGS)
 
-all: monaco_rx monaco_tx monaco_simbridge
+TOOLS    := monaco_rx monaco_tx monaco_simbridge
+all: $(addsuffix $(EXE),$(TOOLS))
+ifneq ($(EXE),)
+$(TOOLS): %: %$(EXE)   # "make monaco_rx" on Windows too
+.PHONY: $(TOOLS)
+endif
 
 $(BUILD)/%.o: ../../%.cpp
 	@mkdir -p $(dir $@)
@@ -45,19 +41,19 @@ $(BUILD)/examples/%.o: %.cpp
 	@mkdir -p $(dir $@)
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
-monaco_rx: $(BUILD)/examples/monaco_rx.o $(LIBOBJ)
+monaco_rx$(EXE): $(BUILD)/examples/monaco_rx.o $(LIBOBJ)
 	$(CXX) $^ $(LDFLAGS) -o $@
 
-monaco_tx: $(BUILD)/examples/monaco_tx.o $(LIBOBJ)
+monaco_tx$(EXE): $(BUILD)/examples/monaco_tx.o $(LIBOBJ)
 	$(CXX) $^ $(LDFLAGS) -o $@
 
-monaco_simbridge: $(BUILD)/examples/monaco_simbridge.o $(LIBOBJ)
+monaco_simbridge$(EXE): $(BUILD)/examples/monaco_simbridge.o $(LIBOBJ)
 	$(CXX) $^ $(LDFLAGS) -o $@
 
 # All nodes of the check share one password (pairing needs one; Transport.h reads BBR_PASSWORD)
 check: export BBR_PASSWORD = check-password
 check: export BBR_UDP_IF = 127.0.0.1   # loopback: independent of the machine's network (CI runners)
-check: monaco_rx monaco_tx
+check: monaco_rx$(EXE) monaco_tx$(EXE)
 	@rm -f monaco_rx_CheckRx_udp_state.bin; BBR_UDP_PORT=7731 ./monaco_rx CheckRx 4 > $(BUILD)/rx0.log 2>&1 & rxpid=$$!; \
 	BBR_UDP_PORT=7732 BBR_UNPAIRED=1 ./monaco_tx CheckRx 3 > $(BUILD)/tx0.log 2>&1; wait $$rxpid; rx=$$?; \
 	grep -hE "unpaired|Ignoring|Rejecting|RX done" $(BUILD)/tx0.log $(BUILD)/rx0.log; \
@@ -110,7 +106,7 @@ check: monaco_rx monaco_tx
 	@rm -f monaco_rx_AcRx_udp_state.bin
 
 clean:
-	rm -rf $(BUILD) monaco_rx monaco_tx monaco_simbridge
+	rm -rf $(BUILD) $(TOOLS) $(addsuffix .exe,$(TOOLS))
 
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
 

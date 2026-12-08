@@ -1,7 +1,9 @@
-# Monaco Deck -- builds on macOS and Linux (SDL3 required: brew install sdl3 / dnf install SDL3-devel).
-#   make            build MonacoDeck (on macOS also "Monaco Deck.app", the app bundle with icon and models)
+# Monaco Deck -- builds on macOS, Linux and Windows (SDL3 required: brew install sdl3 / dnf install SDL3-devel /
+# in an MSYS2 UCRT64 shell: pacman -S mingw-w64-ucrt-x86_64-{gcc,sdl3,pkgconf} make).
+#   make            build MonacoDeck (on macOS also "Monaco Deck.app", the app bundle with icon and models; on Windows
+#                   MonacoDeck.exe, with the icon)
 #   make app        just the app bundle (macOS)
-#   make STATIC=1   release build: SDL3 linked in (on Linux also the C++ runtime)
+#   make STATIC=1   release build: SDL3 linked in (on Linux and Windows also the C++ runtime)
 #   make check      headless test: transmitter -> monaco_rx over loopback, including changing a mapping and
 #                   parameters (needs ../../examples/MonacoHostTools)
 #   make clean
@@ -12,41 +14,39 @@ HOST     := ../../host
 IMGUI    := third_party/imgui
 BUILD    := build
 CXX      ?= c++
+include $(HOST)/platform.mk
 
 SDL_CFLAGS := $(shell pkg-config --cflags sdl3 2>/dev/null || (test -d /opt/homebrew/include/SDL3 && echo -I/opt/homebrew/include) || (test -d /usr/local/include/SDL3 && echo -I/usr/local/include))
 SDL_LIBS   := $(shell pkg-config --libs sdl3 2>/dev/null || (test -d /opt/homebrew/lib && echo -L/opt/homebrew/lib -Wl,-rpath,/opt/homebrew/lib -lSDL3) || echo -lSDL3)
 # STATIC=1 (release builds): SDL3 linked in. On Linux also the C++ runtime -- the binary then only needs glibc (and
-# libsystemd for Bluetooth), so one build runs on Bazzite, SteamOS and other distributions.
+# libsystemd for Bluetooth), so one build runs on Bazzite, SteamOS and other distributions. On Windows everything:
+# a single .exe.
 ifeq ($(STATIC),1)
 SDL_LIBS   := $(shell pkg-config --static --libs sdl3)
-ifneq ($(shell uname),Darwin)
-LDFLAGS    += -static-libstdc++ -static-libgcc
-endif
+LDFLAGS    += $(STATIC_LDFLAGS)
 endif
 
 # 32-bit draw list indices: the droid model alone has more vertices than 16 bits can address
 CXXFLAGS := -std=gnu++17 -O2 -g -Wall -Wno-unused -MMD -MP -DBBR_HOST=1 '-DImDrawIdx=unsigned int' -I$(HOST)/include -I$(LIB) -I$(IMGUI) -I$(IMGUI)/backends -Isrc -I$(BUILD)/gen $(SDL_CFLAGS)
-LDFLAGS  += $(SDL_LIBS) -lpthread
+LDFLAGS  += $(SDL_LIBS) -lpthread $(PLATFORM_LDFLAGS)
 
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 IMGUISRC := $(IMGUI)/imgui.cpp $(IMGUI)/imgui_draw.cpp $(IMGUI)/imgui_tables.cpp $(IMGUI)/imgui_widgets.cpp \
             $(IMGUI)/backends/imgui_impl_sdl3.cpp $(IMGUI)/backends/imgui_impl_sdlrenderer3.cpp
 APPSRC   := src/main.cpp src/Link.cpp src/DroidView.cpp src/UrdfModel.cpp src/ModelAnimator.cpp src/TelemetryPlayback.cpp src/SettingsUI.cpp src/Setups.cpp src/About.cpp src/AppIcon.cpp
 OBJ      := $(patsubst ../../%.cpp,$(BUILD)/bbr/%.o,$(LIBSRC)) $(patsubst %.cpp,$(BUILD)/%.o,$(IMGUISRC) $(APPSRC))
-# Bluetooth LE backend: CoreBluetooth on macOS (with the Info.plist it needs), BlueZ on Linux (needs libsystemd:
-# dnf install systemd-devel / apt install libsystemd-dev), else none. "make BLE=0": without BLE
-ifeq ($(shell uname),Darwin)
-OBJ      += $(BUILD)/bbr/host/ble_macos.o
-LDFLAGS  += -framework CoreBluetooth -framework Foundation -Wl,-sectcreate,__TEXT,__info_plist,$(HOST)/Info.plist
-else ifeq ($(BLE)$(shell pkg-config --exists libsystemd && echo yes),yes)
-OBJ      += $(BUILD)/bbr/host/ble_bluez.o
-CXXFLAGS += $(shell pkg-config --cflags libsystemd)
-LDFLAGS  += $(shell pkg-config --libs libsystemd)
-else
-OBJ      += $(BUILD)/bbr/host/ble_none.o
+# Bluetooth LE backend (host/platform.mk): CoreBluetooth on macOS, BlueZ on Linux, none on Windows; "make BLE=0": none
+OBJ      += $(BUILD)/bbr/host/$(BLE_OBJ)
+CXXFLAGS += $(BLE_CXXFLAGS)
+LDFLAGS  += $(BLE_LDFLAGS)
+# Windows: a window program (no console window opening with it; output still goes to a file or pipe it is
+# redirected to), with the logo as its icon and a manifest (host/windows.manifest: UTF-8 paths)
+ifeq ($(PLATFORM),windows)
+OBJ      += $(BUILD)/icon.o
+LDFLAGS  += -mwindows
 endif
 
-all: $(APP)
+all: $(APP)$(EXE)
 
 # Objects depend on this Makefile: changed flags (e.g. ImDrawIdx) must rebuild everything
 $(BUILD)/bbr/%.o: ../../%.cpp Makefile
@@ -84,13 +84,19 @@ $(BUILD)/src/About.o: $(BUILD)/gen/logos.h $(BUILD)/gen/version.h
 $(BUILD)/src/AppIcon.o: $(BUILD)/gen/logo_bb.inc
 $(BUILD)/src/main.o: $(BUILD)/gen/version.h
 
-$(APP): $(OBJ)
+$(APP)$(EXE): $(OBJ)
 	$(CXX) $^ $(LDFLAGS) -o $@
+
+$(BUILD)/icon.o: assets/bavarian_builders_logo.ico $(HOST)/windows.manifest
+	@mkdir -p $(BUILD)
+	@# language neutral, like the default manifest MinGW links in: ld then keeps ours instead of both
+	@printf 'LANGUAGE 0, 0\n1 ICON "%s"\n1 24 "%s"\n' $^ > $(BUILD)/icon.rc   # 24: RT_MANIFEST
+	$(WINDRES) $(BUILD)/icon.rc -O coff -o $@
 
 # macOS: the app bundle, with the logo as icon and the droid models; rebuilt when the program, a model or the logo
 # changes (the stamp, because make can't have a target with a space in its name)
 BBR_VERSION := $(shell awk '/define BBR_VERSION_(MAJOR|MINOR|PATCH) / {printf "%s%s", s, $$3; s="."}' $(LIB)/BBRConfig.h)
-ifeq ($(shell uname),Darwin)
+ifeq ($(PLATFORM),macos)
 all: $(BUILD)/bundle.stamp
 endif
 app: $(BUILD)/bundle.stamp
@@ -102,7 +108,7 @@ $(BUILD)/bundle.stamp: $(APP) ../tools/make_app_bundle.sh assets/bavarian_builde
 	    $(BUILD)/models=Resources/models
 	@touch $@
 
-check: $(APP)
+check: $(APP)$(EXE)
 	@$(MAKE) -s -C ../../examples/MonacoHostTools monaco_rx
 	@rm -f $(BUILD)/monaco_rx_TxCheck_*.par $(BUILD)/monaco_rx_TxCheck_udp_state.bin; (cd $(BUILD) && ../../../examples/MonacoHostTools/monaco_rx --password check-password TxCheck 9 > rx.log 2>&1) & rxpid=$$!; \
 	BBR_UDP_IF=127.0.0.1 ./$(APP) --headless --loopback --password check-password --pair TxCheck --config-test --seconds 4 > $(BUILD)/tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \
@@ -122,7 +128,7 @@ check: $(APP)
 	if [ $$tx -eq 0 ]; then echo "model check PASSED (droid switched on after the Deck)"; else echo "model check FAILED (tx $$tx)"; grep -hE "Paired|Could not" model_tx1.log; exit 1; fi
 
 clean:
-	rm -rf $(BUILD) $(APP) "$(BUNDLE).app"
+	rm -rf $(BUILD) $(APP) $(APP).exe "$(BUNDLE).app"
 
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
 

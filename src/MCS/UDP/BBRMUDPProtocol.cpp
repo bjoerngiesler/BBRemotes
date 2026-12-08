@@ -11,13 +11,19 @@
 #if defined(ESP32)
 #include <lwip/sockets.h>
 #include <lwip/inet.h>
+// The few socket calls that differ between lwIP, POSIX and Winsock (the PC builds: host/include/HostNet.h)
+namespace hostnet {
+inline bool init() { return true; }
+inline int socket(int d, int t, int p) { return ::socket(d, t, p); }
+inline void close(int s) { if(s >= 0) ::close(s); }
+inline void setNonBlocking(int s) { int f = fcntl(s, F_GETFL, 0); fcntl(s, F_SETFL, f | O_NONBLOCK); }
+inline int setIntOption(int s, int l, int n, int v) { return ::setsockopt(s, l, n, &v, sizeof(v)); }
+inline int setOption(int s, int l, int n, const void* v, int size) { return ::setsockopt(s, l, n, v, size); }
+inline bool transientReceiveError() { return false; }
+inline const char* lastError() { return strerror(errno); }
+}
 #else
-#include <sys/socket.h>
-#include <netinet/in.h>
-#include <arpa/inet.h>
-#include <unistd.h>
-#include <fcntl.h>
-#include <errno.h>
+#include <HostNet.h>
 #endif
 
 using namespace bb;
@@ -25,11 +31,6 @@ using namespace bb::rmt;
 
 const char* const MUDPProtocol::DEFAULT_GROUP = "239.255.66.82";
 std::function<bool(MUDPProtocol&)> MUDPProtocol::networkSetupCB_ = nullptr;
-
-static void setNonBlocking(int sock) {
-    int flags = fcntl(sock, F_GETFL, 0);
-    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
-}
 
 static NodeAddr toNodeAddr(uint32_t ipNetOrder, uint16_t port) {
     NodeAddr a;
@@ -55,8 +56,8 @@ void MUDPProtocol::setMulticastGroup(const char* group, uint16_t groupPort) {
 }
 
 void MUDPProtocol::closeSockets() {
-    if(unicastSock_ >= 0) ::close(unicastSock_);
-    if(groupSock_ >= 0) ::close(groupSock_);
+    hostnet::close(unicastSock_);
+    hostnet::close(groupSock_);
     unicastSock_ = groupSock_ = -1;
     initialized_ = false;
 }
@@ -79,7 +80,7 @@ bool MUDPProtocol::init(const std::string& nodeName) {
     // Find the IP of the interface that multicast goes out on: "connect" a scratch socket to the group
     // (sends nothing) and read back the local address. Falls back to loopback if there is no route.
     localIP_ = htonl(INADDR_LOOPBACK);
-    int probe = (interfaceSetting_ != 0) ? -1 : ::socket(AF_INET, SOCK_DGRAM, 0);
+    int probe = (interfaceSetting_ != 0) ? -1 : hostnet::socket(AF_INET, SOCK_DGRAM, 0);
     if(interfaceSetting_ != 0) localIP_ = interfaceSetting_;
     if(probe >= 0) {
         sockaddr_in dst = {};
@@ -91,12 +92,12 @@ bool MUDPProtocol::init(const std::string& nodeName) {
             socklen_t len = sizeof(me);
             if(::getsockname(probe, (sockaddr*)&me, &len) == 0 && me.sin_addr.s_addr != 0) localIP_ = me.sin_addr.s_addr;
         }
-        ::close(probe);
+        hostnet::close(probe);
     }
     bool loopbackOnly = (localIP_ == htonl(INADDR_LOOPBACK)) && interfaceSetting_ == 0;
 
     // Unicast socket: our address. Also used to send everything, so receivers see this port as the source.
-    unicastSock_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+    unicastSock_ = hostnet::socket(AF_INET, SOCK_DGRAM, 0);
     if(unicastSock_ < 0) {
         bb::rmt::printf("UDP: could not create socket\n");
         return false;
@@ -120,25 +121,31 @@ bool MUDPProtocol::init(const std::string& nodeName) {
     ::getsockname(unicastSock_, (sockaddr*)&local, &len);
     uint16_t localPort = ntohs(local.sin_port);
 
-    uint8_t ttl = 1, loop = 1; // stay in the local network; deliver to other processes on this host too
-    ::setsockopt(unicastSock_, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
-    ::setsockopt(unicastSock_, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop));
+    // TTL 1: stay in the local network; loop: deliver to other processes on this host too. lwIP and the BSDs take
+    // a byte for these, Linux and Windows an int (Linux accepts a byte too).
+#if defined(_WIN32)
+    hostnet::setIntOption(unicastSock_, IPPROTO_IP, IP_MULTICAST_TTL, 1);
+    hostnet::setIntOption(unicastSock_, IPPROTO_IP, IP_MULTICAST_LOOP, 1);
+#else
+    uint8_t ttl = 1, loop = 1;
+    hostnet::setOption(unicastSock_, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl));
+    hostnet::setOption(unicastSock_, IPPROTO_IP, IP_MULTICAST_LOOP, &loop, sizeof(loop));
+#endif
     in_addr ifAddr = {};
     ifAddr.s_addr = localIP_;
-    ::setsockopt(unicastSock_, IPPROTO_IP, IP_MULTICAST_IF, &ifAddr, sizeof(ifAddr));
-    setNonBlocking(unicastSock_);
+    hostnet::setOption(unicastSock_, IPPROTO_IP, IP_MULTICAST_IF, &ifAddr, sizeof(ifAddr));
+    hostnet::setNonBlocking(unicastSock_);
 
     // Group socket: receives broadcast packets. Shared by all nodes on this host, hence SO_REUSEADDR/PORT.
-    groupSock_ = ::socket(AF_INET, SOCK_DGRAM, 0);
+    groupSock_ = hostnet::socket(AF_INET, SOCK_DGRAM, 0);
     if(groupSock_ < 0) {
         bb::rmt::printf("UDP: could not create group socket\n");
         closeSockets();
         return false;
     }
-    int one = 1;
-    ::setsockopt(groupSock_, SOL_SOCKET, SO_REUSEADDR, &one, sizeof(one));
+    hostnet::setIntOption(groupSock_, SOL_SOCKET, SO_REUSEADDR, 1);
 #if defined(SO_REUSEPORT)
-    ::setsockopt(groupSock_, SOL_SOCKET, SO_REUSEPORT, &one, sizeof(one));
+    hostnet::setIntOption(groupSock_, SOL_SOCKET, SO_REUSEPORT, 1);
 #endif
     sockaddr_in groupBind = {};
     groupBind.sin_family = AF_INET;
@@ -152,12 +159,12 @@ bool MUDPProtocol::init(const std::string& nodeName) {
     ip_mreq mreq = {};
     mreq.imr_multiaddr.s_addr = groupIP_;
     mreq.imr_interface.s_addr = localIP_;
-    if(::setsockopt(groupSock_, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) != 0) {
+    if(hostnet::setOption(groupSock_, IPPROTO_IP, IP_ADD_MEMBERSHIP, &mreq, sizeof(mreq)) != 0) {
         bb::rmt::printf("UDP: could not join multicast group\n");
         closeSockets();
         return false;
     }
-    setNonBlocking(groupSock_);
+    hostnet::setNonBlocking(groupSock_);
 
     localAddr_ = toNodeAddr(localIP_, localPort);
     seqnum_ = 0;
@@ -173,19 +180,22 @@ bool MUDPProtocol::receiveFrom(int sock, AddrAndPacket& ap) {
         uint8_t buf[sizeof(MPacket) + 1];
         sockaddr_in src = {};
         socklen_t len = sizeof(src);
-        ssize_t n = ::recvfrom(sock, buf, sizeof(buf), 0, (sockaddr*)&src, &len);
-        if(n < 0) return false; // EWOULDBLOCK: nothing waiting
+        int n = (int)::recvfrom(sock, (char*)buf, sizeof(buf), 0, (sockaddr*)&src, &len);
+        if(n < 0) {
+            if(hostnet::transientReceiveError()) continue;
+            return false; // EWOULDBLOCK: nothing waiting
+        }
         MPacket packet;
         memcpy(&packet, buf, sizeof(packet));
         size_t expected = sizeof(MPacket) + (simChannels_ > 0 ? 1 : 0);
-        if(simChannels_ > 0 && n == (ssize_t)expected && buf[sizeof(MPacket)] != simChannel_) continue; // another channel
+        if(simChannels_ > 0 && n == (int)expected && buf[sizeof(MPacket)] != simChannel_) continue; // another channel
 
         uint16_t srcPort = ntohs(src.sin_port);
         // Our own multicast packets come back through the loop -- ignore them.
         if(srcPort == localAddr_.port() &&
            (src.sin_addr.s_addr == localIP_ || src.sin_addr.s_addr == htonl(INADDR_LOOPBACK))) continue;
 
-        if(n != (ssize_t)expected || packet.calculateCRC() != packet.crc) {
+        if(n != (int)expected || packet.calculateCRC() != packet.crc) {
             badPackets_++;
             continue;
         }
@@ -232,9 +242,9 @@ bool MUDPProtocol::sendTo(uint32_t ipNetOrder, uint16_t port, const MPacket& pac
     memcpy(buf, &packet, sizeof(packet));
     buf[sizeof(MPacket)] = simChannel_;
     size_t size = sizeof(MPacket) + (simChannels_ > 0 ? 1 : 0);
-    ssize_t n = ::sendto(unicastSock_, buf, size, 0, (sockaddr*)&dst, sizeof(dst));
-    if(n != (ssize_t)size) {
-        bb::rmt::printf("UDP: sending to %s:%u failed (%s)\n", inet_ntoa(dst.sin_addr), (unsigned int)port, strerror(errno));
+    int n = (int)::sendto(unicastSock_, (const char*)buf, size, 0, (sockaddr*)&dst, sizeof(dst));
+    if(n != (int)size) {
+        bb::rmt::printf("UDP: sending to %s:%u failed (%s)\n", inet_ntoa(dst.sin_addr), (unsigned int)port, hostnet::lastError());
         return false;
     }
     return true;
