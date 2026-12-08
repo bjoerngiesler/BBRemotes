@@ -56,6 +56,7 @@ monaco_simbridge: $(BUILD)/examples/monaco_simbridge.o $(LIBOBJ)
 
 # All nodes of the check share one password (pairing needs one; Transport.h reads BBR_PASSWORD)
 check: export BBR_PASSWORD = check-password
+check: export BBR_UDP_IF = 127.0.0.1   # loopback: independent of the machine's network (CI runners)
 check: monaco_rx monaco_tx
 	@rm -f monaco_rx_CheckRx_udp_state.bin; BBR_UDP_PORT=7731 ./monaco_rx CheckRx 4 > $(BUILD)/rx0.log 2>&1 & rxpid=$$!; \
 	BBR_UDP_PORT=7732 BBR_UNPAIRED=1 ./monaco_tx CheckRx 3 > $(BUILD)/tx0.log 2>&1; wait $$rxpid; rx=$$?; \
