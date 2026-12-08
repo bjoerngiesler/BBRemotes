@@ -69,9 +69,9 @@ jobs:
 
       - name: Tests
         run: |
-          make -C examples/MonacoHostTools check STATIC=1 CXX="c++ -arch arm64 -arch x86_64"
           make -C apps/MonacoDeck check STATIC=1 CXX="c++ -arch arm64 -arch x86_64"
           make -C apps/Simulator check STATIC=1 CXX="c++ -arch arm64 -arch x86_64"
+          make -C examples/MonacoHostTools check STATIC=1 CXX="c++ -arch arm64 -arch x86_64"
 
       - name: Test logs (on failure)
         if: failure()
