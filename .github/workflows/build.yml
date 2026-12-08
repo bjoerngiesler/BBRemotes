@@ -268,6 +268,7 @@ jobs:
           cp apps/MonacoDeck/MonacoDeck.exe apps/Simulator/MonacoSimulator.exe examples/MonacoHostTools/monaco_simbridge.exe \
              examples/MonacoHostTools/monaco_rx.exe examples/MonacoHostTools/monaco_tx.exe examples/MonacoHostTools/viewer.html $d/
           cp apps/Simulator/droids/*.dll $d/droids/
+          strip $d/*.exe $d/droids/*.dll   # without the debug symbols: a fraction of the size
           for m in apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py
           cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
           cat > $d/README-Windows.txt <<'EOF'
