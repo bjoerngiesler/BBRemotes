@@ -3,6 +3,7 @@
 #pragma once
 
 #include <SDL3/SDL.h>
+#include "BBRTypes.h"
 #include <algorithm>
 #include <filesystem>
 #include <set>
@@ -55,4 +56,36 @@ inline std::string findDroidModel(const std::string& name, const std::string& us
         if(stat(p.c_str(), &st) == 0) return p;
     }
     return "";
+}
+
+//! The generic model that comes with the apps for a droid type (bb::rmt::DroidType): for a droid that names no
+//! model, or one this display doesn't have. D-O for the others.
+inline const char* genericDroidModel(uint8_t droidType) {
+    switch(droidType) {
+    case bb::rmt::DROID_TYPE_DIFFERENTIAL:    return "R2";
+    case bb::rmt::DROID_TYPE_BALANCING_1AXIS: return "DO";
+    case bb::rmt::DROID_TYPE_BALANCING_2AXIS: return "BB8";
+    case bb::rmt::DROID_TYPE_STEERED:         return "MSE6";
+    default:                                  return "DO";
+    }
+}
+
+//! The model.urdf for a droid: the model it names, else the generic one for its type, else D-O; "" if none is found.
+inline std::string findModelForDroid(const std::string& modelName, uint8_t droidType, const std::string& userDir) {
+    for(const std::string& name: {modelName, std::string(genericDroidModel(droidType)), std::string("DO")}) {
+        std::string p = findDroidModel(name, userDir);
+        if(!p.empty()) return p;
+    }
+    return "";
+}
+
+//! A model chosen by its name (a folder in the model folders, e.g. "MSE6") rather than by a file's path: looked up
+//! like a name a droid announces, so it survives moving or updating the app
+inline bool isModelName(const std::string& s) { return !s.empty() && s.find_first_of("/\\.") == std::string::npos; }
+
+//! The same file, however spelt (an older setup may hold the path of a model that comes with the app)
+inline bool sameModelFile(const std::string& a, const std::string& b) {
+    if(a == b) return true;
+    std::error_code ec;
+    return !a.empty() && !b.empty() && std::filesystem::equivalent(a, b, ec);
 }

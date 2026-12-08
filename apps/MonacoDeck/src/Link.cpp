@@ -444,11 +444,7 @@ bool Link::setupCommercial() {
     {
         std::lock_guard<std::mutex> l(mutex_);
         status_.transport = sphero ? "Sphero (Bluetooth LE)" : "Droid Depot (Bluetooth LE)";
-        // no model query: a Sphero droid is R2 class or a ball (refreshPairedStatus() tells by the name); a Droid
-        // Depot droid, the app's default
-        status_.modelKnown = true;
-        status_.droidType = DROID_TYPE_DIFFERENTIAL;
-        status_.modelName = sphero ? "R2" : "";
+        // no model query: refreshPairedStatus() picks the model (Sphero by the droid's name, Droid Depot: R2)
     }
     refreshPairedStatus();
     return true;
@@ -521,6 +517,14 @@ void Link::refreshPairedStatus() {
     if(nodes.size() > 1) status_.pairedName += " +" + std::to_string(nodes.size() - 1);
     // Sphero: R2 class (R2-D2, R2-Q5) or ball (BB-8, BB-9E), by the name of the droid the transmitter drives (the
     // first paired one). The models that come with the app: R2 and BB8.
+    // Droid Depot: the droids all advertise the same name and don't tell R- from BB-unit: R2, in Droid Depot colours
+    // (to tell it apart from a Sphero R2-D2; a builder recolours it with R2-colors.txt in the model folder)
+    if(protocol_ == nullptr && options_.commercial == DROIDDEPOT_BLE) {
+        status_.modelKnown = true;
+        status_.droidType = DROID_TYPE_DIFFERENTIAL;
+        status_.modelName = "R2";
+        status_.modelColors = "blue = #b8322a\nsilver = #8d9299\ngrey = #3b3f45\n";
+    }
     if(protocol_ == nullptr && options_.commercial == SPHERO_BLE && !nodes.empty()) {
         const SpheroProtocol::Model m = SpheroProtocol::modelForName(std::string(nodes[0].name));
         const bool ball = SpheroProtocol::isBall(m);
@@ -605,6 +609,7 @@ void Link::run() {
                     status_.modelKnown = okModel;
                     status_.droidType = okModel ? type : protocol_->discoveredDroidType(droid.addr);
                     status_.modelName = okModel ? model : "";
+                    modelFailedMs_ = okModel ? 0 : millis();
                     status_.droidVersion = okVersion ? version.toString() : "";
                     status_.modelColors.clear();
                     status_.channelsLoaded = okChannels;
@@ -695,6 +700,7 @@ void Link::run() {
                 status_.configVersion++;
                 status_.modelKnown = status_.channelsLoaded = status_.streamRunning = false;
                 status_.modelName.clear();
+                status_.droidType = DROID_TYPE_UNKNOWN;
                 status_.droidVersion.clear();
                 status_.actionsLoaded = false;
                 status_.actions.clear();
@@ -740,13 +746,20 @@ void Link::run() {
 
         // Once paired (also from storage): ask for the model and the telemetry channels, then keep the stream up
         // (Asked the wrong one -- an old pairing that isn't on? Then ask the node whose telemetry comes in.)
-        bool askAgain = false;
+        // (Or the right one, but it wasn't on yet -- the Deck started first: ask again once its telemetry comes in.)
+        bool askOther = false, askRetry = false;
         {
             std::lock_guard<std::mutex> l(mutex_);
-            askAgain = !status_.modelKnown && !status_.busy && !telemetryFrom_.isZero() && !(telemetryFrom_ == modelFrom_);
+            bool waiting = !status_.modelKnown && !status_.busy && !telemetryFrom_.isZero();
+            askOther = waiting && !(telemetryFrom_ == modelFrom_);
+            askRetry = waiting && telemetryFrom_ == modelFrom_ && modelFailedMs_ != 0 && telemetryMs_ > modelFailedMs_ &&
+                       modelRetries_ < MODEL_RETRIES;
         }
-        if(protocol_ != nullptr && !protocol_->pairedNodes().empty() && (!modelRequested_ || askAgain)) {
+        if(protocol_ != nullptr && !protocol_->pairedNodes().empty() && (!modelRequested_ || askOther || askRetry)) {
+            if(!modelRequested_ || askOther) modelRetries_ = 0;
+            else modelRetries_++;
             modelRequested_ = true;
+            modelFailedMs_ = 0;   // until this query fails as well
             requestModelInfo();
         }
         stepTelemetryStream();

@@ -63,6 +63,7 @@ std::vector<DroidSetup> Setups::load(const std::string& dir) {
         s.id = e.path().stem().string();
         std::ifstream f(e.path());
         std::string line;
+        bool sawModel = false;
         while(std::getline(f, line)) {
             size_t eq = line.find('=');
             if(eq == std::string::npos) continue;
@@ -74,7 +75,11 @@ std::vector<DroidSetup> Setups::load(const std::string& dir) {
             else if(k == "satChannel") s.satChannel = atoi(v.c_str());
             else if(k == "pairingKey") s.pairingKey = v;
             else if(k == "pinnedAction") s.pinnedActions.push_back(v);
+            else if(k == "model") { s.model = v; sawModel = true; }
+            else if(k == "modelZUp") s.modelZUp = v == "1";
+            else if(k == "modelTurns") s.modelTurns = atoi(v.c_str()) & 3;
         }
+        s.modelInherited = !sawModel;
         if(s.name.empty()) s.name = s.id;
         out.push_back(s);
     }
@@ -90,6 +95,7 @@ bool Setups::save(const std::string& dir, const DroidSetup& s) {
       << "\nsatRadio=" << s.satRadio << "\nsatChannel=" << s.satChannel << "\n";
     if(!s.pairingKey.empty()) f << "pairingKey=" << s.pairingKey << "\n";
     for(auto& a: s.pinnedActions) f << "pinnedAction=" << a << "\n";
+    f << "model=" << s.model << "\nmodelZUp=" << (s.modelZUp ? 1 : 0) << "\nmodelTurns=" << s.modelTurns << "\n";
     return bool(f);
 }
 

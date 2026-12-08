@@ -7,6 +7,7 @@
 
 #include "imgui.h"
 #include "UrdfModel.h"
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -56,6 +57,9 @@ public:
     bool isURDF() const { return urdfMode_; }
     //! The URDF model's height above its ground (z = 0) with all joints at zero, metres
     float urdfHeight() const { return urdfHeight_; }
+    //! Its size for framing in a view: the height, or for a long, low droid (a mouse droid) its larger extent over
+    //! the ground, whichever is more (D-O, BB-8 and R2-D2 are taller than long)
+    float urdfFrameSize() const { return std::max(urdfHeight_, urdfFootprint_); }
     //! Scene triangles for the following draw calls (nullptr: none), at `offset` (subtracted: where the droid is,
     //! as x, y, z of the world frame -- the view keeps the droid in the middle).
     void setScene(const std::vector<SceneTri>* tris, float ox, float oy, float oz) { scene_ = tris; sceneOff_[0] = ox; sceneOff_[1] = oy; sceneOff_[2] = oz; }
@@ -101,7 +105,7 @@ private:
     const std::vector<SceneTri>* scene_ = nullptr;
     float sceneOff_[3] = {0, 0, 0};
     bool urdfMode_ = false;
-    float urdfHeight_ = 0;
+    float urdfHeight_ = 0, urdfFootprint_ = 0;
     UrdfModel urdf_;
     std::vector<float> linkXf_;      // per link: R (9, row-major), t (3) in the view frame, set by drawURDF()
 };

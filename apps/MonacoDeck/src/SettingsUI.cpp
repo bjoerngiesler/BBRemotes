@@ -158,7 +158,8 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
         row("Model", !st.modelKnown ? "(not told)" : st.modelName.empty() ? "(none)" : st.modelName);
         row("Version", st.droidVersion.empty() ? "(not told)" : st.droidVersion);
         std::filesystem::path shown(prefs.modelInUse);
-        row("Shown", prefs.modelInUse.empty() ? "-" : shown.has_parent_path() ? (shown.parent_path().filename() / shown.filename()).string() : prefs.modelInUse);
+        row("Shown", (prefs.modelInUse.empty() ? "-" : shown.has_parent_path() ? (shown.parent_path().filename() / shown.filename()).string() : prefs.modelInUse) +
+                     (prefs.path.empty() ? "" : "  (chosen for this droid)"));
         char b[160];
         if(st.haveTelemetry) {
             snprintf(b, sizeof b, "%.2f m/s, pitch %.1f, roll %.1f, heading %.0f", st.telemetry.speed,
@@ -170,6 +171,8 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
         ImGui::EndTable();
     }
     if(ImGui::Button("Read again")) link.requestModelInfo();
+    ImGui::SameLine();
+    if(ImGui::Button("Choose model...")) SettingsUI::selectTab("display");   // a model of the builder's own, for this droid
     ImGui::Separator();
 
     ImGui::Text("Extended telemetry");
@@ -841,6 +844,85 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     ImGui::SameLine();
     ImGui::TextColored(MUTED, "(also F11 or Alt+Enter)");
 
+    // the droid's model first: "Choose model..." in the Telemetry tab leads here
+    {   // the choice belongs to the droid in use (its setup)
+        const DroidSetup* cur = prefs.currentSetup();
+        std::string title = cur != nullptr ? "Droid model for " + cur->name : "Droid model (no droid set up)";
+        ImGui::SeparatorText(title.c_str());
+        ImGui::PushStyleColor(ImGuiCol_Text, MUTED);
+        ImGui::TextWrapped(cur != nullptr ? "Kept with this droid's setup. Any other choice than Automatic overrides the model the droid names -- e.g. your own, detailed model."
+                                          : "Used until a droid is set up (Droids).");
+        ImGui::PopStyleColor();
+    }
+    // The models folder, rescanned every few seconds (files may be copied in while the app runs)
+    static std::vector<std::string> files;
+    static std::vector<std::pair<std::string, std::string>> models;   // URDF models: name, model.urdf
+    static unsigned long lastScan = 0;
+    if(lastScan == 0 || millis() - lastScan > 3000) {
+        lastScan = millis();
+        models = listDroidModels(prefs.modelsDir);
+        files.clear();
+        std::error_code ec;
+        for(auto& e: std::filesystem::directory_iterator(prefs.modelsDir, ec)) {
+            std::string ext = e.path().extension().string();
+            std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
+            if(ext == ".obj" || ext == ".stl") files.push_back(e.path().string());
+        }
+        std::sort(files.begin(), files.end());
+    }
+    ImGui::TextColored(MUTED, "Shown now:");
+    ImGui::SameLine();
+    ImGui::Text("%s", prefs.modelInUse.empty() ? prefs.status.c_str() : prefs.modelInUse.c_str());
+    ImGui::Spacing();
+
+    ImGui::BeginChild("models", ImVec2(ImGui::GetContentRegionAvail().x * 0.5f, ImGui::GetFontSize() * 10), ImGuiChildFlags_Borders);
+    // automatic (the model the droid names), every URDF model found, then the single files
+    std::string droidModel = st.modelKnown && !st.modelName.empty() ? st.modelName : genericDroidModel(st.droidType);
+    std::string autoLabel = "Automatic: the droid's model (" + droidModel + ")";
+    if(ImGui::Selectable(autoLabel.c_str(), prefs.path.empty())) { prefs.path.clear(); prefs.changed = true; }
+    for(auto& m: models) {
+        bool own = !prefs.modelsDir.empty() && m.second.compare(0, prefs.modelsDir.size(), prefs.modelsDir) == 0;
+        std::string label = m.first + (own ? "  (your models folder)" : "  (comes with the app)");
+        // kept by name: found again after the app moves or is updated (and a builder's own model of that name wins)
+        bool selected = prefs.path == m.first || sameModelFile(prefs.path, m.second);
+        if(ImGui::Selectable(label.c_str(), selected)) { prefs.path = m.first; prefs.changed = true; }
+    }
+    for(const std::string& f: files) {
+        std::string name = std::filesystem::path(f).filename().string();
+        if(ImGui::Selectable(name.c_str(), prefs.path == f)) { prefs.path = f; prefs.changed = true; }
+    }
+    bool listed = prefs.path.empty() || std::find(files.begin(), files.end(), prefs.path) != files.end() ||
+                  std::any_of(models.begin(), models.end(), [&](auto& m) { return m.first == prefs.path || sameModelFile(prefs.path, m.second); });
+    if(!listed) ImGui::Selectable((isModelName(prefs.path) ? prefs.path + " (not found)" : std::filesystem::path(prefs.path).filename().string() + " (elsewhere)").c_str(), true);
+    if(files.empty()) ImGui::TextColored(MUTED, "No OBJ or STL files in the models folder yet.");
+    touchScroll();
+    ImGui::EndChild();
+    ImGui::SameLine();
+
+    ImGui::BeginGroup();
+    const float wrapW = ImGui::GetContentRegionAvail().x;
+    if(ImGui::Button("Choose a file...")) prefs.openDialog = true;
+    if(ImGui::Button("Open the models folder")) SDL_OpenURL(("file://" + prefs.modelsDir).c_str());
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrapW);
+    ImGui::TextColored(MUTED, "%s", prefs.modelsDir.c_str());
+    ImGui::PopTextWrapPos();
+    ImGui::Spacing();
+    ImGui::BeginDisabled(prefs.path.empty() || isModelName(prefs.path) || (prefs.path.size() > 5 && prefs.path.compare(prefs.path.size() - 5, 5, ".urdf") == 0));
+    ImGui::Text("Orientation");
+    int up = prefs.zUp ? 1 : 0;
+    if(ImGui::RadioButton("Y up", &up, 0)) { prefs.zUp = false; prefs.changed = true; }
+    ImGui::SameLine();
+    if(ImGui::RadioButton("Z up", &up, 1)) { prefs.zUp = true; prefs.changed = true; }
+    if(ImGui::Button("Turn 90 degrees")) { prefs.turns = (prefs.turns + 1) % 4; prefs.changed = true; }
+    ImGui::EndDisabled();
+    ImGui::Spacing();
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrapW);
+    ImGui::TextColored(MUTED, "Models are folders with a model.urdf (see apps/models); their joints follow the droid's telemetry. "
+                              "Single OBJ or STL files don't move their head or wheels -- they turn as a whole. "
+                              "Large CAD models: 400,000 triangles at most.");
+    ImGui::PopTextWrapPos();
+    ImGui::EndGroup();
+
     ImGui::SeparatorText("Labels on the main screen");
     ImGui::PushStyleColor(ImGuiCol_Text, MUTED);
     ImGui::TextWrapped("What the controls do depends on the droid's mappings. Empty: the control's name.");
@@ -878,73 +960,6 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
         }
         ImGui::EndTable();
     }
-    ImGui::SeparatorText("Droid model");
-    // The models folder, rescanned every few seconds (files may be copied in while the app runs)
-    static std::vector<std::string> files;
-    static std::vector<std::pair<std::string, std::string>> models;   // URDF models: name, model.urdf
-    static unsigned long lastScan = 0;
-    if(lastScan == 0 || millis() - lastScan > 3000) {
-        lastScan = millis();
-        models = listDroidModels(prefs.modelsDir);
-        files.clear();
-        std::error_code ec;
-        for(auto& e: std::filesystem::directory_iterator(prefs.modelsDir, ec)) {
-            std::string ext = e.path().extension().string();
-            std::transform(ext.begin(), ext.end(), ext.begin(), ::tolower);
-            if(ext == ".obj" || ext == ".stl") files.push_back(e.path().string());
-        }
-        std::sort(files.begin(), files.end());
-    }
-    ImGui::TextColored(MUTED, "Shown now:");
-    ImGui::SameLine();
-    ImGui::Text("%s", prefs.modelInUse.empty() ? prefs.status.c_str() : prefs.modelInUse.c_str());
-    ImGui::Spacing();
-
-    ImGui::BeginChild("models", ImVec2(ImGui::GetContentRegionAvail().x * 0.5f, ImGui::GetFontSize() * 10), ImGuiChildFlags_Borders);
-    // automatic (the model the droid names), every URDF model found, then the single files
-    std::string droidModel = st.modelKnown && !st.modelName.empty() ? st.modelName : "DO";
-    std::string autoLabel = "Automatic: the droid's model (" + droidModel + ")";
-    if(ImGui::Selectable(autoLabel.c_str(), prefs.path.empty())) { prefs.path.clear(); prefs.changed = true; }
-    for(auto& m: models) {
-        bool own = !prefs.modelsDir.empty() && m.second.compare(0, prefs.modelsDir.size(), prefs.modelsDir) == 0;
-        std::string label = m.first + (own ? "  (your models folder)" : "  (comes with the app)");
-        if(ImGui::Selectable(label.c_str(), prefs.path == m.second)) { prefs.path = m.second; prefs.changed = true; }
-    }
-    for(const std::string& f: files) {
-        std::string name = std::filesystem::path(f).filename().string();
-        if(ImGui::Selectable(name.c_str(), prefs.path == f)) { prefs.path = f; prefs.changed = true; }
-    }
-    bool listed = prefs.path.empty() || std::find(files.begin(), files.end(), prefs.path) != files.end() ||
-                  std::any_of(models.begin(), models.end(), [&](auto& m) { return m.second == prefs.path; });
-    if(!listed) ImGui::Selectable((std::filesystem::path(prefs.path).filename().string() + " (elsewhere)").c_str(), true);
-    if(files.empty()) ImGui::TextColored(MUTED, "No OBJ or STL files in the models folder yet.");
-    touchScroll();
-    ImGui::EndChild();
-    ImGui::SameLine();
-
-    ImGui::BeginGroup();
-    const float wrapW = ImGui::GetContentRegionAvail().x;
-    if(ImGui::Button("Choose a file...")) prefs.openDialog = true;
-    if(ImGui::Button("Open the models folder")) SDL_OpenURL(("file://" + prefs.modelsDir).c_str());
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrapW);
-    ImGui::TextColored(MUTED, "%s", prefs.modelsDir.c_str());
-    ImGui::PopTextWrapPos();
-    ImGui::Spacing();
-    ImGui::BeginDisabled(prefs.path.empty() || (prefs.path.size() > 5 && prefs.path.compare(prefs.path.size() - 5, 5, ".urdf") == 0));
-    ImGui::Text("Orientation");
-    int up = prefs.zUp ? 1 : 0;
-    if(ImGui::RadioButton("Y up", &up, 0)) { prefs.zUp = false; prefs.changed = true; }
-    ImGui::SameLine();
-    if(ImGui::RadioButton("Z up", &up, 1)) { prefs.zUp = true; prefs.changed = true; }
-    if(ImGui::Button("Turn 90 degrees")) { prefs.turns = (prefs.turns + 1) % 4; prefs.changed = true; }
-    ImGui::EndDisabled();
-    ImGui::Spacing();
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrapW);
-    ImGui::TextColored(MUTED, "Models are folders with a model.urdf (see apps/models); their joints follow the droid's telemetry. "
-                              "Single OBJ or STL files don't move their head or wheels -- they turn as a whole. "
-                              "Large CAD models: 400,000 triangles at most.");
-    ImGui::PopTextWrapPos();
-    ImGui::EndGroup();
 }
 
 } // namespace

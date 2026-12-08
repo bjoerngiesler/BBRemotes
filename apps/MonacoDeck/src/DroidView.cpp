@@ -550,14 +550,17 @@ bool DroidView::loadURDF(const std::string& path, std::string& error, const std:
     std::vector<V3> t;
     forwardKinematics(urdf_, {}, R, t);
     urdfHeight_ = 0;
+    V3 lo = {1e9f, 1e9f, 0}, hi = {-1e9f, -1e9f, 0};
     for(const Part& p: parts_) {
         if(p.link < 0 || size_t(p.link) >= R.size()) continue;
         M3 Rv = m3From(p.vis);
         for(size_t i = 0; i + 2 < p.v.size(); i += 3) {
             V3 w = R[p.link] * (Rv * V3{p.v[i], p.v[i + 1], p.v[i + 2]} + V3{p.vis[9], p.vis[10], p.vis[11]}) + t[p.link];
             urdfHeight_ = std::max(urdfHeight_, w.z);
+            lo = {std::min(lo.x, w.x), std::min(lo.y, w.y), 0}; hi = {std::max(hi.x, w.x), std::max(hi.y, w.y), 0};
         }
     }
+    urdfFootprint_ = hi.x > lo.x ? std::max(hi.x - lo.x, hi.y - lo.y) : 0;
     return true;
 }
 

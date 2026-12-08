@@ -193,6 +193,11 @@ private:
     unsigned long telemRenewMs_ = 0, frameMs_ = 0, statsStartMs_ = 0;
     unsigned framesInWindow_ = 0, completeInWindow_ = 0, packetsInWindow_ = 0;
     bool modelRequested_ = false;
+    // a model query the droid didn't answer (it wasn't on yet: the pairing came from storage): asked again once its
+    // telemetry comes in, a few times (an old firmware without the query never answers) (link thread)
+    unsigned long modelFailedMs_ = 0;
+    int modelRetries_ = 0;
+    static const int MODEL_RETRIES = 3;
     // hold action: what the UI holds and when it last said so (guarded); what the link thread sends (link thread)
     int holdGroup_ = -1, holdIndex_ = -1;
     unsigned long holdMs_ = 0;

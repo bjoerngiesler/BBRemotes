@@ -183,9 +183,9 @@ static void loadPrefs(const std::string& file, AppPrefs& m, DroidSetup& legacy, 
         size_t eq = line.find('=');
         if(eq == std::string::npos) continue;
         std::string k = line.substr(0, eq), v = line.substr(eq + 1);
-        if(k == "model") m.path = v;
-        else if(k == "modelZUp") m.zUp = v == "1";
-        else if(k == "modelTurns") m.turns = atoi(v.c_str()) & 3;
+        if(k == "model") m.appPath = v;
+        else if(k == "modelZUp") m.appZUp = v == "1";
+        else if(k == "modelTurns") m.appTurns = atoi(v.c_str()) & 3;
         else if(k == "fullscreen") m.fullscreen = v == "1";
         else if(k == "setup") m.current = v;
         else if(k == "transport") {
@@ -212,7 +212,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m, DroidSetup& legacy, 
 
 static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
-    f << "model=" << m.path << "\nmodelZUp=" << (m.zUp ? 1 : 0) << "\nmodelTurns=" << m.turns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
+    f << "model=" << m.appPath << "\nmodelZUp=" << (m.appZUp ? 1 : 0) << "\nmodelTurns=" << m.appTurns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
       << "\nsetup=" << (m.drafting ? m.draftPrevious : m.current)   // a setup being made isn't stored yet
       << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
     if(!m.defaultKey.empty()) f << "pairingKey=" << m.defaultKey << "\n";
@@ -223,12 +223,38 @@ static void savePrefs(const std::string& file, const AppPrefs& m) {
     for(int i = 0; i < 8; i++) f << "label.button" << i << "=" << m.buttonLabel[i] << "\n";
 }
 
+// The model choice belongs to the setup in use (or to the app without one): when the setup in use changes, its
+// choice becomes the one shown and edited (prefs.path, zUp, turns)
+static void loadModelChoice(AppPrefs& p) {
+    if(p.modelFromCommandLine) return;
+    const DroidSetup* s = p.currentSetup();
+    std::string owner = s != nullptr ? s->id : "";
+    if(owner == p.modelOwner) return;
+    p.modelOwner = owner;
+    p.path = s != nullptr ? s->model : p.appPath;
+    p.zUp = s != nullptr ? s->modelZUp : p.appZUp;
+    p.turns = s != nullptr ? s->modelTurns : p.appTurns;
+}
+
+// ... and a change in the settings window goes back to where it came from (not to a setup switched to meanwhile)
+static void storeModelChoice(AppPrefs& p) {
+    if(p.modelFromCommandLine) return;
+    DroidSetup* s = p.currentSetup();
+    if(s != nullptr && s->id == p.modelOwner) {
+        if(s->model == p.path && s->modelZUp == p.zUp && s->modelTurns == p.turns) return;
+        s->model = p.path; s->modelZUp = p.zUp; s->modelTurns = p.turns;
+        if(!(p.drafting && s == &p.draft) && !p.setupsDir.empty()) Setups::save(p.setupsDir, *s);   // a draft: once named
+    } else if(s == nullptr && p.modelOwner.empty()) {
+        p.appPath = p.path; p.appZUp = p.zUp; p.appTurns = p.turns;
+    }
+}
+
 static bool isUrdfPath(const std::string& p) { return p.size() > 5 && p.compare(p.size() - 5, 5, ".urdf") == 0; }
 
 // The single-file model (and the fallback when no URDF model is found at all: the simple D-O)
 static void applyModel(DroidView& droid, AppPrefs& m) {
     std::string error;
-    if(m.path.empty() || isUrdfPath(m.path)) {
+    if(m.path.empty() || isUrdfPath(m.path) || isModelName(m.path)) {   // URDF models: the stage loads them
         droid.loadSimpleDO();
         m.status = "D-O (simple, no model found)";
     } else if(droid.loadFile(m.path, m.zUp, m.turns, error)) {
@@ -744,7 +770,12 @@ int main(int argc, char** argv) {
         if(!made.empty()) prefs.current = made;
     }
     prefs.setups = Setups::load(prefs.setupsDir);
-    if(!opt.model.empty()) prefs.path = opt.model;
+    for(DroidSetup& s: prefs.setups) {   // setups from before models per droid: the model chosen for the app so far
+        if(!s.modelInherited) continue;
+        s.model = prefs.appPath; s.modelZUp = prefs.appZUp; s.modelTurns = prefs.appTurns; s.modelInherited = false;
+        Setups::save(prefs.setupsDir, s);
+    }
+    if(!opt.model.empty()) { prefs.path = opt.model; prefs.modelFromCommandLine = true; }
     if(opt.fullscreen >= 0) prefs.fullscreen = opt.fullscreen == 1;
     // Borderless full screen at the desktop resolution: covers panels, docks and the title bar
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (prefs.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
@@ -850,6 +881,7 @@ int main(int argc, char** argv) {
     startLink();
 
     DroidView droid;
+    loadModelChoice(prefs);   // the model chosen for the setup in use
     applyModel(droid, prefs);
     // The animated (URDF) model: the one the droid names, else D-O; a model file chosen in the settings wins
     DroidView urdfView;
@@ -1050,11 +1082,13 @@ int main(int argc, char** argv) {
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(105 * s, 16 * s), IM_COL32(6, 8, 11, 170));
         // which URDF model: the droid's, else D-O -- unless a model file was chosen in the settings
         std::string wantUrdf;
-        if(isUrdfPath(prefs.path)) wantUrdf = prefs.path;
-        else if(prefs.path.empty()) {   // the droid's model; D-O for an unknown droid (or none)
-            wantUrdf = findDroidModel(st.modelKnown && !st.modelName.empty() ? st.modelName : "DO", prefs.modelsDir);
-            if(wantUrdf.empty()) wantUrdf = findDroidModel("DO", prefs.modelsDir);
+        if(isModelName(prefs.path)) {   // a model chosen by name; if it's gone, the droid's own
+            wantUrdf = findDroidModel(prefs.path, prefs.modelsDir);
+            if(wantUrdf.empty()) wantUrdf = findModelForDroid(st.modelKnown ? st.modelName : "", st.droidType, prefs.modelsDir);
         }
+        else if(isUrdfPath(prefs.path)) wantUrdf = prefs.path;
+        else if(prefs.path.empty())   // the droid's model, else a generic one for its type (D-O for none)
+            wantUrdf = findModelForDroid(st.modelKnown ? st.modelName : "", st.droidType, prefs.modelsDir);
         // the droid's colours only for its own model, not for one chosen in the settings
         std::string wantColors = prefs.path.empty() ? st.modelColors : "";
         if((wantUrdf != urdfPath || wantColors != urdfColors) && wantUrdf != urdfFailed) {
@@ -1090,8 +1124,9 @@ int main(int argc, char** argv) {
             animator.update(dt, channels, base);
             std::map<std::string, float> joints = animator.joints();
             joints["base_x"] = joints["base_y"] = 0;   // the model stays on its spot on the stage
-            // framed like D-O (0.45 m tall, ground 0.126 m below the stage's centre): taller droids drawn smaller
-            const float refH = 0.45f, k = urdfView.urdfHeight() > 0.05f ? refH / urdfView.urdfHeight() : 1.0f;
+            // framed like D-O (0.45 m tall, ground 0.126 m below the stage's centre): taller droids drawn smaller,
+            // long and low ones (a mouse droid) by their length
+            const float refH = 0.45f, size = urdfView.urdfFrameSize(), k = size > 0.05f ? refH / size : 1.0f;
             urdfView.drawURDF(c.dl, c.P(640, 380), 800 * s * k, cam, joints, -0.126f / k);
         } else droid.draw(c.dl, c.P(640, 380), 800 * s, cam, pose);
         if(!droid.loaded() && !useUrdf) {
@@ -1231,6 +1266,7 @@ int main(int argc, char** argv) {
         }
         if(prefs.changed) {
             prefs.changed = false;
+            storeModelChoice(prefs);   // before the setup switch below shows the new setup's
             if(prefs.linkChanged) {
                 prefs.linkChanged = false;
                 link.stop();   // saves the pairing: now setups can be copied and deleted
@@ -1241,11 +1277,12 @@ int main(int argc, char** argv) {
                 startLink();
             }
             if(prefs.fullscreen != windowFullscreen) { SDL_SetWindowFullscreen(window, prefs.fullscreen); windowFullscreen = prefs.fullscreen; }
-            else {
-                std::string model = prefs.path + (prefs.zUp ? "|z" : "|y") + std::to_string(prefs.turns);
-                if(model != shownModel) { applyModel(droid, prefs); shownModel = model; }
-            }
             savePrefs(prefDir + "settings.txt", prefs);
+        }
+        {   // the model of the setup in use (it may have changed above, or with a new droid being set up)
+            loadModelChoice(prefs);
+            std::string model = prefs.path + (prefs.zUp ? "|z" : "|y") + std::to_string(prefs.turns);
+            if(model != shownModel) { applyModel(droid, prefs); shownModel = model; }
         }
 
         ImGui::Render();

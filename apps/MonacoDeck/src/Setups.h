@@ -1,7 +1,7 @@
 // Droid setups: how to reach one droid -- the transport, for a satellite transceiver also its USB port, protocol and
 // channel -- and, in a file of its own, the pairing and (for commercial droids) the mixes. Same idea as the Monaco
 // Remotes' stored protocols (see doc/menu-structure.md). Each setup lives in <settings>/setups/<id>.txt, its
-// pairing in <id>.bin; the id never changes, so renaming a setup only rewrites its .txt.
+// pairing in <id>.bin; the description also holds the model the builder chose for this droid; the id never changes, so renaming a setup only rewrites its .txt.
 #pragma once
 
 #include <string>
@@ -18,6 +18,13 @@ struct DroidSetup {
     int satChannel = 0;        // bridge, switched to this radio ("espnow", "xbee", "ble", "udp") and channel (0: default)
     std::string pairingKey;    // this droid's own password's key (hex; never the password); empty: the default password
     std::vector<std::string> pinnedActions;   // the droid's actions shown as buttons on the main screen ("Group/Name")
+    // The model the stage shows for this droid, whatever the droid names: a URDF model (.../model.urdf) or a single
+    // OBJ/STL file (with its up axis and quarter turns); empty: the droid's own model ("Automatic")
+    std::string model;
+    bool modelZUp = false;
+    int modelTurns = 0;
+    bool modelInherited = false;   // loaded from a setup file without a model line (made before models per droid):
+                                   // main gives it the app's model choice once
 };
 
 namespace Setups {

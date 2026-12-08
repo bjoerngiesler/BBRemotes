@@ -204,6 +204,7 @@ enum DroidType : uint8_t {
     DROID_TYPE_LEGGED_4         = 5,
     DROID_TYPE_HUMANOID         = 6,
     DROID_TYPE_VIRTUAL          = 7,  //!< a simulator or supervisor: not a physical droid
+    DROID_TYPE_STEERED          = 8,  //!< mouse droid type: steered wheels (car-like), statically stable
     DROID_TYPE_COUNT
 };
 const char* droidTypeName(uint8_t type);

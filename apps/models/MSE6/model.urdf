@@ -1,0 +1,97 @@
+<?xml version="1.0"?>
+<!-- Generic MSE-6 mouse droid for Monaco Deck and the Simulator: solid shapes, four wheels, the front ones steered. Written by make_model.py.
+     bbr:source says where a joint's value comes from, tried in order until one has data:
+       telemetry="<group>.<channel>"      an extended telemetry channel
+       state="speed|pitch|roll|heading"   base telemetry (the state packet; degrees and m/s as sent)
+       integrate="state.speed"            the integral of a source over time
+       odometry="x|y"                     position from speed over ground and base_yaw
+     scale and offset map the source's value to the joint (value * scale + offset).
+     Colours: by material name; colors.txt in this folder, or <folder>-colors.txt in the app's model folder,
+     overrides them ("name = r g b" or "name = #rrggbb"). -->
+<robot name="MSE6" xmlns:bbr="https://github.com/bjoerngiesler/BBRemotes">
+  <material name="black"><color rgba="0.11 0.12 0.13 1"/></material>
+  <material name="grey"><color rgba="0.38 0.40 0.43 1"/></material>
+  <material name="silver"><color rgba="0.74 0.76 0.79 1"/></material>
+  <link name="base_footprint">
+  </link>
+  <link name="base_x_link">
+  </link>
+  <link name="base_y_link">
+  </link>
+  <link name="yaw_link">
+  </link>
+  <joint name="base_x" type="prismatic">
+    <parent link="base_footprint"/><child link="base_x_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
+    <bbr:source telemetry="base.x"/>
+    <bbr:source odometry="x"/>
+  </joint>
+  <joint name="base_y" type="prismatic">
+    <parent link="base_x_link"/><child link="base_y_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
+    <bbr:source telemetry="base.y"/>
+    <bbr:source odometry="y"/>
+  </joint>
+  <joint name="base_yaw" type="continuous">
+    <parent link="base_y_link"/><child link="yaw_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 0 1"/>
+    <bbr:source telemetry="base.yaw"/>
+    <bbr:source state="heading" scale="-0.01745329"/>
+  </joint>
+  <link name="body">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="body.stl"/></geometry><material name="black"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="panels.stl"/></geometry><material name="grey"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="sensor.stl"/></geometry><material name="silver"/></visual>
+    <inertial><origin xyz="0 0 0.06"/><mass value="0.9"/><inertia ixx="0.002" iyy="0.007" izz="0.008" ixy="0" ixz="0" iyz="0"/></inertial>
+  </link>
+  <joint name="body" type="fixed">
+    <parent link="yaw_link"/><child link="body"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/>
+  </joint>
+  <link name="steer_l">
+  </link>
+  <joint name="steer_l" type="revolute">
+    <parent link="body"/><child link="steer_l"/>
+    <origin xyz="0.09500 0.05800 0.02200" rpy="0 0 0"/><axis xyz="0 0 1"/><limit lower="-0.6" upper="0.6" effort="10" velocity="10"/>
+    <bbr:source telemetry="drive.steer"/>
+  </joint>
+  <link name="wheel_fl">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="wheel_l.stl"/></geometry><material name="grey"/></visual>
+  </link>
+  <joint name="wheel_fl" type="continuous">
+    <parent link="steer_l"/><child link="wheel_fl"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <bbr:source integrate="state.speed" scale="45.45455"/>
+  </joint>
+  <link name="wheel_rl">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="wheel_l.stl"/></geometry><material name="grey"/></visual>
+  </link>
+  <joint name="wheel_rl" type="continuous">
+    <parent link="body"/><child link="wheel_rl"/>
+    <origin xyz="-0.09500 0.05800 0.02200" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <bbr:source integrate="state.speed" scale="45.45455"/>
+  </joint>
+  <link name="steer_r">
+  </link>
+  <joint name="steer_r" type="revolute">
+    <parent link="body"/><child link="steer_r"/>
+    <origin xyz="0.09500 -0.05800 0.02200" rpy="0 0 0"/><axis xyz="0 0 1"/><limit lower="-0.6" upper="0.6" effort="10" velocity="10"/>
+    <bbr:source telemetry="drive.steer"/>
+  </joint>
+  <link name="wheel_fr">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="wheel_r.stl"/></geometry><material name="grey"/></visual>
+  </link>
+  <joint name="wheel_fr" type="continuous">
+    <parent link="steer_r"/><child link="wheel_fr"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <bbr:source integrate="state.speed" scale="45.45455"/>
+  </joint>
+  <link name="wheel_rr">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="wheel_r.stl"/></geometry><material name="grey"/></visual>
+  </link>
+  <joint name="wheel_rr" type="continuous">
+    <parent link="body"/><child link="wheel_rr"/>
+    <origin xyz="-0.09500 -0.05800 0.02200" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <bbr:source integrate="state.speed" scale="45.45455"/>
+  </joint>
+</robot>
