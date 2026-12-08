@@ -1,5 +1,5 @@
 Monaco Deck's settings window (View/Back, or a click on the droid pill), the counterpart of the Monaco Remotes' menu
-(`apps/MonacoRemotes/doc/menu-structure.md`). Tabs instead of a menu tree; the steps of a tab replace its content.
+([`apps/MonacoRemotes/doc/menu-structure.md`](../../MonacoRemotes/doc/menu-structure.md)). Tabs instead of a menu tree; the steps of a tab replace its content.
 
 * Droids
     * <Setup in use>                      name (accent colour), transport, the link's state or error

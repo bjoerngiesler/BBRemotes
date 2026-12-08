@@ -137,7 +137,7 @@ No remote needed, but a shorter range than the remotes' radios.
 
 ## Optional test 6: SatBridge boards (ESP-NOW)
 
-A SatBridge board is a small ESP32 board, a Seeed XIAO ESP32-S3 or C3 with `apps/SatBridge` from the BBRemotes repository, flashed with PlatformIO (`pio run -t upload` in that folder). It does what a remote does in bridge mode, on ESP-NOW. Two boards (or a board and a Monaco remote with `--sat-bridge espnow`) stand in for an ESP-NOW droid:
+A SatBridge board is a small ESP32 board, a Seeed XIAO ESP32-S3 or C3 with [`apps/SatBridge`](../apps/SatBridge/) from the BBRemotes repository, flashed with PlatformIO (`pio run -t upload` in that folder). It does what a remote does in bridge mode, on ESP-NOW. Two boards (or a board and a Monaco remote with `--sat-bridge espnow`) stand in for an ESP-NOW droid:
 
 ```
 Monaco Deck --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --sat (Mac)

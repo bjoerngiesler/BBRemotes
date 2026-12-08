@@ -26,6 +26,7 @@ on the selected (inverted) entry.
             * <Button 1..n>               immediate, on/off toggle, incremental rotation / translation, shown by icon
     * LED Brightness... [bulb]
     * Joystick Deadband... [crosshair]
+    * Password... [key]                   the default password; the left remote passes it on to the right one
     * Channel... [antenna]
     * Parameters... [x=]                  the partner remote's, if one is paired
     * Unpair <remote>... [broken link]    or "Pair remote..." [link] if none is paired
@@ -35,6 +36,6 @@ Notes
   right away, so there is no Save.
 * A droid on the remotes' own transport joins their link ("default"): only one such droid at a time. It is listed
   under its droid's name; deleting it isn't possible (unpair it instead), and the partner remote is never shown as
-  its droid. See doc/ideas/Networks.md for the clean solution, parked.
+  its droid. See [doc/ideas/Networks.md](../../../doc/ideas/Networks.md) for the clean solution, parked.
 * Backing out of the droid search before pairing goes back to the setup that was current before.
 * Long data lists (parameter values, mix inputs) have no icons: an icon makes a row twice as high.

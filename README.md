@@ -235,7 +235,7 @@ afford more.
 
 | Path | What |
 |---|---|
-| [`src`](src) | The library (PlatformIO / Arduino: `LibBBRemotes.h`) |
+| [`src`](src) | The library (PlatformIO / Arduino: [`LibBBRemotes.h`](src/LibBBRemotes.h)) |
 | [`host`](host) | Arduino compatibility layer and BLE backends for macOS and Linux |
 | [`apps/MonacoRemotes`](apps/MonacoRemotes) | Firmware of the Monaco remotes |
 | [`apps/MonacoDeck`](apps/MonacoDeck) | Monaco Deck, the handheld and PC transmitter |

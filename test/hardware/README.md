@@ -1,8 +1,8 @@
 # Hardware tests
 
 These tests run on a real board and are **not** part of normal builds: library users only compile
-`src/`, and nothing here is built unless you run it explicitly. Each test is a standalone PlatformIO
-project; `run.py` flashes it, reads the board's serial output, and exits with 0 (passed) or 1.
+[`src/`](../../src/), and nothing here is built unless you run it explicitly. Each test is a standalone PlatformIO
+project; [`run.py`](run.py) flashes it, reads the board's serial output, and exits with 0 (passed) or 1.
 
 ```
 ~/.platformio/penv/bin/python test/hardware/run.py storage

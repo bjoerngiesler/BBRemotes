@@ -2,7 +2,7 @@
 
 This document describes the Monaco protocol at byte level: enough to write a compatible implementation,
 for example in Python or on another microcontroller, or to read packet dumps. The reference
-implementation is `src/MCS/` (packet definitions in [BBRMPacket.h](../src/MCS/BBRMPacket.h), behaviour in
+implementation is [`src/MCS/`](../src/MCS/) (packet definitions in [BBRMPacket.h](../src/MCS/BBRMPacket.h), behaviour in
 [BBRMProtocol.cpp](../src/MCS/BBRMProtocol.cpp)). When this document and the code disagree, the code
 wins, and this document has a bug.
 
@@ -27,7 +27,7 @@ range who knows this document can talk to your droid.
 ## Conventions
 
 **Byte offsets** in this document count from the start of the 18-byte packet: byte 0 is the header, bytes
-1..16 the payload, byte 17 the CRC. (The comments in BBRMPacket.h count from the start of each payload
+1..16 the payload, byte 17 the CRC. (The comments in [BBRMPacket.h](../src/MCS/BBRMPacket.h) count from the start of each payload
 struct instead, so they are one less.)
 
 **Bit fields** are packed **LSB first**: the first field of a struct starts at bit 0 of its first byte,
@@ -447,7 +447,7 @@ in the request.
 ### Keys
 
 Every node has a **pairing key** K: 16 bytes, PBKDF2-HMAC-SHA256 of a password with the salt
-`BBRemotes pairing key v1` and 4096 iterations. A droid gets it at build time (scripts/bbr_pairing_key.py
+`BBRemotes pairing key v1` and 4096 iterations. A droid gets it at build time ([scripts/bbr_pairing_key.py](../scripts/bbr_pairing_key.py)
 passes it to the compiler as `BBR_PAIRING_KEY`); remotes, Monaco Deck and the simulator derive it from a
 password the builder enters. The **key ID** is the first 4 bytes of HMAC-SHA256(K, "id"), read
 little-endian: a non-secret fingerprint that tells a remote which password a droid uses. All HMACs are
@@ -614,13 +614,13 @@ declared type of the next field changes size, so the same struct comes out with 
 different size. The packet structs ask for the GCC layout explicitly (`gcc_struct`) where the compiler
 supports it. Size checks at compile time catch most wrong layouts; beyond that, every Monaco protocol
 checks the bit positions against known bytes when it starts (`wireFormatOK()`) and refuses to start if
-they are wrong, and the test suite in `test/host` compares whole packets with fixed bytes.
+they are wrong, and the test suite in [`test/host`](../test/host/) compares whole packets with fixed bytes.
 
 An implementation in another language should encode the fields explicitly, as described above.
 
 ## Worked examples
 
-These are the "golden" packets from `test/host/test_main.cpp`.
+These are the "golden" packets from [`test/host/test_main.cpp`](../test/host/test_main.cpp).
 
 **Discovery broadcast**, `0b003e00000952656d6f74650000000000d8`:
 

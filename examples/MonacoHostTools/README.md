@@ -2,14 +2,14 @@
 
 Small programs that run BBRemotes on macOS or Linux, without Arduino. They use the real protocol code (discovery, pairing, control, telemetry, mixes, parameters), so they are useful for trying out protocol changes, for testing remotes without a droid, and for driving simulations.
 
-- `monaco_rx`: a receiver that behaves like a small droid. It has the inputs `turn` and `vel` (default mixes from axes 0 and 1), accepts pairing, prints what it receives, and sends telemetry back at 10 Hz. Example parameters of every type for configurators (see the comment at the top of `monaco_rx.cpp`).
+- `monaco_rx`: a receiver that behaves like a small droid. It has the inputs `turn` and `vel` (default mixes from axes 0 and 1), accepts pairing, prints what it receives, and sends telemetry back at 10 Hz. Example parameters of every type for configurators (see the comment at the top of [`monaco_rx.cpp`](monaco_rx.cpp)).
 - `monaco_tx`: a transmitter. It discovers receivers, pairs with one, sends a sine on axis 1 and a cosine on axis 0 at 25 Hz, and prints the telemetry it gets back.
-- `monaco_simbridge`: SimBridge without the ESP32. A receiver named "SimBridge" with D-O's inputs and default mixes (like `examples/SimBridge`) that serves the browser simulations (D-O, BB-8: button "Network remote") and the remote viewer over a WebSocket on `ws://localhost:7702`, with the same text lines as SimBridge's USB serial: `AX L JoyH=... JoyV=...` (the raw axes of each packet, labelled with Monaco Remotes' axis names, for working on mappings) and `BBR turn=... vel=...` (all inputs after mixing) to the simulation, `TEL speed=... heading=...` back to the remote. It also sends `NODE paired "<name>" <address>` when a remote pairs and `LOG <text>` with a SatBridge's log lines. Formats and the input/mix table are in `../SimBridge/src/SimBridgeCore.h`, shared with the ESP32 SimBridge. Any WebSocket client can connect, e.g. an automation script.
-- `viewer.html`: the remote viewer. Open it in any browser while `monaco_simbridge` runs; it connects to `ws://localhost:7702` (or `?ws=ws://host:port`) and shows each remote (left = primary, right = secondary) live: joystick, roll/pitch and heading, accelerometer, pots, battery, buttons and packet rate, plus all receiver inputs after mixing and an event log.
+- `monaco_simbridge`: SimBridge without the ESP32. A receiver named "SimBridge" with D-O's inputs and default mixes (like [`examples/SimBridge`](../SimBridge/)) that serves the browser simulations (D-O, BB-8: button "Network remote") and the remote viewer over a WebSocket on `ws://localhost:7702`, with the same text lines as SimBridge's USB serial: `AX L JoyH=... JoyV=...` (the raw axes of each packet, labelled with Monaco Remotes' axis names, for working on mappings) and `BBR turn=... vel=...` (all inputs after mixing) to the simulation, `TEL speed=... heading=...` back to the remote. It also sends `NODE paired "<name>" <address>` when a remote pairs and `LOG <text>` with a SatBridge's log lines. Formats and the input/mix table are in [`../SimBridge/src/SimBridgeCore.h`](../SimBridge/src/SimBridgeCore.h), shared with the ESP32 SimBridge. Any WebSocket client can connect, e.g. an automation script.
+- [`viewer.html`](viewer.html): the remote viewer. Open it in any browser while `monaco_simbridge` runs; it connects to `ws://localhost:7702` (or `?ws=ws://host:port`) and shows each remote (left = primary, right = secondary) live: joystick, roll/pitch and heading, accelerometer, pots, battery, buttons and packet rate, plus all receiver inputs after mixing and an event log.
 
 ## Transports
 
-All three programs take the same options (`Transport.h`):
+All three programs take the same options ([`Transport.h`](Transport.h)):
 
 | Option | Transport |
 |---|---|
@@ -54,4 +54,4 @@ To reach an ESP32 running `MUDPProtocol` on the same Wi-Fi, use `--lan` (the int
 
 ## Host build of the library
 
-`../../host/` contains a minimal Arduino API (`Arduino.h`: `String`, `Serial`, `millis()`, `delay()` on the system clock, `HardwareSerial::openDevice()` for serial ports) that is enough to compile the whole library. With `BBR_HOST` defined (the header does that), `BBR_HAS_UDP` is on and ESP-NOW is off. To use it in your own program, compile all of `../../src/**/*.cpp` and `../../host/arduino_host.cpp` with `-I../../host/include -I../../src`, as the Makefile does.
+[`../../host/`](../../host/) contains a minimal Arduino API ([`Arduino.h`](../../host/include/Arduino.h): `String`, `Serial`, `millis()`, `delay()` on the system clock, `HardwareSerial::openDevice()` for serial ports) that is enough to compile the whole library. With `BBR_HOST` defined (the header does that), `BBR_HAS_UDP` is on and ESP-NOW is off. To use it in your own program, compile all of `../../src/**/*.cpp` and [`../../host/arduino_host.cpp`](../../host/arduino_host.cpp) with `-I../../host/include -I../../src`, as the Makefile does.

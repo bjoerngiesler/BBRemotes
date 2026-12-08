@@ -1,9 +1,9 @@
 # TODO for 1.0: protocol, tests, encryption, release
 
-Tasks for Claude Code that are not safety-related; the safety tasks are in TODO-Safety.md. Each task names the
+Tasks for Claude Code that are not safety-related; the safety tasks are in [TODO-Safety.md](TODO-Safety.md). Each task names the
 files to start from, what to do and how to verify it. Keep the existing code style.
 
-The wire-format changes (V1 here, S4 and S5 in TODO-Safety.md) go into **one** format change, so 1.0 breaks
+The wire-format changes (V1 here, S4 and S5 in [TODO-Safety.md](TODO-Safety.md)) go into **one** format change, so 1.0 breaks
 compatibility once, not three times. Do V1 together with S4/S5.
 
 ---
@@ -14,10 +14,10 @@ Today neither the packet header nor the pairing packets carry a version, while t
 still change between versions. A remote with old firmware and a droid with new firmware fail silently.
 
 - Add a protocol version byte to the pairing discovery and pairing request/reply packets
-  (`MPairingPacket`, src/MCS/BBRMPacket.h).
+  (`MPairingPacket`, [src/MCS/BBRMPacket.h](../src/MCS/BBRMPacket.h)).
 - On mismatch: pairing reply with a new result `PAIRING_REPLY_INCOMPATIBLE_VERSION`; Deck and remotes show
   "Droid firmware too old/new" instead of failing silently.
-- Bump `library.json` / `library.properties` to 1.0.0 with the release. Define in the README what 1.0 promises
+- Bump [`library.json`](../library.json) / [`library.properties`](../library.properties) to 1.0.0 with the release. Define in the README what 1.0 promises
   (API, wire format, or both) and how future versions handle compatibility. Remove or reword "the protocol can
   still change between versions".
 
@@ -27,14 +27,14 @@ the message.
 Done: `MONACO_PROTOCOL_VERSION` = 1 (5 bits in discovery byte 4 and request byte 5, a byte in the reply). Old
 nodes (version 0) say OK without checking, so the requester checks the reply's version too.
 `MProtocol::lastPairingError()` / `pairingErrorText()`; Deck and remotes show "Droid firmware too old/new". README:
-"Compatibility" paragraph. Version 1.0.0 in library.json, library.properties and BBRConfig.h.
+"Compatibility" paragraph. Version 1.0.0 in library.json, [library.properties](../library.properties) and [BBRConfig.h](../src/BBRConfig.h).
 
 Added: paired nodes compare the protocol version the other announces (came-alive, discovery, pairing reply);
 on a mismatch its packets are ignored, except pairing, until the versions match (`MProtocol::versionError()`;
 Deck's status line and the remote say which side to update). `CONFIG_GET_VERSION` (26) /
-`retrieveVersion()`: library version (`BBR_VERSION_*` in BBRConfig.h), protocol version and the firmware
+`retrieveVersion()`: library version (`BBR_VERSION_*` in [BBRConfig.h](../src/BBRConfig.h)), protocol version and the firmware
 version set with `setFirmwareVersion()`; Deck shows it in the model panel, the remotes on the Info screen. The
-host tests check that `BBR_VERSION_*` matches library.json and library.properties, so bump all three together.
+host tests check that `BBR_VERSION_*` matches library.json and [library.properties](../library.properties), so bump all three together.
 
 ## V2. Wire format independent of the compiler (done)
 
@@ -48,9 +48,9 @@ packets.
 - add golden-byte tests (T1) that run on every compiler in CI, plus a `static_assert` per compiler where possible.
 - Decide before the Windows port, ideally before 1.0.
 
-Done (the structs stay; no explicit serializer): `BBR_PACKED` (BBRConfig.h) asks for GCC bit field layout with
+Done (the structs stay; no explicit serializer): `BBR_PACKED` ([BBRConfig.h](../src/BBRConfig.h)) asks for GCC bit field layout with
 `gcc_struct` where the compiler knows it (GCC for MinGW); Clang for MinGW needs `-mno-ms-bitfields`, MSVC is
-refused with an #error. Size and offset `static_assert`s in BBRMPacket.h name the fix when they fail (checked by
+refused with an #error. Size and offset `static_assert`s in [BBRMPacket.h](../src/MCS/BBRMPacket.h) name the fix when they fail (checked by
 simulating `ms_struct`). `wireFormatOK()` checks the bit positions of every packet type against known bytes;
 every protocol's init() runs it and fails if it fails, so a wrong layout can't go unnoticed on any platform. CI
 runs the host tests (golden bytes) on Linux/GCC x86_64 and macOS/Clang arm64. Open: try a MinGW build when the
@@ -58,24 +58,24 @@ Windows port starts.
 
 ## V3. Protocol specification (done)
 
-- Write doc/Protocol.md: the wire format as a standalone spec, so others can implement clients (Python, ROS, ...)
+- Write [doc/Protocol.md](Protocol.md): the wire format as a standalone spec, so others can implement clients (Python, ROS, ...)
   without reading the headers:
   - packet layout byte by byte and bit by bit, for every packet type,
   - pairing flow (discovery, request, reply, introduction, unpair) as a sequence,
   - configuration and parameter packets, string chunking,
   - telemetry and extended telemetry,
   - the satellite line format,
-  - versioning rules (V1), and the safety behaviour from TODO-Safety.md (timeout, re-arm, E-stop, heartbeat).
-- src/MCS/BBRMPacket.h currently points to the old `bjoerngiesler/Droids` wiki: point to doc/Protocol.md instead.
+  - versioning rules (V1), and the safety behaviour from [TODO-Safety.md](TODO-Safety.md) (timeout, re-arm, E-stop, heartbeat).
+- [src/MCS/BBRMPacket.h](../src/MCS/BBRMPacket.h) currently points to the old `bjoerngiesler/Droids` wiki: point to [doc/Protocol.md](Protocol.md) instead.
 
-Done: doc/Protocol.md, with the golden packets as worked examples; the CRC and bit layout descriptions are
-checked against them. BBRMPacket.h points to it.
+Done: [doc/Protocol.md](Protocol.md), with the golden packets as worked examples; the CRC and bit layout descriptions are
+checked against them. [BBRMPacket.h](../src/MCS/BBRMPacket.h) points to it.
 
 ## T1. Host tests for the library core (done)
 
 The core is covered only indirectly today (Deck loopback `make check`, the simulator test); test/hardware only
-has the NVS storage test. Add `test/host`, built and run in CI next to the existing checks
-(.github/workflows/build.yml, "Tests" step):
+has the NVS storage test. Add [`test/host`](../test/host/), built and run in CI next to the existing checks
+([.github/workflows/build.yml](../.github/workflows/build.yml), "Tests" step):
 
 - Golden bytes: known `MPacket`s (control, state, config, pairing, telemetry) serialize to exactly these 18 bytes,
   and deserialize back. Also `serializeSatLine()` / `deserializeSatLine()` and `SatLineReader` resync after garbage.
@@ -85,7 +85,7 @@ has the NVS storage test. Add `test/host`, built and run in CI next to the exist
   chunks), secret parameters never sent back.
 - Storage round trip on the host storage backend (pairing and mixes survive a restart).
 
-The safety tests (S8 in TODO-Safety.md) go into the same `test/host`.
+The safety tests (S8 in [TODO-Safety.md](TODO-Safety.md)) go into the same [`test/host`](../test/host/).
 
 Done: test/host runs in CI (golden bytes, Sat lines, mixes, safety, builder ID, link stats). A `Bus` connects
 in-memory nodes so they answer each other, with a tap to drop or change packets on the way. Pairing (discovery,
@@ -95,11 +95,11 @@ while read) and storage (round trip, other inputs, damaged block, file storage).
 
 ## E1. Transport encryption and password pairing (done, except XBee encryption)
 
-Status (2026-12-06): done in the library, the remotes, Monaco Deck and the simulator; see doc/Security.md and
-doc/Protocol.md (Keys, the pairing sequence, Sat `~key` lines). BBRCrypto (SHA-256, HMAC, PBKDF2, PairingKey);
+Status (2026-12-06): done in the library, the remotes, Monaco Deck and the simulator; see [doc/Security.md](Security.md) and
+[doc/Protocol.md](Protocol.md) (Keys, the pairing sequence, Sat `~key` lines). BBRCrypto (SHA-256, HMAC, PBKDF2, PairingKey);
 4-packet handshake (request, challenge, proof, reply), protocol version stays 1; link keys per pairing;
 ESP-NOW encrypted peers (hardware-verified: paired control at 25 Hz, a node with another key is dropped,
-re-pairing persists across reboots, Deck through two SatBridges); scripts/bbr_pairing_key.py as the library's
+re-pairing persists across reboots, Deck through two SatBridges); [scripts/bbr_pairing_key.py](../scripts/bbr_pairing_key.py) as the library's
 PlatformIO extraScript (droids need no platformio.ini change; the remotes set `custom_bbr_password = optional`);
 the remotes' link was ESP-NOW (encrypted) in 1.0.0 and is XBee again since (most ESP32s have no external
 antenna; unencrypted until XBee encryption comes, -DINTERREMOTE_TYPE='E' brings ESP-NOW back); password on the
@@ -129,7 +129,7 @@ and without a computer at the remote.
 - The key is only as strong as the password: warn when a password is short (under 10 characters).
 - Key ID: a short, non-secret value derived from the key (e.g. the first 4 bytes of HMAC(key, "id")), so a
   remote can tell which of its keys a droid uses. It reveals nothing a recorded pairing doesn't.
-- Replaces the fixed default `pairingSecret_ = 0xbabeface` (src/MCS/BBRMProtocol.cpp ~line 22).
+- Replaces the fixed default `pairingSecret_ = 0xbabeface` ([src/MCS/BBRMProtocol.cpp](../src/MCS/BBRMProtocol.cpp) ~line 22).
 
 **On the droid: the password at build time**
 
@@ -162,7 +162,7 @@ and without a computer at the remote.
 
 **Transports**
 
-- ESP-NOW: peers are added with `encrypt = false` (src/MCS/ESP/BBRMESPProtocol.cpp, ~lines 28, 86, 360). Add
+- ESP-NOW: peers are added with `encrypt = false` ([src/MCS/ESP/BBRMESPProtocol.cpp](../src/MCS/ESP/BBRMESPProtocol.cpp), ~lines 28, 86, 360). Add
   paired peers encrypted, with the pairing's key as LMK; set the PMK to a fixed BBRemotes value. Check the limit
   of encrypted peers (default 7, configurable) against the number of remotes and droids a node pairs with, and
   check what ESP-NOW does against replayed packets.
@@ -189,7 +189,7 @@ missing `bbr_password.txt` stops the build.
 ## A1. Actions (done in the library and Deck; remotes open)
 
 R2-type droids have more functions than the remotes have buttons, and most are simple: open a door, extend an
-arm. Done: `ActionRegistry` (BBRActions.h): groups of named actions, trigger / toggle / hold. Config types
+arm. Done: `ActionRegistry` ([BBRActions.h](../src/BBRActions.h)): groups of named actions, trigger / toggle / hold. Config types
 27..31: list (any paired node), perform (only the active transmitter, link up, no E-stop). Holds stop without
 renewal within 300 ms, on link loss, E-stop and takeover. Monaco Deck lists them and pins them as buttons on
 its main screen. No button bindings in 1.0 (byte 4 of the action info packet stays reserved for them). Host
@@ -201,7 +201,7 @@ holds every ~100 ms while held); check everything on the hardware.
 - (done) apps/MonacoRemotes/src/Todo/RRemote.cpp describes itself as "Main subsystem for the BB8 remote": rename/clean
   up or remove if unused; the `Todo` directory name should not ship in 1.0. (Björn: being removed; the .cpp is
   gone, include/Todo/RRemote.h and its includes in src/UI are still there.)
-- (done) library.json: renamed to "BBRemotes", new description and keywords; library.properties (was empty)
+- (done) library.json: renamed to "BBRemotes", new description and keywords; [library.properties](../library.properties) (was empty)
   filled in for the Arduino Library Manager.
 - (done) FIXME builder ID: discovery ignores nodes whose builder ID is set and differs from ours (0 = any).
 - (done) README images: links checked; real photos of the remotes (doc/images/remotes-pair-real*.jpg, resized,
@@ -216,10 +216,10 @@ expectations and keeps bug reports focused.
 
 ## R3. Maintainability (after 1.0, no rush)
 
-- Large files: src/MCS/BBRMProtocol.cpp (~1500 lines), host/ble_bluez.cpp (~1200), apps/MonacoRemotes/src/
-  RemoteSubsys.cpp (~1400), apps/MonacoDeck/src/main.cpp (~1200). Split along natural seams (pairing, config,
+- Large files: [src/MCS/BBRMProtocol.cpp](../src/MCS/BBRMProtocol.cpp) (~1500 lines), [host/ble_bluez.cpp](../host/ble_bluez.cpp) (~1200), apps/MonacoRemotes/src/
+  [RemoteSubsys.cpp](../apps/MonacoRemotes/src/RemoteSubsys.cpp) (~1400), [apps/MonacoDeck/src/main.cpp](../apps/MonacoDeck/src/main.cpp) (~1200). Split along natural seams (pairing, config,
   telemetry; UI panels) when they next need larger changes, not as a separate refactoring.
-- CONTRIBUTING.md: how to build, run the tests, add a transport or a droid model, and the PR expectations. (done)
+- [CONTRIBUTING.md](../CONTRIBUTING.md): how to build, run the tests, add a transport or a droid model, and the PR expectations. (done)
 
 ## P1. Spektrum satellite receiver (after 1.0)
 
@@ -237,7 +237,7 @@ next to) its Monaco one, and its inputs and mixes stay the same.
   layout as well.
 - New `SpektrumProtocol` (+ `SpektrumReceiver`) for the reserved `SPEKTRUM_DSSS` type, under `src/Spektrum/`,
   behind a `BBR_HAS_SPEKTRUM` switch. Receiver only: `createTransmitter()` returns `nullptr`,
-  `numTransmitterTypes()` 0. See "A protocol of its own" in CONTRIBUTING.md, especially the receiver
+  `numTransmitterTypes()` 0. See "A protocol of its own" in [CONTRIBUTING.md](../CONTRIBUTING.md), especially the receiver
   requirements.
 - Serial port and pins as protocol settings (`protocolSpecific`), or a setup callback like
   `MUDPProtocol::setNetworkSetupCallback()`. Frame format, check against a real satellite: 115200 8N1, a 16-byte
@@ -251,7 +251,7 @@ next to) its Monaco one, and its inputs and mixes stay the same.
   when the frames stop (a satellite stops sending as soon as it loses the signal, so the comm timeout catches a
   lost link without special handling), `deliver()` for re-arming at neutral.
 - One-way link: no configurator, no telemetry, no parameters. Mixes come from the droid's defaults or its
-  storage. Document that in Safety.md and Security.md.
+  storage. Document that in [Safety.md](Safety.md) and [Security.md](Security.md).
 - Optional: bind directly with the pulse sequence on the data line at power-up, as flight controllers do, so no
   Spektrum receiver is needed.
 
@@ -261,7 +261,7 @@ transmitter through a satellite.
 
 ## P2. Protocols from outside the library (after 1.0)
 
-Today every protocol is wired into the library: a `ProtocolType` value in BBRTypes.h, a `case` in
+Today every protocol is wired into the library: a `ProtocolType` value in [BBRTypes.h](../src/BBRTypes.h), a `case` in
 `ProtocolFactory::getOrCreateProtocol()` and `describeStoredProtocol()`, and type switches in the apps. So someone
 who implements a protocol for their own radio has to change BBRemotes or fork it. An abstract factory that
 protocols register with at run time would let them keep it in their own code or library.
@@ -282,9 +282,9 @@ protocols register with at run time would let them keep it in their own code or 
 - API stability: once registration exists, `Protocol`, `Transmitter` and `Receiver` (including the protected parts
   a subclass uses: `commHappened()`, `noteIncoming()`, `deliver()`, ...) become public API that third-party code
   depends on. Decide what is stable, and mark it in the headers.
-- CONTRIBUTING.md: describe the out-of-tree route in "A protocol of its own". The safety requirements for receivers
+- [CONTRIBUTING.md](../CONTRIBUTING.md): describe the out-of-tree route in "A protocol of its own". The safety requirements for receivers
   apply all the same.
 
-Verify: a host test registers a test protocol from outside `src/`, stores and reloads it through
+Verify: a host test registers a test protocol from outside [`src/`](../src/), stores and reloads it through
 `ProtocolFactory`, and checks that a build without that registration keeps the stored block untouched and lists
 it as unknown.

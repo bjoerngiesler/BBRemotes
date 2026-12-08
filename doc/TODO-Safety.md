@@ -9,16 +9,16 @@ with large droids (100 kg R2 units driving off stage edges). Today the library d
 the droid's code asks it to.
 
 Current state (checked on commit 4e872ed):
-- `Protocol::step()` (src/BBRProtocol.cpp, ~line 341) only calls the comm timeout watchdog if one was registered
+- `Protocol::step()` ([src/BBRProtocol.cpp](../src/BBRProtocol.cpp), ~line 341) only calls the comm timeout watchdog if one was registered
   with `setCommTimeoutWatchdog()`. `commTimeoutSeconds_` defaults to 0, the callback to `nullptr`.
-- Inputs registered with `Receiver::addInput()` (src/BBRReceiver.h) are `float&` references or callbacks; on a
+- Inputs registered with `Receiver::addInput()` ([src/BBRReceiver.h](../src/BBRReceiver.h)) are `float&` references or callbacks; on a
   timeout they keep their last value.
-- The timer is reset only by primary control packets (`commHappened()` in src/MCS/BBRMProtocol.cpp ~line 143).
+- The timer is reset only by primary control packets (`commHappened()` in [src/MCS/BBRMProtocol.cpp](../src/MCS/BBRMProtocol.cpp) ~line 143).
   Keep it that way.
-- The watchdog callbacks in examples/MCSReceiver, examples/SimBridge and examples/MonacoHostTools/monaco_rx.cpp
+- The watchdog callbacks in examples/MCSReceiver, examples/SimBridge and [examples/MonacoHostTools/monaco_rx.cpp](../examples/MonacoHostTools/monaco_rx.cpp)
   only print a message. Only the README's minimal droid zeroes its inputs.
 - Monaco Deck already sends neutral values when its UI thread stops calling `setInput()`
-  (apps/MonacoDeck/src/Link.h, INPUT_TIMEOUT_MS). Good; the remotes don't have an equivalent yet.
+  ([apps/MonacoDeck/src/Link.h](../apps/MonacoDeck/src/Link.h), INPUT_TIMEOUT_MS). Good; the remotes don't have an equivalent yet.
 
 ---
 
@@ -49,7 +49,7 @@ Simulator and the left remote's inter-remote link got watchdogs (they had none).
 - Default failsafe value: the input's mix evaluated with all axes centered / buttons released (i.e. "neutral").
 - Per-input override, e.g. `rx->setFailsafe(input, value)` and `rx->setFailsafeHold(input)` (keep last value, for
   a dome or lights).
-- Document the order (inputs first, then callback) in BBRProtocol.h.
+- Document the order (inputs first, then callback) in [BBRProtocol.h](../src/BBRProtocol.h).
 
 Verify: unit test (see S8) and the loopback test.
 
@@ -73,7 +73,7 @@ and when a transmitter is paired. SimBridge and monaco_rx opt in their custom-na
 
 ## S4. Emergency stop bit (wire format) (done)
 
-- `MControlPacket` (src/MCS/BBRMPacket.h) uses bits 0..103 of its 16-byte payload; bits 104..127 are free. Add
+- `MControlPacket` ([src/MCS/BBRMPacket.h](../src/MCS/BBRMPacket.h)) uses bits 0..103 of its 16-byte payload; bits 104..127 are free. Add
   an `estop : 1` bit.
 - Evaluated by the library, independent of any mix, so it cannot be remapped away over the air.
 - On the droid it latches: inputs go to failsafe, a new `setEstopCallback()` is called, and the state stays
@@ -110,7 +110,7 @@ UI delivers input; MCSTransmitter and monaco_tx too.
 - (done) Expose link quality in the API: `Protocol::linkStats(addr)` (last-packet age, packets per second, longest
   gap in the last 2..4 s). Deck warns "weak link" in its status line. Not a loss percentage: the 3-bit sequence
   number wraps too fast and counts packets to all nodes; S5's per-frame counter will give exact loss. The remotes
-  already have their own signal widgets (UI.cpp); switching them to linkStats() is optional.
+  already have their own signal widgets ([UI.cpp](../apps/MonacoRemotes/src/UI/UI.cpp)); switching them to linkStats() is optional.
 
 ## S7. Mix sanity check (done)
 
@@ -124,7 +124,7 @@ at rest would use 0.5 as its failsafe value and arm at half speed.
 
 ## S8. Tests (done)
 
-- Host unit tests for the library core (new `test/host`, built in CI):
+- Host unit tests for the library core (new [`test/host`](../test/host/), built in CI):
   - failsafe values written on timeout, callback order (S2),
   - re-arm logic (S3),
   - E-stop latch (S4), heartbeat timeout (S5),
@@ -146,7 +146,7 @@ monaco_tx -> monaco_rx.
   the callback stops motors / logs).
 - README: replace "Safe by design" with what is actually guaranteed (paired nodes, checksums, failsafe on link
   loss, re-arm after neutral, E-stop, transport encryption where available).
-- New doc/Safety.md: what the library does, and what it cannot do:
+- New [doc/Safety.md](Safety.md): what the library does, and what it cannot do:
   - The watchdog runs in `protocol.step()`. If the droid's loop blocks (I2C hang, long delay), it never fires.
     Use a second, independent layer: the motor controller's own serial timeout, or the ESP32 task watchdog.
   - Stop is not "motors off": a balancing droid (BB-8) must keep balancing with a zero setpoint; a heavy droid
@@ -198,4 +198,4 @@ remote doesn't trigger anything unwanted on the remote itself.
 ---
 
 Protocol version (V1), compiler-independent wire format (V2), transport encryption (E1) and the release
-cleanup are in TODO-1.0.md.
+cleanup are in [TODO-1.0.md](TODO-1.0.md).

@@ -9,8 +9,8 @@ submit in a pull request is licensed under the same terms).
 
 ## Building
 
-The library (`src/`) builds three ways: as a PlatformIO / Arduino library for the boards, and on macOS and Linux
-through the Arduino compatibility layer in `host/` (`-DBBR_HOST=1`), which the apps, tools and tests use.
+The library ([`src/`](src/)) builds three ways: as a PlatformIO / Arduino library for the boards, and on macOS and Linux
+through the Arduino compatibility layer in [`host/`](host/) (`-DBBR_HOST=1`), which the apps, tools and tests use.
 
 | What | How | Needs |
 |---|---|---|
@@ -23,7 +23,7 @@ through the Arduino compatibility layer in `host/` (`-DBBR_HOST=1`), which the a
 
 Details per app: [Monaco Deck](apps/MonacoDeck/README.md), [Simulator](apps/Simulator/README.md),
 [host tools](examples/MonacoHostTools/README.md). The remotes compile in a default password from
-`apps/MonacoRemotes/bbr_password.txt` if it exists (git ignores it; see `scripts/bbr_pairing_key.py`).
+`apps/MonacoRemotes/bbr_password.txt` if it exists (git ignores it; see [`scripts/bbr_pairing_key.py`](scripts/bbr_pairing_key.py)).
 
 To try things without a droid: `monaco_rx` is a receiver that behaves like a small droid; pair Monaco Deck with it
 over loopback (`MonacoDeck --loopback`), see [Monaco Deck: trying it out without a droid](apps/MonacoDeck/README.md#trying-it-out-without-a-droid).
@@ -85,9 +85,9 @@ Talk to us on Discord before you start: we can tell you what exists already and 
 
 ### A protocol of its own
 
-**The pieces.** Put them in a folder under `src/` (e.g. `src/Spektrum/`), behind a new `BBR_HAS_*` switch in
+**The pieces.** Put them in a folder under [`src/`](src/) (e.g. `src/Spektrum/`), behind a new `BBR_HAS_*` switch in
 [src/BBRConfig.h](src/BBRConfig.h) if they don't build on every target (the host builds compile all of
-`src/`):
+[`src/`](src/)):
 
 - `XProtocol: public Protocol`: the link itself, discovery, pairing, storage.
 - `XTransmitter: public TransmitterBase<XProtocol>`, if a BBRemotes node can send to the other end: it turns
@@ -147,9 +147,9 @@ behaviour that [doc/Safety.md](doc/Safety.md) promises:
 
 **Factory and apps.** Create the protocol in `ProtocolFactory::getOrCreateProtocol()`; if it stores settings,
 decode them in `describeStoredProtocol()` ([src/BBRProtocolFactory.cpp](src/BBRProtocolFactory.cpp)). Monaco
-Remotes and Monaco Deck list their transports by type: grep `apps/MonacoRemotes/src` and
-`apps/MonacoDeck/src` for `DROIDDEPOT_BLE` to find the menus, setup dialogs and status icons to extend. For a
-first pull request, the library side plus an example in `examples/` is fine; the apps can follow.
+Remotes and Monaco Deck list their transports by type: grep [`apps/MonacoRemotes/src`](apps/MonacoRemotes/src/) and
+[`apps/MonacoDeck/src`](apps/MonacoDeck/src/) for `DROIDDEPOT_BLE` to find the menus, setup dialogs and status icons to extend. For a
+first pull request, the library side plus an example in [`examples/`](examples/) is fine; the apps can follow.
 
 **Tests.** Golden bytes for your frame encoding and decoding in the host tests, like `testWireFormat()`. For a
 receiver also the safety behaviour: no failsafe watchdog means refusal, timeout means failsafe values, arming
@@ -172,7 +172,7 @@ A Monaco transport is a subclass of `MProtocol` ([src/MCS/BBRMProtocol.h](src/MC
 18-byte `MPacket`s; pairing, configuration, telemetry and the safety logic are already in `MProtocol`. The UDP
 transport ([src/MCS/UDP](src/MCS/UDP)) is the easiest one to read.
 
-1. Add a folder under `src/MCS/` with your class. Implement at least `protocolType()`, `init()` / `deinit()`,
+1. Add a folder under [`src/MCS/`](src/MCS/) with your class. Implement at least `protocolType()`, `init()` / `deinit()`,
    `step()` (read incoming packets and hand them to `incomingPacket()`), `transmitRaw()`,
    `transmitRawBroadcast()`, `waitForPacket()` and `describe()`. Optional: channels (`supportsChannelChange()`,
    `setChannel()`, ...), link encryption (`maxEncryptedPeers()`, `linkKeysChanged()`), and whether the link
@@ -182,7 +182,7 @@ transport ([src/MCS/UDP](src/MCS/UDP)) is the easiest one to read.
 3. Make it usable: the transport options of the host tools
    ([examples/MonacoHostTools/Transport.h](examples/MonacoHostTools/Transport.h)), Monaco Deck's links
    ([apps/MonacoDeck/src/Link.cpp](apps/MonacoDeck/src/Link.cpp)) and the remotes' menus
-   (`apps/MonacoRemotes/src`, grep for `MONACO_UDP`), as far as they apply.
+   ([`apps/MonacoRemotes/src`](apps/MonacoRemotes/src/), grep for `MONACO_UDP`), as far as they apply.
 4. Document it: the transport section of [doc/Protocol.md](doc/Protocol.md) (addressing, broadcast, framing),
    and [doc/Security.md](doc/Security.md) (whether the link is encrypted).
 
@@ -200,7 +200,7 @@ A droid shows up in three places, and you can do any of them on its own:
   `setModelName()` (see the README's example; [examples/MCSReceiver](examples/MCSReceiver) is a minimal receiver). A receiver
   needs a comm timeout watchdog; read [doc/Safety.md](doc/Safety.md) before you choose the timeout.
 - **A model for Monaco Deck and the Simulator:** a folder in [apps/models](apps/models/README.md) with
-  `model.urdf` and a `make_model.py` that writes it and its meshes (helpers in `meshgen.py`). The joints'
+  `model.urdf` and a `make_model.py` that writes it and its meshes (helpers in [`meshgen.py`](apps/models/meshgen.py)). The joints'
   `bbr:source` bindings must match the droid's telemetry channel names; see
   [doc/Droid Models and Telemetry.md](doc/Droid%20Models%20and%20Telemetry.md). Preview it with
   `MonacoDeck --model apps/models/<name>/model.urdf`. **Simple shapes only:** the droids are other people's
@@ -223,15 +223,15 @@ A droid shows up in three places, and you can do any of them on its own:
 - **Storage layout.** Stored protocols survive firmware updates; a layout change must not turn old data into
   garbage: bump `StorageDirectory::STORAGE_VERSION` ([src/BBRTypes.h](src/BBRTypes.h)), so old data is discarded cleanly.
 - **Library API.** The parts marked stable in the README change only with a new major version.
-- **Version numbers.** `BBR_VERSION_*` in [src/BBRConfig.h](src/BBRConfig.h), `library.json` and
-  `library.properties` move together (the host tests check it). Version bumps are done by the maintainer at
+- **Version numbers.** `BBR_VERSION_*` in [src/BBRConfig.h](src/BBRConfig.h), [`library.json`](library.json) and
+  [`library.properties`](library.properties) move together (the host tests check it). Version bumps are done by the maintainer at
   release time; don't include one in your pull request.
 
 ## Pull requests
 
 - One topic per pull request; a fix and a refactoring are two.
 - CI must pass. New behaviour comes with a test where the host tests can reach it.
-- Update the documentation that describes what you changed (README, the app's README, `doc/`).
+- Update the documentation that describes what you changed (README, the app's README, [`doc/`](doc/)).
 - Commit messages: a short summary of what changed, in the style of the existing history
   (`Monaco Deck: droid setups and a Droids tab`), with details in the body if needed.
 - Don't commit build output, local state (`*.bin`, `*.par` from the host tools), passwords or CAD files that

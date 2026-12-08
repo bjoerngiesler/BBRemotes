@@ -1,10 +1,10 @@
 # Droid models
 
-URDF models for Monaco Deck and the Simulator, one folder per model: `<name>/model.urdf` plus its meshes. A droid names its model in the model query (e.g. `DO`); the apps look in their own model folder first (`<settings>/models/<name>/`), then here (or in `models/` next to the program, in packages).
+URDF models for Monaco Deck and the Simulator, one folder per model: `<name>/model.urdf` plus its meshes. A droid names its model in the model query (e.g. [`DO`](DO/)); the apps look in their own model folder first (`<settings>/models/<name>/`), then here (or in `models/` next to the program, in packages).
 
 The format is a URDF subset with one extension, `bbr:source`, per joint: where the joint's value comes from -- an extended telemetry channel, a base telemetry field, an integral of one, or the odometry position. See [doc/Droid Models and Telemetry.md](../../doc/Droid%20Models%20and%20Telemetry.md).
 
-Conventions: ROS REP-103 (x forward, y left, z up, radians, metres). Every model has `base_x`, `base_y` (position over ground, from odometry) and `base_yaw` (heading). Each folder's `make_model.py` writes its STLs and `model.urdf`; the shared helpers are in `meshgen.py`.
+Conventions: ROS REP-103 (x forward, y left, z up, radians, metres). Every model has `base_x`, `base_y` (position over ground, from odometry) and `base_yaw` (heading). Each folder's `make_model.py` writes its STLs and `model.urdf`; the shared helpers are in [`meshgen.py`](meshgen.py).
 
 | Model | What | Joints (beyond the base ones) and their telemetry |
 |---|---|---|
@@ -15,15 +15,15 @@ Conventions: ROS REP-103 (x forward, y left, z up, radians, metres). Every model
 
 To see a model without its droid: Settings, Display, or `MonacoDeck --model <folder>/model.urdf`; `--channel legs.mode=1` sets a telemetry value for the preview (here: R2-D2 in 3-leg stance).
 
-**D-O's meshes** (one per part and colour, each in its link's frame -- `DO/do_urdf.py` writes the URDF for both the mock and `make_from_cad.py`, so their files are interchangeable):
+**D-O's meshes** (one per part and colour, each in its link's frame -- [`DO/do_urdf.py`](DO/do_urdf.py) writes the URDF for both the mock and [`make_from_cad.py`](DO/make_from_cad.py), so their files are interchangeable):
 
 | File | Link | Frame origin | Material |
 |---|---|---|---|
-| `chassis.stl` | chassis | the axle | light |
-| `tyre_l.stl`, `tyre_r.stl` | wheel_l, wheel_r | the axle | white |
-| `neck.stl` | neck | the axle (the neck pivots about it); shaft on the left | grey |
-| `headbox.stl` | headbox | the neck's upper axis, 157 mm above the axle | light |
-| `head_body.stl`, `head_nose.stl`, `antenna.stl` | head | the head's rotation centre, 28 mm above the headbox axis | white, green, dark |
+| [`chassis.stl`](DO/chassis.stl) | chassis | the axle | light |
+| [`tyre_l.stl`](DO/tyre_l.stl), [`tyre_r.stl`](DO/tyre_r.stl) | wheel_l, wheel_r | the axle | white |
+| [`neck.stl`](DO/neck.stl) | neck | the axle (the neck pivots about it); shaft on the left | grey |
+| [`headbox.stl`](DO/headbox.stl) | headbox | the neck's upper axis, 157 mm above the axle | light |
+| [`head_body.stl`](DO/head_body.stl), [`head_nose.stl`](DO/head_nose.stl), [`antenna.stl`](DO/antenna.stl) | head | the head's rotation centre, 28 mm above the headbox axis | white, green, dark |
 
 Wheel radius 115.5 mm (the CAD tyre).
 
@@ -44,9 +44,9 @@ The models here are deliberately simple: the droids they show are other people's
 
 A model there wins over the one here with the same name. A droid that doesn't name your model (a Chopper, a droid with a generic model): choose it for that droid in Monaco Deck, Settings, Display -- the choice is kept with the droid's setup and overrides what the droid names. **Keep CAD models that aren't yours to share out of public repositories.**
 
-**Simplest way: keep the joints, swap the meshes.** Copy the folder (e.g. `DO`) into the model folder and replace the STLs with your own **of the same names, in the same frames** (the tables above), or point the `mesh` elements at your files. The joints, their axes and the `bbr:source` bindings stay as they are -- and so must the joint positions: if your droid's are different (wheel radius, neck length), change them in the URDF too.
+**Simplest way: keep the joints, swap the meshes.** Copy the folder (e.g. [`DO`](DO/)) into the model folder and replace the STLs with your own **of the same names, in the same frames** (the tables above), or point the `mesh` elements at your files. The joints, their axes and the `bbr:source` bindings stay as they are -- and so must the joint positions: if your droid's are different (wheel radius, neck length), change them in the URDF too.
 
-**From a CAD assembly** (what `DO/make_from_cad.py` does for D-O -- use it as a template):
+**From a CAD assembly** (what [`DO/make_from_cad.py`](DO/make_from_cad.py) does for D-O -- use it as a template):
 
 1. **Export one STL per moving part** (and per colour, if a part has several): chassis, each wheel, neck, head, ... -- all in one coordinate system, straight from the assembly. Binary STL, any unit (the script converts).
 2. **Measure the joint positions** in that coordinate system: wheel axle, neck pivot, head rotation centre. A slicer or CAD measuring tool will do; the script keeps them as constants at the top.
