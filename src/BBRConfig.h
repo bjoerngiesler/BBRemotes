@@ -18,7 +18,7 @@
 #define BBR_VERSION_PATCH 0
 //! Pre-release suffix without the dash ("pre", "rc1"), empty for a release. Not sent over the air:
 //! retrieveVersion() reports major.minor.patch only.
-#define BBR_VERSION_PRERELEASE "beta"
+#define BBR_VERSION_PRERELEASE ""
 
 // ---------------------------------------------------------------------------
 // Feature switches
