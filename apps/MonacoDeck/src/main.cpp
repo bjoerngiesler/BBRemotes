@@ -1357,20 +1357,22 @@ int main(int argc, char** argv) {
         ImGui::SetNextWindowPos(c.P(stageX, 108)); ImGui::SetNextWindowSize(ImVec2(stageW * s, (stageBottom - 108) * s));
         ImGui::Begin("##stage", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus);
         ImGui::SetCursorPos(ImVec2(0, 0));
+        // The small view (camera or 3D) is part of the stage: a tap there swaps the two, a drag starting there does
+        // nothing. (Not a window of its own: windows with NoBringToFrontOnFocus are created below the existing ones,
+        // so the stage would get its taps.)
         ImGui::InvisibleButton("stage", ImVec2(stageW * s, (stageBottom - 108) * s));
-        if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0)) {
+        const ImVec2 insetMin = c.P(insetX, insetY), insetMax = c.P(insetX + insetW, insetY + insetH);
+        auto inInset = [&](ImVec2 p) { return camOn && p.x >= insetMin.x && p.x < insetMax.x && p.y >= insetMin.y && p.y < insetMax.y; };
+        const bool pressInInset = inInset(io.MouseClickedPos[ImGuiMouseButton_Left]);
+        const float tapSlop = 12 * s;   // a finger moves a little during a tap
+        if(ImGui::IsItemActive() && !pressInInset && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0)) {
             cam.azimuth -= io.MouseDelta.x * 0.35f;
             cam.elevation = fmaxf(-5, fminf(80, cam.elevation + io.MouseDelta.y * 0.25f));
         }
-        if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) cam = camDefault;
+        if(ImGui::IsItemDeactivated() && pressInInset && inInset(io.MousePos) &&
+           io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] <= tapSlop * tapSlop) cameraBig = !cameraBig;
+        if(ImGui::IsItemHovered() && !inInset(io.MousePos) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) cam = camDefault;
         ImGui::End();
-        if(camOn) {   // tap (or click) the small view: it becomes the large one
-            ImGui::SetNextWindowPos(c.P(insetX, insetY)); ImGui::SetNextWindowSize(ImVec2(insetW * s, insetH * s));
-            ImGui::Begin("##camInset", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus);
-            ImGui::SetCursorPos(ImVec2(0, 0));
-            if(ImGui::InvisibleButton("swap", ImVec2(insetW * s, insetH * s))) cameraBig = !cameraBig;
-            ImGui::End();
-        }
         {   // link state and IMU: top left of the stage, or under the small 3D view while the camera is large
             const float lx = camLarge ? insetX : stageX, ly = camLarge ? insetY + insetH + 8 : 173;
             c.dl->AddCircleFilled(c.P(lx + 10, ly + 13), 6 * s, live ? ui::OK : ui::MUTED);
