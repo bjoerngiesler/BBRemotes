@@ -79,6 +79,8 @@ std::vector<DroidSetup> Setups::load(const std::string& dir) {
             else if(k == "model") { s.model = v; sawModel = true; }
             else if(k == "modelZUp") s.modelZUp = v == "1";
             else if(k == "modelTurns") s.modelTurns = atoi(v.c_str()) & 3;
+            else if(k == "camera") s.camera = v == "1";
+            else if(k == "cameraUrl") s.cameraUrl = v;
         }
         s.modelInherited = !sawModel;
         if(s.name.empty()) s.name = s.id;
@@ -98,6 +100,7 @@ bool Setups::save(const std::string& dir, const DroidSetup& s) {
     for(auto& a: s.pinnedActions) f << "pinnedAction=" << a << "\n";
     for(int k = 0; k < 4; k++) if(!s.paddleAction[k].empty()) f << "paddleAction" << (k + 1) << "=" << s.paddleAction[k] << "\n";
     f << "model=" << s.model << "\nmodelZUp=" << (s.modelZUp ? 1 : 0) << "\nmodelTurns=" << s.modelTurns << "\n";
+    f << "camera=" << (s.camera ? 1 : 0) << "\ncameraUrl=" << s.cameraUrl << "\n";
     return bool(f);
 }
 

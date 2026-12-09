@@ -34,6 +34,7 @@ struct AppPrefs {
     int telemetryRate = 25;    // extended telemetry stream from the droid, frames per second (0 = off); saved
     bool driveInMenu = true;   // the droid keeps getting the live input while the settings window is open (the
                                // gamepad then doesn't navigate it: touch or mouse); saved
+    std::string cameraStatus;  // the droid camera's state (set by main, for the Display tab)
     std::string modelInUse;    // what the stage shows (set by main, for the Telemetry tab)
     bool connected = true;     // the link runs (Connect / Disconnect in the settings); not saved, the app connects at start
     bool linkChanged = false;

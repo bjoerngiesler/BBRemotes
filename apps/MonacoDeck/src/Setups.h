@@ -24,6 +24,10 @@ struct DroidSetup {
     std::string model;
     bool modelZUp = false;
     int modelTurns = 0;
+    // A camera on the droid, shown on the main screen (not through Monaco: CameraFeed). For now a network camera's
+    // URL (MJPEG stream or JPEG snapshot); a USB frame grabber may come as another source.
+    bool camera = false;
+    std::string cameraUrl;
     bool modelInherited = false;   // loaded from a setup file without a model line (made before models per droid):
                                    // main gives it the app's model choice once
 };

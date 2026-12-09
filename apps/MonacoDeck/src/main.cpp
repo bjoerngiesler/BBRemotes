@@ -30,6 +30,7 @@
 #include "ModelAnimator.h"
 #include "ModelFiles.h"
 #include "SettingsUI.h"
+#include "CameraFeed.h"
 #include "AppIcon.h"
 #include "About.h"
 
@@ -977,6 +978,14 @@ int main(int argc, char** argv) {
     startLink();
 
     DroidView droid;
+    // The droid's camera (Settings > Display, per setup): its feed, the texture of its newest frame, and which of the
+    // two -- 3D view or camera -- is the large one on the stage (tap the small one to swap)
+    CameraFeed cameraFeed;
+    SDL_Texture* camTex = nullptr;
+    uint64_t camSeq = 0;
+    int camW = 0, camH = 0;
+    std::vector<uint8_t> camPixels;
+    bool cameraBig = getenv("MONACO_CAMERA_LARGE") != nullptr;   // MONACO_CAMERA_LARGE=1: start with the camera large (screenshots)
     loadModelChoice(prefs);   // the model chosen for the setup in use
     applyModel(droid, prefs);
     // The animated (URDF) model: the one the droid names, else D-O; a model file chosen in the settings wins
@@ -1238,8 +1247,54 @@ int main(int argc, char** argv) {
         ease(pose.bodyTilt, driveY * 10);
         ease(pose.yaw, driveX * 25);
         pose.wheelAngle += driveY * (1.0f / 0.1155f) * dt; // up to 1 m/s on a 0.1155 m wheel
-        c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(170 * s, 34 * s), IM_COL32(24, 31, 42, 255));
-        c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(105 * s, 16 * s), IM_COL32(6, 8, 11, 170));
+        // The droid's camera: running while the setup asks for it; its newest frame into the texture
+        const DroidSetup* camSetup = prefs.currentSetup();
+        const bool camOn = camSetup != nullptr && camSetup->camera && !camSetup->cameraUrl.empty();
+        if(camOn) cameraFeed.start(camSetup->cameraUrl);
+        else if(cameraFeed.running()) { cameraFeed.stop(); camW = camH = 0; }
+        prefs.cameraStatus = camOn ? cameraFeed.status() : "";
+        if(camOn && cameraFeed.frameIfNewer(camSeq, camPixels, camW, camH)) {
+            float tw = 0, th = 0;
+            if(camTex != nullptr) SDL_GetTextureSize(camTex, &tw, &th);
+            if(camTex == nullptr || int(tw) != camW || int(th) != camH) {
+                if(camTex != nullptr) SDL_DestroyTexture(camTex);
+                camTex = SDL_CreateTexture(renderer, SDL_PIXELFORMAT_RGBA32, SDL_TEXTUREACCESS_STREAMING, camW, camH);
+            }
+            if(camTex != nullptr) SDL_UpdateTexture(camTex, nullptr, camPixels.data(), camW * 4);
+        }
+        // Stage layout with the camera: the small view at the top right (below the telemetry chips), the large one
+        // in the room left of it, down to above the E-stop
+        const float insetW = stageW * 0.32f, insetH = insetW * 0.75f;
+        const float insetX = stageX + stageW - insetW - 4, insetY = 172;
+        const bool camLarge = camOn && cameraBig;
+        auto drawCamera = [&](float x, float y, float w, float h, bool small) {
+            c.rect(x, y, w, h, ui::PANEL, 12);
+            bool haveFrame = camTex != nullptr && camW > 0 && camH > 0 && cameraFeed.live();
+            if(haveFrame) {   // letterboxed into the box
+                float k = fminf(w / camW, h / camH), dw = camW * k, dh = camH * k;
+                float dx = x + (w - dw) / 2, dy = y + (h - dh) / 2;
+                c.dl->AddImageRounded((ImTextureID)(intptr_t)camTex, c.P(dx, dy), c.P(dx + dw, dy + dh), ImVec2(0, 0), ImVec2(1, 1), IM_COL32_WHITE, 10 * s);
+            } else {
+                std::string st = cameraFeed.status();
+                c.textCentered(x + w / 2, y + h / 2 - (small ? 22 : 30), small ? 18 : 24, ui::TEXT, "Camera");
+                c.textCentered(x + w / 2, y + h / 2 + 2, small ? 14 : 18, ui::MUTED, st.c_str());
+            }
+            c.frame(x, y, w, h, small ? ui::BORDER : ui::TRACK, 12);
+        };
+        // The 3D view: on the stage as always, or small in the inset while the camera is large
+        float modelX = 640, modelY = 380, modelK = 1;
+        if(camLarge) {
+            const float bx = stageX, by = insetY, bw = insetX - 12 - stageX, bh = estopY - 12 - insetY;
+            float aspect = camW > 0 && camH > 0 ? float(camW) / camH : 4.0f / 3.0f;
+            float w = fminf(bw, bh * aspect), h = w / aspect;
+            drawCamera(bx + (bw - w) / 2, by, w, h, false);
+            c.rect(insetX, insetY, insetW, insetH, ui::PANEL, 12);
+            c.dl->PushClipRect(c.P(insetX, insetY), c.P(insetX + insetW, insetY + insetH), true);
+            modelK = insetH / (stageBottom - 108);
+            modelX = insetX + insetW / 2; modelY = insetY + insetH * 0.6f;
+        }
+        c.dl->AddEllipseFilled(c.P(modelX, modelY + 173 * modelK), ImVec2(170 * s * modelK, 34 * s * modelK), IM_COL32(24, 31, 42, 255));
+        c.dl->AddEllipseFilled(c.P(modelX, modelY + 173 * modelK), ImVec2(105 * s * modelK, 16 * s * modelK), IM_COL32(6, 8, 11, 170));
         // which URDF model: the droid's, else D-O -- unless a model file was chosen in the settings
         std::string wantUrdf;
         if(isModelName(prefs.path)) {   // a model chosen by name; if it's gone, the droid's own
@@ -1287,9 +1342,13 @@ int main(int argc, char** argv) {
             // framed like D-O (0.45 m tall, ground 0.126 m below the stage's centre): taller droids drawn smaller,
             // long and low ones (a mouse droid) by their length
             const float refH = 0.45f, size = urdfView.urdfFrameSize(), k = size > 0.05f ? refH / size : 1.0f;
-            urdfView.drawURDF(c.dl, c.P(640, 380), 800 * s * k, cam, joints, -0.126f / k);
-        } else droid.draw(c.dl, c.P(640, 380), 800 * s, cam, pose);
-        if(!droid.loaded() && !useUrdf) {
+            urdfView.drawURDF(c.dl, c.P(modelX, modelY), 800 * s * k * modelK, cam, joints, -0.126f / k);
+        } else droid.draw(c.dl, c.P(modelX, modelY), 800 * s * modelK, cam, pose);
+        if(camLarge) {
+            c.dl->PopClipRect();
+            c.frame(insetX, insetY, insetW, insetH, ui::BORDER, 12);
+        } else if(camOn) drawCamera(insetX, insetY, insetW, insetH, true);
+        if(!droid.loaded() && !useUrdf && !camLarge) {
             c.textCentered(640, 290, 36, ui::TEXT, "No droid model");
             c.textCentered(640, 344, 24, ui::MUTED, "Choose one in the settings");
             c.textCentered(640, 376, 24, ui::MUTED, "(View button), tab \"Display\"");
@@ -1305,9 +1364,19 @@ int main(int argc, char** argv) {
         }
         if(ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) cam = camDefault;
         ImGui::End();
-        c.dl->AddCircleFilled(c.P(stageX + 10, 186), 6 * s, live ? ui::OK : ui::MUTED);
-        c.text(stageX + 24, 173, 22, ui::MUTED, live ? "Live" : (st.paired ? "Waiting for telemetry" : "Not connected"));
-        c.text(stageX + 4, 205, 20, orientation.active ? ui::MUTED : IM_COL32(110, 122, 140, 255), imuText);
+        if(camOn) {   // tap (or click) the small view: it becomes the large one
+            ImGui::SetNextWindowPos(c.P(insetX, insetY)); ImGui::SetNextWindowSize(ImVec2(insetW * s, insetH * s));
+            ImGui::Begin("##camInset", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus);
+            ImGui::SetCursorPos(ImVec2(0, 0));
+            if(ImGui::InvisibleButton("swap", ImVec2(insetW * s, insetH * s))) cameraBig = !cameraBig;
+            ImGui::End();
+        }
+        {   // link state and IMU: top left of the stage, or under the small 3D view while the camera is large
+            const float lx = camLarge ? insetX : stageX, ly = camLarge ? insetY + insetH + 8 : 173;
+            c.dl->AddCircleFilled(c.P(lx + 10, ly + 13), 6 * s, live ? ui::OK : ui::MUTED);
+            c.text(lx + 24, ly, 22, ui::MUTED, live ? "Live" : (st.paired ? "Waiting for telemetry" : "Not connected"));
+            c.text(lx + 4, ly + 32, 20, orientation.active ? ui::MUTED : IM_COL32(110, 122, 140, 255), imuText);
+        }
         if(st.haveTelemetry) {
             char t1[32], t2[32], t3[32];
             snprintf(t1, sizeof t1, "%.2f m/s", st.telemetry.speed);
@@ -1498,6 +1567,8 @@ int main(int argc, char** argv) {
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();
     ImGui::DestroyContext();
+    cameraFeed.stop();
+    if(camTex != nullptr) SDL_DestroyTexture(camTex);
     SDL_DestroyRenderer(renderer);
     SDL_DestroyWindow(window);
     SDL_Quit();

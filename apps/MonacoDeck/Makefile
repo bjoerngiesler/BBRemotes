@@ -33,7 +33,7 @@ LDFLAGS  += $(SDL_LIBS) -lpthread $(PLATFORM_LDFLAGS)
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 IMGUISRC := $(IMGUI)/imgui.cpp $(IMGUI)/imgui_draw.cpp $(IMGUI)/imgui_tables.cpp $(IMGUI)/imgui_widgets.cpp \
             $(IMGUI)/backends/imgui_impl_sdl3.cpp $(IMGUI)/backends/imgui_impl_sdlrenderer3.cpp
-APPSRC   := src/main.cpp src/Link.cpp src/DroidView.cpp src/UrdfModel.cpp src/ModelAnimator.cpp src/TelemetryPlayback.cpp src/SettingsUI.cpp src/Setups.cpp src/About.cpp src/AppIcon.cpp
+APPSRC   := src/main.cpp src/Link.cpp src/DroidView.cpp src/UrdfModel.cpp src/ModelAnimator.cpp src/TelemetryPlayback.cpp src/SettingsUI.cpp src/Setups.cpp src/About.cpp src/AppIcon.cpp src/CameraFeed.cpp
 OBJ      := $(patsubst ../../%.cpp,$(BUILD)/bbr/%.o,$(LIBSRC)) $(patsubst %.cpp,$(BUILD)/%.o,$(IMGUISRC) $(APPSRC))
 # Bluetooth LE backend (host/platform.mk): CoreBluetooth on macOS, BlueZ on Linux, none on Windows; "make BLE=0": none
 OBJ      += $(BUILD)/bbr/host/$(BLE_OBJ)

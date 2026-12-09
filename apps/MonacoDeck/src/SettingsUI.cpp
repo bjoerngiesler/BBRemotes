@@ -957,6 +957,31 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();
 
+    {   // A camera on the droid: kept with the droid's setup, like its model
+        DroidSetup* cur = prefs.currentSetup();
+        std::string title = cur != nullptr ? "Camera on " + cur->name : "Camera on the droid (no droid set up)";
+        ImGui::SeparatorText(title.c_str());
+        ImGui::BeginDisabled(cur == nullptr);
+        static DroidSetup dummy;
+        DroidSetup& s = cur != nullptr ? *cur : dummy;
+        bool changed = ImGui::Checkbox("Show the droid's camera", &s.camera);
+        ImGui::SameLine();
+        ImGui::TextColored(MUTED, "(small at the top right of the stage; tap it to swap it with the 3D view)");
+        char buf[256];
+        snprintf(buf, sizeof buf, "%s", s.cameraUrl.c_str());
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+        if(ImGui::InputTextWithHint("Camera URL", "http://192.168.4.1:81/stream", buf, sizeof buf)) s.cameraUrl = buf;
+        changed = changed || ImGui::IsItemDeactivatedAfterEdit();
+        if(changed && cur != nullptr && !prefs.setupsDir.empty()) Setups::save(prefs.setupsDir, s);
+        ImGui::PushStyleColor(ImGuiCol_Text, MUTED);
+        ImGui::TextWrapped("A network camera's MJPEG stream (ESP32-CAM, IP webcam apps, mjpg-streamer, most network cameras) or a "
+                           "JPEG snapshot URL, fetched again and again. With a password: http://user:password@host/... "
+                           "It doesn't go through the droid's link.");
+        ImGui::PopStyleColor();
+        if(s.camera && !prefs.cameraStatus.empty()) { ImGui::TextColored(MUTED, "Camera:"); ImGui::SameLine(); ImGui::Text("%s", prefs.cameraStatus.c_str()); }
+        ImGui::EndDisabled();
+    }
+
     ImGui::SeparatorText("Labels on the main screen");
     ImGui::PushStyleColor(ImGuiCol_Text, MUTED);
     ImGui::TextWrapped("What the controls do depends on the droid's mappings. Empty: the control's name.");
