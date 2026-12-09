@@ -12,6 +12,14 @@ on the selected (inverted) entry.
     * Info... [i]                         setup, transport, channel, all paired nodes (R/T/C)
     * Rename... [pencil]                  not for a droid on the remotes' link ("default")
     * Unpair... [broken link]
+* Actions... [bolt]                      Monaco droids only; read from the droid each time
+    * <Group 1..n>... [bolt]
+        * <Action 1..n>                   [bolt] trigger, [switch] toggle (shows its state), [arrow on button] hold:
+                                          OK down fires / switches / starts, OK up ends a hold
+    * On buttons... [four buttons]
+        * Left remote... / Right remote... [remotes, one highlighted]
+            * <Btn 1..4, Joy>: <action>   [bolt] if it has one
+                * None [bin] / <Group/Action 1..n>
 * Droids... [two droids]
     * <Setup 1..n> [transport badge]      current one in green; select = switch to it
     * New droid... [plus]

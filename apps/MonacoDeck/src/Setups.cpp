@@ -75,6 +75,7 @@ std::vector<DroidSetup> Setups::load(const std::string& dir) {
             else if(k == "satChannel") s.satChannel = atoi(v.c_str());
             else if(k == "pairingKey") s.pairingKey = v;
             else if(k == "pinnedAction") s.pinnedActions.push_back(v);
+            else if(k.size() == 13 && k.compare(0, 12, "paddleAction") == 0 && k[12] >= '1' && k[12] <= '4') s.paddleAction[k[12] - '1'] = v;
             else if(k == "model") { s.model = v; sawModel = true; }
             else if(k == "modelZUp") s.modelZUp = v == "1";
             else if(k == "modelTurns") s.modelTurns = atoi(v.c_str()) & 3;
@@ -95,6 +96,7 @@ bool Setups::save(const std::string& dir, const DroidSetup& s) {
       << "\nsatRadio=" << s.satRadio << "\nsatChannel=" << s.satChannel << "\n";
     if(!s.pairingKey.empty()) f << "pairingKey=" << s.pairingKey << "\n";
     for(auto& a: s.pinnedActions) f << "pinnedAction=" << a << "\n";
+    for(int k = 0; k < 4; k++) if(!s.paddleAction[k].empty()) f << "paddleAction" << (k + 1) << "=" << s.paddleAction[k] << "\n";
     f << "model=" << s.model << "\nmodelZUp=" << (s.modelZUp ? 1 : 0) << "\nmodelTurns=" << s.modelTurns << "\n";
     return bool(f);
 }

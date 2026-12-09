@@ -5,7 +5,7 @@
   (Link) that sends at 25 Hz. Transports: UDP (droid or SimBridge on Wi-Fi) or a SatBridge on a serial port
   (ESP-NOW droids).
 
-    MonacoDeck [--sat <serial device> [--sat-bridge <radio> [--sat-channel <n>]] | --ble | --droiddepot | --sphero] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed]
+    MonacoDeck [--sat <serial device> [--sat-bridge <radio> [--sat-channel <n>]] | --ble | --droiddepot | --sphero] [--if <ip> | --loopback] [--name <node name>] [--fullscreen | --windowed] [--layout auto|gamepad|mouse]
     MonacoDeck --headless [--pair <droid name>] [--seconds <n>] [--script <file>] [transport options]   (tests, no window)
     --state <file> (headless): keep the pairing in this file; --expect-model <name> (headless): exit 4 unless the droid
     tells this model before --seconds are up (tests the model query, e.g. with a droid that comes up after the Deck).
@@ -57,6 +57,7 @@
 struct AppOptions {
     LinkOptions link;
     int fullscreen = -1;      // -1: as saved (default: full screen, except on macOS)
+    int layout = -1;          // -1: as saved; else AppPrefs::layout
     bool headless = false;
     std::string satRadio;     // --sat-bridge: the bridge is a Monaco remote, switched into bridge mode with this radio
     int satChannel = 0;
@@ -94,6 +95,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--name" && next(v)) o.link.name = v;
         else if(a == "--fullscreen") o.fullscreen = 1;
         else if(a == "--windowed") o.fullscreen = 0;
+        else if(a == "--layout" && next(v)) o.layout = v == "gamepad" ? 1 : v == "mouse" ? 2 : 0;
         else if(a == "--headless") o.headless = true;
         else if(a == "--pair" && next(v)) o.pairWith = v;
         else if(a == "--password" && next(v) && !v.empty()) { o.password = v; o.link.pairingKey = bb::rmt::PairingKey::fromPassword(v); }
@@ -195,6 +197,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m, DroidSetup& legacy, 
         else if(k == "modelZUp") m.appZUp = v == "1";
         else if(k == "modelTurns") m.appTurns = atoi(v.c_str()) & 3;
         else if(k == "fullscreen") m.fullscreen = v == "1";
+        else if(k == "layout") m.layout = atoi(v.c_str()) % 3;
         else if(k == "setup") m.current = v;
         else if(k == "transport") {
             legacy.transport = v == "sat" ? DroidSetup::SATELLITE : v == "ble" ? DroidSetup::BLUETOOTH : v == "droiddepot" ? DroidSetup::DROIDDEPOT :
@@ -220,7 +223,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m, DroidSetup& legacy, 
 
 static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
-    f << "model=" << m.appPath << "\nmodelZUp=" << (m.appZUp ? 1 : 0) << "\nmodelTurns=" << m.appTurns << "\nfullscreen=" << (m.fullscreen ? 1 : 0)
+    f << "model=" << m.appPath << "\nmodelZUp=" << (m.appZUp ? 1 : 0) << "\nmodelTurns=" << m.appTurns << "\nfullscreen=" << (m.fullscreen ? 1 : 0) << "\nlayout=" << m.layout
       << "\nsetup=" << (m.drafting ? m.draftPrevious : m.current)   // a setup being made isn't stored yet
       << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
     if(!m.defaultKey.empty()) f << "pairingKey=" << m.defaultKey << "\n";
@@ -635,23 +638,57 @@ static void drawStickCard(Canvas& c, float x, float y, const char* title, const 
 
 // A small indicator for a button without a label (shoulder buttons, stick clicks, Start); returns whether it is
 // held with the mouse or a finger
-static bool drawChip(Canvas& c, float x, float y, float w, const char* key, bool on) {
-    c.rect(x, y, w, 64, on ? IM_COL32(42, 29, 18, 255) : ui::PANEL, 16);
-    c.frame(x, y, w, 64, on ? ui::ACCENT : ui::BORDER, 16);
-    c.textCentered(x + w / 2, y + 18, fitSize(c, 26, w - 16, key), IM_COL32(201, 210, 222, 255), key);
-    return pressArea(c, (std::string("##chip") + key).c_str(), x, y, w, 64);
+static bool drawChip(Canvas& c, float x, float y, float w, float h, const char* key, bool on) {
+    c.rect(x, y, w, h, on ? IM_COL32(42, 29, 18, 255) : ui::PANEL, 14);
+    c.frame(x, y, w, h, on ? ui::ACCENT : ui::BORDER, 14);
+    float ks = fitSize(c, 24, w - 16, key);
+    c.textCentered(x + w / 2, y + h / 2 - ks * 0.6f, ks, IM_COL32(201, 210, 222, 255), key);
+    return pressArea(c, (std::string("##chip") + key).c_str(), x, y, w, h);
 }
 
-// One of buttons 1-4 of a remote; returns whether it is held with the mouse or a finger
-static bool drawActionButton(Canvas& c, float x, float y, float w, const char* key, ImU32 badgeBg, ImU32 badgeFg, const char* label, bool on) {
-    c.rect(x, y, w, 88, on ? IM_COL32(42, 29, 18, 255) : IM_COL32(22, 28, 37, 255), 22);
-    c.frame(x, y, w, 88, on ? ui::ACCENT : ui::TRACK, 22, on ? 2.0f : 1.0f);
-    c.circle(x + 34, y + 44, 24, badgeBg);
-    float ks = fitSize(c, 26, 40, key);
-    c.textCentered(x + 34, y + 44 - ks * 0.6f, ks, badgeFg, key);
-    float ls = fitSize(c, 30, w - 66 - 10, label);
-    c.text(x + 66, y + 44 - ls * 0.6f, ls, ui::TEXT, label);
-    return pressArea(c, (std::string("##button") + key).c_str(), x, y, w, 88);
+// Gamepad layout: a button as a small labelled chip that lights up while pressed -- it only shows that the
+// gamepad registers it, it isn't a touch target. `level`: an analog trigger's travel, shown as a fill.
+static void drawMiniChip(Canvas& c, float x, float y, float w, float h, const char* label, bool on, float level = 0) {
+    c.rect(x, y, w, h, on ? IM_COL32(42, 29, 18, 255) : ui::PANEL, 10);
+    if(level > 0.02f) c.rect(x + 2, y + h - 2 - level * (h - 4), w - 4, level * (h - 4), (ui::ACCENT & 0x00ffffff) | 0x55000000, 8);
+    c.frame(x, y, w, h, on ? ui::ACCENT : ui::BORDER, 10);
+    float ts = fitSize(c, 20, w - 8, label);
+    c.textCentered(x + w / 2, y + h / 2 - ts * 0.6f, ts, IM_COL32(201, 210, 222, 255), label);
+}
+
+// One of buttons 1-4 of a remote, `h` high; returns whether it is held with the mouse or a finger
+static bool drawActionButton(Canvas& c, float x, float y, float w, float h, const char* key, ImU32 badgeBg, ImU32 badgeFg, const char* label, bool on) {
+    const float r = h * 0.3f, bx = x + h * 0.4f;
+    c.rect(x, y, w, h, on ? IM_COL32(42, 29, 18, 255) : IM_COL32(22, 28, 37, 255), h / 4);
+    c.frame(x, y, w, h, on ? ui::ACCENT : ui::TRACK, h / 4, on ? 2.0f : 1.0f);
+    c.circle(bx, y + h / 2, r, badgeBg);
+    float ks = fitSize(c, r * 1.1f, r * 1.7f, key);
+    c.textCentered(bx, y + h / 2 - ks * 0.6f, ks, badgeFg, key);
+    float lx = bx + r + 10, ls = fitSize(c, h * 0.34f, x + w - 10 - lx, label);
+    c.text(lx, y + h / 2 - ls * 0.6f, ls, ui::TEXT, label);
+    return pressArea(c, (std::string("##button") + key).c_str(), x, y, w, h);
+}
+
+// Gamepad layout: one remote's half, small -- the stick (where the gamepad's is), its pots on each side (still
+// dragged on the screen: the gamepad has none) and the two axis values
+static const float SIDE_W = 236, SIDE_H = 240;
+static void drawCompactSide(Canvas& c, float x, float y, const char* title, float sx, float sy, ImU32 color, float pots[2], int side) {
+    c.rect(x, y, SIDE_W, SIDE_H, ui::PANEL, 18);
+    c.frame(x, y, SIDE_W, SIDE_H, ui::BORDER, 18);
+    c.text(x + 14, y + 8, fitSize(c, 22, SIDE_W - 28, title), ui::TEXT, title);
+    const float cx = x + SIDE_W / 2, cy = y + 112, r = 40;
+    c.circle(cx, cy, r, ui::BG);
+    c.ring(cx, cy, r, ui::TRACK, 2);
+    c.line(cx - r, cy, cx + r, cy, ui::BORDER, 1);
+    c.line(cx, cy - r, cx, cy + r, ui::BORDER, 1);
+    float kx = cx + sx * (r - 12), ky = cy - sy * (r - 12);
+    c.line(cx, cy, kx, ky, (color & 0x00ffffff) | 0x8c000000, 2);
+    c.circle(kx, ky, 12, color);
+    char v[32];
+    snprintf(v, sizeof v, "%.2f  %.2f", sy, sx);
+    c.textCentered(cx, cy + r + 6, 18, ui::MUTED, v);
+    drawPot(c, side == 0 ? "##potL1" : "##potR1", x + 10, y + 40, 150, "Pot1", pots[0], color);
+    drawPot(c, side == 0 ? "##potL2" : "##potR2", x + SIDE_W - 50, y + 40, 150, "Pot2", pots[1], color);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -795,7 +832,9 @@ int main(int argc, char** argv) {
     if(scale <= 0) scale = 1;
     // Saved settings: display mode and droid model (--fullscreen/--windowed and --model override them)
     std::string prefDir;
-    if(char* pp = SDL_GetPrefPath("Bavarian Builders", "MonacoDeck")) { prefDir = pp; SDL_free(pp); }
+    // MONACO_PREF_DIR: another settings folder (tests and screenshots, without touching the user's)
+    if(const char* d = getenv("MONACO_PREF_DIR")) { prefDir = d; if(!prefDir.empty() && prefDir.back() != '/') prefDir += '/'; }
+    else if(char* pp = SDL_GetPrefPath("Bavarian Builders", "MonacoDeck")) { prefDir = pp; SDL_free(pp); }
     migratePrefDir(prefDir);
     AppPrefs prefs;
     prefs.modelsDir = prefDir + "models";
@@ -821,6 +860,7 @@ int main(int argc, char** argv) {
     }
     if(!opt.model.empty()) { prefs.path = opt.model; prefs.modelFromCommandLine = true; }
     if(opt.fullscreen >= 0) prefs.fullscreen = opt.fullscreen == 1;
+    if(opt.layout >= 0) prefs.layout = opt.layout;
     // Borderless full screen at the desktop resolution: covers panels, docks and the title bar
     SDL_WindowFlags flags = SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (prefs.fullscreen ? SDL_WINDOW_FULLSCREEN : 0);
     SDL_Window* window = SDL_CreateWindow("Monaco Deck", 1280, 720, flags);
@@ -1082,24 +1122,73 @@ int main(int argc, char** argv) {
         float is = fitSize(c, 20, rightW, inputText);
         c.text(rightEdge - c.textWidth(is, inputText), 54, is, IM_COL32(110, 122, 140, 255), inputText);
 
-        // Stick cards
-        char v1[32], v2[32], v3[32], v4[32];
-        snprintf(v1, sizeof v1, "%.2f", in.leftY); snprintf(v2, sizeof v2, "%.2f", in.leftX);
-        snprintf(v3, sizeof v3, "%.2f", in.rightX); snprintf(v4, sizeof v4, "%.2f", in.rightY);
+        // Layout. With a gamepad, its controls are in your hands: the screen shows them small, only to show that
+        // they register (the pots stay touch-sized -- the gamepad has none), and the action bar gets large touch
+        // targets. Without one, the on-screen sticks and buttons are the input (mouse, touch), and share the room
+        // with a smaller action bar.
+        const bool padLayout = prefs.layout == 1 || (prefs.layout == 0 && pad != nullptr);
+        const float sideW = padLayout ? SIDE_W : CARD_W;
+        const float stageX = 16 + sideW + 16, stageW = 1280 - 2 * stageX;   // between the sides
+        const float stageBottom = padLayout ? 560 : 536, estopY = stageBottom - 70;
+        const float barY = padLayout ? 574 : 620, barH = padLayout ? 130 : 84;
+        bool paddles[4] = {};   // the Steam Deck's back buttons L4, L5, R4, R5 (SDL: paddles)
+        if(pad != nullptr && !menuNeutral) {
+            paddles[0] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_PADDLE1);
+            paddles[1] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_PADDLE2);
+            paddles[2] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1);
+            paddles[3] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2);
+        }
         auto label = [](const std::string& l, const char* fallback) { return l.empty() ? fallback : l.c_str(); };
-        // Left half = the primary (left) remote, right half = the secondary (right) one
-        drawStickCard(c, 16, 108, label(prefs.stickTitle[0], "Left stick"), "Left remote", in.leftX, in.leftY,
-                      label(prefs.stickY[0], "Up/down"), v1, label(prefs.stickX[0], "Left/right"), v2, ui::ACCENT, pots[0], 0, pointer);
-        drawStickCard(c, 1280 - 16 - CARD_W, 108, label(prefs.stickTitle[1], "Right stick"), "Right remote", in.rightX, in.rightY,
-                      label(prefs.stickY[1], "Up/down"), v4, label(prefs.stickX[1], "Left/right"), v3, ui::BLUE, pots[1], 1, pointer);
-        // shoulder buttons, stick clicks and Start under the cards
-        {
-            const float cy = 108 + CARD_H + 12, w2 = (CARD_W - 12) / 2, w3 = (CARD_W - 24) / 3, rx = 1280 - 16 - CARD_W;
-            pointer.buttons[ControlInput::L1] = drawChip(c, 16, cy, w2, "L1", in.buttons[ControlInput::L1]);
-            pointer.buttons[ControlInput::LEFT_STICK] = drawChip(c, 16 + w2 + 12, cy, w2, "LS", in.buttons[ControlInput::LEFT_STICK]);
-            pointer.buttons[ControlInput::R1] = drawChip(c, rx, cy, w3, "R1", in.buttons[ControlInput::R1]);
-            pointer.buttons[ControlInput::RIGHT_STICK] = drawChip(c, rx + w3 + 12, cy, w3, "RS", in.buttons[ControlInput::RIGHT_STICK]);
-            pointer.buttons[ControlInput::START] = drawChip(c, rx + 2 * (w3 + 12), cy, w3, "Start", in.buttons[ControlInput::START]);
+        if(padLayout) {
+            // Left half = the primary (left) remote, right half = the secondary (right) one
+            const float rx = 1280 - 16 - SIDE_W;
+            drawCompactSide(c, 16, 108, label(prefs.stickTitle[0], "Left stick"), in.leftX, in.leftY, ui::ACCENT, pots[0], 0);
+            drawCompactSide(c, rx, 108, label(prefs.stickTitle[1], "Right stick"), in.rightX, in.rightY, ui::BLUE, pots[1], 1);
+            const float y0 = 108 + SIDE_H + 12, rh = 40, gap = 8, w3 = (SIDE_W - 2 * gap) / 3, w4 = (SIDE_W - 3 * gap) / 4;
+            auto row3 = [&](float x, float y, const char* l[3], const bool on[3], const float lv[3]) {
+                for(int k = 0; k < 3; k++) if(l[k] != nullptr) drawMiniChip(c, x + k * (w3 + gap), y, w3, rh, l[k], on[k], lv[k]);
+            };
+            const auto& b = in.buttons;
+            const char* l1[3] = {"L1", "L2", "L3"};
+            bool o1[3] = {b[ControlInput::L1], in.triggerL > 0.5f, b[ControlInput::LEFT_STICK]};
+            float v1[3] = {0, in.triggerL, 0};
+            row3(16, y0, l1, o1, v1);
+            const char* l2[3] = {"L4", "L5", nullptr};
+            bool o2[3] = {paddles[0], paddles[1], false};
+            float v0[3] = {0, 0, 0};
+            row3(16, y0 + rh + gap, l2, o2, v0);
+            const char* r1[3] = {"R1", "R2", "R3"};
+            bool p1[3] = {b[ControlInput::R1], in.triggerR > 0.5f, b[ControlInput::RIGHT_STICK]};
+            float u1[3] = {0, in.triggerR, 0};
+            row3(rx, y0, r1, p1, u1);
+            const char* r2[3] = {"R4", "R5", "Start"};
+            bool p2[3] = {paddles[2], paddles[3], b[ControlInput::START]};
+            row3(rx, y0 + rh + gap, r2, p2, v0);
+            // buttons 1-4: the D-pad on the left, A B X Y on the right
+            static const char* dpad[4] = {"Dn", "Rt", "Lt", "Up"};
+            static const char* face[4] = {"A", "B", "X", "Y"};
+            static const int dpadB[4] = {ControlInput::DPAD_DOWN, ControlInput::DPAD_RIGHT, ControlInput::DPAD_LEFT, ControlInput::DPAD_UP};
+            static const int faceB[4] = {ControlInput::A, ControlInput::B, ControlInput::X, ControlInput::Y};
+            for(int k = 0; k < 4; k++) {
+                drawMiniChip(c, 16 + k * (w4 + gap), y0 + 2 * (rh + gap), w4, rh, dpad[k], b[dpadB[k]]);
+                drawMiniChip(c, rx + k * (w4 + gap), y0 + 2 * (rh + gap), w4, rh, face[k], b[faceB[k]]);
+            }
+        } else {
+            char v1[32], v2[32], v3[32], v4[32];
+            snprintf(v1, sizeof v1, "%.2f", in.leftY); snprintf(v2, sizeof v2, "%.2f", in.leftX);
+            snprintf(v3, sizeof v3, "%.2f", in.rightX); snprintf(v4, sizeof v4, "%.2f", in.rightY);
+            // Left half = the primary (left) remote, right half = the secondary (right) one
+            drawStickCard(c, 16, 108, label(prefs.stickTitle[0], "Left stick"), "Left remote", in.leftX, in.leftY,
+                          label(prefs.stickY[0], "Up/down"), v1, label(prefs.stickX[0], "Left/right"), v2, ui::ACCENT, pots[0], 0, pointer);
+            drawStickCard(c, 1280 - 16 - CARD_W, 108, label(prefs.stickTitle[1], "Right stick"), "Right remote", in.rightX, in.rightY,
+                          label(prefs.stickY[1], "Up/down"), v4, label(prefs.stickX[1], "Left/right"), v3, ui::BLUE, pots[1], 1, pointer);
+            // shoulder buttons, stick clicks and Start under the cards
+            const float cy = 108 + CARD_H + 10, ch = 52, w2 = (CARD_W - 12) / 2, w3 = (CARD_W - 24) / 3, rx = 1280 - 16 - CARD_W;
+            pointer.buttons[ControlInput::L1] = drawChip(c, 16, cy, w2, ch, "L1", in.buttons[ControlInput::L1]);
+            pointer.buttons[ControlInput::LEFT_STICK] = drawChip(c, 16 + w2 + 12, cy, w2, ch, "LS", in.buttons[ControlInput::LEFT_STICK]);
+            pointer.buttons[ControlInput::R1] = drawChip(c, rx, cy, w3, ch, "R1", in.buttons[ControlInput::R1]);
+            pointer.buttons[ControlInput::RIGHT_STICK] = drawChip(c, rx + w3 + 12, cy, w3, ch, "RS", in.buttons[ControlInput::RIGHT_STICK]);
+            pointer.buttons[ControlInput::START] = drawChip(c, rx + 2 * (w3 + 12), cy, w3, ch, "Start", in.buttons[ControlInput::START]);
         }
         char imuText[48];
         if(orientation.active) snprintf(imuText, sizeof imuText, "IMU %.0f %.0f %.0f", in.roll, in.pitch, in.heading);
@@ -1183,11 +1272,10 @@ int main(int argc, char** argv) {
             c.textCentered(640, 376, 24, ui::MUTED, "(View button), tab \"Display\"");
         }
         // drag on the stage to orbit the camera, double-click to reset
-        const float stageX = 16 + CARD_W + 16, stageW = 1280 - 2 * stageX;   // between the cards
-        ImGui::SetNextWindowPos(c.P(stageX, 108)); ImGui::SetNextWindowSize(ImVec2(stageW * s, 480 * s));
+        ImGui::SetNextWindowPos(c.P(stageX, 108)); ImGui::SetNextWindowSize(ImVec2(stageW * s, (stageBottom - 108) * s));
         ImGui::Begin("##stage", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoBringToFrontOnFocus);
         ImGui::SetCursorPos(ImVec2(0, 0));
-        ImGui::InvisibleButton("stage", ImVec2(stageW * s, 480 * s));
+        ImGui::InvisibleButton("stage", ImVec2(stageW * s, (stageBottom - 108) * s));
         if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 0)) {
             cam.azimuth -= io.MouseDelta.x * 0.35f;
             cam.elevation = fmaxf(-5, fminf(80, cam.elevation + io.MouseDelta.y * 0.25f));
@@ -1213,9 +1301,8 @@ int main(int argc, char** argv) {
             }
         }
 
-        // Action buttons (labels: D-O's default mixes; configurable later)
-        c.line(0, 600, 1280, 600, ui::BORDER, 1);
-        // Bottom row: buttons 1-4 of each remote -- D-pad (left), A B X Y (right)
+        // Without a gamepad: a row with buttons 1-4 of each remote -- D-pad (left), A B X Y (right) -- to click
+        // or tap (labels: the settings', else Btn1-4). With one, the chips beside the stage show them.
         static const char* keys[8] = {"Dn", "Rt", "Lt", "Up", "A", "B", "X", "Y"};
         static const char* names[8] = {"Btn1", "Btn2", "Btn3", "Btn4", "Btn1", "Btn2", "Btn3", "Btn4"};
         static const int buttonOf[8] = {ControlInput::DPAD_DOWN, ControlInput::DPAD_RIGHT, ControlInput::DPAD_LEFT, ControlInput::DPAD_UP,
@@ -1224,11 +1311,14 @@ int main(int argc, char** argv) {
                                          IM_COL32(31, 58, 46, 255), IM_COL32(71, 38, 26, 255), IM_COL32(27, 44, 71, 255), IM_COL32(58, 52, 24, 255)};
         static const ImU32 badgeFg[8] = {IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255),
                                          IM_COL32(111, 224, 168, 255), IM_COL32(255, 154, 138, 255), IM_COL32(140, 188, 255, 255), IM_COL32(242, 211, 107, 255)};
-        for(int i = 0; i < 8; i++) {
-            float x = 16 + i * 156 + (i >= 4 ? 8 : 0);
-            pointer.buttons[buttonOf[i]] = drawActionButton(c, x, 616, 148, keys[i], badgeBg[i], badgeFg[i], label(prefs.buttonLabel[i], names[i]), in.buttons[buttonOf[i]]);
+        if(!padLayout) {
+            c.line(0, stageBottom + 6, 1280, stageBottom + 6, ui::BORDER, 1);
+            for(int i = 0; i < 8; i++) {
+                float x = 16 + i * 156 + (i >= 4 ? 8 : 0);
+                pointer.buttons[buttonOf[i]] = drawActionButton(c, x, stageBottom + 14, 148, 60, keys[i], badgeBg[i], badgeFg[i], label(prefs.buttonLabel[i], names[i]), in.buttons[buttonOf[i]]);
+            }
         }
-        if(st.inputStale || menuNeutral) c.textCentered(640, 488, 24, ui::WARN, menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values");
+        if(st.inputStale || menuNeutral) c.textCentered(640, estopY - 34, 24, ui::WARN, menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values");
 
         // E-STOP: always visible at the bottom of the stage. When the droid reports it latched, a banner and
         // the button resets it instead (if the droid allows remote reset).
@@ -1245,7 +1335,7 @@ int main(int argc, char** argv) {
                 c.textCentered(640, 258, 30, ui::TEXT, "NOT ACTIVE: another remote drives");
                 c.textCentered(640, 296, 22, ui::TEXT, "Hold any button for 2 s to take over");
             }
-            const float bw = 260, bh = 64, bx = 640 - bw / 2, by = 520;
+            const float bw = 260, bh = 56, bx = 640 - bw / 2, by = estopY;
             ImU32 bg = latched ? IM_COL32(60, 66, 78, 255) : st.estopSending ? IM_COL32(255, 70, 60, 255) : IM_COL32(200, 30, 30, 255);
             c.rect(bx, by, bw, bh, bg, 14);
             c.frame(bx, by, bw, bh, IM_COL32(255, 220, 210, 255), 14);
@@ -1262,39 +1352,67 @@ int main(int argc, char** argv) {
             ImGui::End();
         }
 
-        // Pinned actions (settings, tab Actions): a column at the stage's right edge. Trigger: tap; toggle: tap
-        // switches (lit while on); hold: runs while pressed.
+        // The action bar: the droid's pinned actions (Settings > Actions) as buttons along the bottom -- large touch
+        // targets with a gamepad, smaller for the mouse. Pressing fires a trigger or switches a toggle (lit while
+        // on); a hold runs while pressed. The back paddles (L4, L5, R4, R5) do the same for the actions put on
+        // them; their badge shows on the button.
         if(DroidSetup* setup = prefs.currentSetup()) {
-            const float aw = 200, ah = 52, ax = stageX + stageW - aw - 8;
-            float ay = 240;
-            for(size_t p = 0; p < setup->pinnedActions.size() && ay + ah < 500; p++) {
-                const std::string& key = setup->pinnedActions[p];
+            static std::map<std::string, bool> wasDown;   // per bar button / paddle: pressed in the last frame
+            auto findAction = [&st](const std::string& key, int& g, int& i) {
                 size_t slash = key.find('/');
-                int g = -1, i = -1;
-                for(size_t gi = 0; gi < st.actions.size() && g < 0; gi++) {
+                if(slash == std::string::npos) return false;
+                for(size_t gi = 0; gi < st.actions.size(); gi++) {
                     if(st.actions[gi].name != key.substr(0, slash)) continue;
                     for(size_t ii = 0; ii < st.actions[gi].actions.size(); ii++)
-                        if(st.actions[gi].actions[ii].name == key.substr(slash + 1)) { g = int(gi); i = int(ii); break; }
+                        if(st.actions[gi].actions[ii].name == key.substr(slash + 1)) { g = int(gi); i = int(ii); return true; }
                 }
-                if(g < 0) continue;   // not (yet) read from this droid
+                return false;
+            };
+            auto use = [&](const std::string& id, int g, int i, bool down) {
                 const bb::rmt::RemoteAction& a = st.actions[g].actions[i];
-                ImGui::SetNextWindowPos(c.P(ax, ay)); ImGui::SetNextWindowSize(ImVec2(aw * s, ah * s));
-                ImGui::Begin(("##action" + key).c_str(), nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
-                ImGui::SetCursorPos(ImVec2(0, 0));
-                bool clicked = ImGui::InvisibleButton("a", ImVec2(aw * s, ah * s));
-                bool held = ImGui::IsItemActive();
-                ImGui::End();
-                if(a.type == bb::rmt::ACTION_HOLD && held) link.holdAction(g, i);
-                if(clicked && a.type == bb::rmt::ACTION_TRIGGER) link.requestAction(g, i, bb::rmt::ACTION_ON);
-                if(clicked && a.type == bb::rmt::ACTION_TOGGLE) link.requestAction(g, i, bb::rmt::ACTION_FLIP);
-                bool lit = (a.type == bb::rmt::ACTION_TOGGLE && a.state) || (a.type == bb::rmt::ACTION_HOLD && held);
-                c.rect(ax, ay, aw, ah, lit ? IM_COL32(42, 29, 18, 235) : IM_COL32(22, 28, 37, 235), 14);
-                c.frame(ax, ay, aw, ah, lit ? ui::ACCENT : ui::TRACK, 14, lit ? 2.0f : 1.0f);
+                bool& was = wasDown[id];
+                if(a.type == bb::rmt::ACTION_HOLD && down) link.holdAction(g, i);
+                else if(down && !was) link.requestAction(g, i, a.type == bb::rmt::ACTION_TOGGLE ? bb::rmt::ACTION_FLIP : bb::rmt::ACTION_ON);
+                was = down;
+            };
+            static const char* paddleNames[4] = {"L4", "L5", "R4", "R5"};
+            for(int k = 0; k < 4; k++) {
+                int g, i;
+                if(!setup->paddleAction[k].empty() && findAction(setup->paddleAction[k], g, i)) use(std::string("paddle") + paddleNames[k], g, i, paddles[k]);
+            }
+            std::vector<std::pair<int, int>> shown;
+            std::vector<std::string> keysShown;
+            for(const std::string& key: setup->pinnedActions) {
+                int g, i;
+                if(shown.size() < 8 && findAction(key, g, i)) { shown.push_back({g, i}); keysShown.push_back(key); }   // not (yet) read: left out
+            }
+            const float gap = 12, total = 1280 - 32;
+            if(shown.empty()) {
+                if(st.actionsLoaded && !st.actions.empty())
+                    c.textCentered(640, barY + barH / 2 - 12, 22, IM_COL32(110, 122, 140, 255), "Put this droid's actions here: Settings (View button), tab Actions, \"Pin\"");
+            }
+            const float bw = shown.empty() ? 0 : fminf(320, (total - gap * (shown.size() - 1)) / shown.size());
+            float ax = 640 - (bw * shown.size() + gap * (shown.size() - 1)) / 2;
+            for(size_t p = 0; p < shown.size(); p++, ax += bw + gap) {
+                int g = shown[p].first, i = shown[p].second;
+                const bb::rmt::RemoteAction& a = st.actions[g].actions[i];
+                bool held = pressArea(c, ("##action" + keysShown[p]).c_str(), ax, barY, bw, barH);
+                if(!menuNeutral || prefs.driveInMenu) use("bar" + keysShown[p], g, i, held);
+                bool lit = (a.type == bb::rmt::ACTION_TOGGLE && a.state) || held;
+                const float rr = barH / 5;
+                c.rect(ax, barY, bw, barH, lit ? IM_COL32(42, 29, 18, 235) : IM_COL32(22, 28, 37, 235), rr);
+                c.frame(ax, barY, bw, barH, lit ? ui::ACCENT : ui::TRACK, rr, lit ? 2.0f : 1.0f);
                 const char* kind = a.type == bb::rmt::ACTION_TOGGLE ? (a.state ? "on" : "off") : a.type == bb::rmt::ACTION_HOLD ? "hold" : "";
-                float ls = fitSize(c, 22, aw - 70, a.name.c_str());
-                c.text(ax + 14, ay + ah / 2 - ls * 0.6f, ls, ui::TEXT, a.name.c_str());
-                c.text(ax + aw - 14 - c.textWidth(16, kind), ay + ah / 2 - 10, 16, ui::MUTED, kind);
-                ay += ah + 8;
+                float ns = fitSize(c, padLayout ? 32 : 24, bw - 24, a.name.c_str());
+                c.textCentered(ax + bw / 2, barY + barH / 2 - ns * 0.75f, ns, ui::TEXT, a.name.c_str());
+                float ks = padLayout ? 20 : 16;
+                c.textCentered(ax + bw / 2, barY + barH / 2 + ns * 0.35f, ks, ui::MUTED, kind);
+                for(int k = 0; k < 4; k++)   // the paddle that does this one too
+                    if(setup->paddleAction[k] == keysShown[p]) {
+                        float pw = c.textWidth(16, paddleNames[k]) + 12;
+                        c.rect(ax + bw - pw - 8, barY + 8, pw, 22, IM_COL32(34, 42, 54, 255), 6);
+                        c.text(ax + bw - pw - 2, barY + 10, 16, IM_COL32(201, 210, 222, 255), paddleNames[k]);
+                    }
             }
         }
 

@@ -73,6 +73,9 @@ ESP-NOW, pair the remotes once more.
     Info...              transport, channel, all paired nodes
     Rename...
     Unpair...
+Actions...               the droid's actions (doors, arms, routines), by group (Monaco droids)
+    <group>...           OK fires a trigger, switches a toggle; a hold runs while OK is held down
+    On buttons...        put an action on a button of the left or the right remote
 Droids...                all stored setups: select one to switch to it
     New droid...         pick the transport, search, pair, name the setup
     Copy...
@@ -130,6 +133,21 @@ live value.
 The live value at the bottom follows the remote as you move it. **OK** (or a long press on Confirm anywhere)
 stores the mix and sends it to the droid; **Cancel** discards the changes. Nothing reaches the droid before OK.
 If the new mix would move a drive input with the sticks at rest, the remote asks first.
+
+## Actions
+
+Actions are the droid's functions that aren't driving: open a door, extend an arm, play a routine. The droid
+defines them (`bb::rmt::ActionRegistry`), the remote reads them when you open Actions...
+
+- **Trigger** (lightning bolt): fires when OK goes down. **Toggle** (switch): OK switches it on or off; the
+  icon shows its state. **Hold** (arrow on a button): runs while OK is held down, stops when you let go.
+- The entry says what happened for a moment: "done", "on"/"off", "running", or "refused". Refused: another
+  remote drives the droid (hold any button for 2 s to take over), the link is down, or the E-stop is latched.
+- **On buttons...** puts an action on Button 1-4 or the stick button of either remote. The button then does
+  the action -- triggers and toggles when pressed, holds while held -- and no longer goes to the droid as a
+  button. Its incremental rotation or translation, if it had one, is taken off it. Assignments are stored by
+  name ("Group/Name"), so they work with every droid that has an action of that name; with a droid that
+  doesn't, the button works as usual.
 
 ## Parameters
 

@@ -18,6 +18,7 @@ struct DroidSetup {
     int satChannel = 0;        // bridge, switched to this radio ("espnow", "xbee", "ble", "udp") and channel (0: default)
     std::string pairingKey;    // this droid's own password's key (hex; never the password); empty: the default password
     std::vector<std::string> pinnedActions;   // the droid's actions shown as buttons on the main screen ("Group/Name")
+    std::string paddleAction[4];              // the action on the back buttons L4, L5, R4, R5 ("Group/Name"; "": none)
     // The model the stage shows for this droid, whatever the droid names: a URDF model (.../model.urdf) or a single
     // OBJ/STL file (with its up axis and quarter turns); empty: the droid's own model ("Automatic")
     std::string model;

@@ -798,10 +798,11 @@ void actionsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) 
     for(size_t g = 0; g < st.actions.size(); g++) {
         const RemoteActionGroup& grp = st.actions[g];
         if(!ImGui::CollapsingHeader(grp.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
-        if(!ImGui::BeginTable(grp.name.c_str(), 3, ImGuiTableFlags_SizingStretchProp)) continue;
+        if(!ImGui::BeginTable(grp.name.c_str(), 4, ImGuiTableFlags_SizingStretchProp)) continue;
         ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 1.2f);
         ImGui::TableSetupColumn("do", ImGuiTableColumnFlags_WidthStretch, 1.0f);
         ImGui::TableSetupColumn("pin", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("paddle", ImGuiTableColumnFlags_WidthFixed);
         for(size_t i = 0; i < grp.actions.size(); i++) {
             const RemoteAction& a = grp.actions[i];
             ImGui::PushID(int(g) << 8 | int(i));
@@ -827,6 +828,22 @@ void actionsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) 
                 else setup->pinnedActions.erase(std::remove(setup->pinnedActions.begin(), setup->pinnedActions.end(), key), setup->pinnedActions.end());
                 if(!prefs.setupsDir.empty()) Setups::save(prefs.setupsDir, *setup);
             }
+            // A back button (Steam Deck: L4, L5, R4, R5) for this action; one action per button
+            ImGui::TableNextColumn();
+            static const char* paddleNames[5] = {"No paddle", "L4", "L5", "R4", "R5"};
+            int cur = 0;
+            if(setup != nullptr) for(int k = 0; k < 4; k++) if(setup->paddleAction[k] == key) cur = k + 1;
+            ImGui::SetNextItemWidth(ImGui::CalcTextSize("No paddle").x + ImGui::GetFrameHeight() + ImGui::GetStyle().FramePadding.x * 2);
+            if(ImGui::BeginCombo("##paddle", paddleNames[cur])) {
+                for(int k = 0; k < 5 && setup != nullptr; k++) {
+                    if(ImGui::Selectable(paddleNames[k], k == cur) && k != cur) {
+                        for(auto& pa: setup->paddleAction) if(pa == key) pa.clear();
+                        if(k > 0) setup->paddleAction[k - 1] = key;
+                        if(!prefs.setupsDir.empty()) Setups::save(prefs.setupsDir, *setup);
+                    }
+                }
+                ImGui::EndCombo();
+            }
             ImGui::EndDisabled();
             ImGui::PopID();
         }
@@ -836,13 +853,20 @@ void actionsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) 
     ImGui::EndChild();
     if(ImGui::Button("Refresh")) link.requestActions();
     ImGui::SameLine();
-    ImGui::TextColored(MUTED, "Pinned actions show on the main screen. Only the remote that drives the droid can fire them.");
+    ImGui::TextColored(MUTED, "Pinned actions show along the bottom of the main screen; a paddle (the Steam Deck's back\nbuttons) fires one with the gamepad. Only the transmitter that drives the droid can fire them.");
 }
 
 void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     if(ImGui::Checkbox("Full screen", &prefs.fullscreen)) prefs.changed = true;
     ImGui::SameLine();
     ImGui::TextColored(MUTED, "(also F11 or Alt+Enter)");
+    {
+        static const char* layouts[3] = {"By the input", "Gamepad", "Mouse or touch"};
+        ImGui::SetNextItemWidth(ImGui::CalcTextSize("Mouse or touch").x + ImGui::GetFrameHeight() * 2);
+        if(ImGui::Combo("Main screen", &prefs.layout, layouts, 3)) prefs.changed = true;
+        ImGui::SameLine();
+        ImGui::TextColored(MUTED, "(Gamepad: its controls shown small, large action buttons)");
+    }
 
     // the droid's model first: "Choose model..." in the Telemetry tab leads here
     {   // the choice belongs to the droid in use (its setup)
