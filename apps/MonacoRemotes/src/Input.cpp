@@ -661,9 +661,11 @@ Result Input::updateTransmitter(bb::rmt::Transmitter* trans) {
   trans->setAxisValue(btn3Axis, effective_[BUTTON_3] && !suppressed_[BUTTON_3], bb::rmt::UNIT_RAW);
   trans->setAxisValue(btn4Axis, effective_[BUTTON_4] && !suppressed_[BUTTON_4], bb::rmt::UNIT_RAW);
   trans->setAxisValue(btnJoyAxis, effective_[BUTTON_JOY] && !suppressed_[BUTTON_JOY], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btnLAxis, buttons[BUTTON_LEFT], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btnRAxis, buttons[BUTTON_RIGHT], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btnConfirmAxis, buttons[BUTTON_CONFIRM], bb::rmt::UNIT_RAW);
+  // The left remote's top buttons drive its menu; they only go to the droid while the screen is locked.
+  bool sendTop = !isLeftRemote || faceButtonsLocked_;
+  trans->setAxisValue(btnLAxis, sendTop && buttons[BUTTON_LEFT], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btnRAxis, sendTop && buttons[BUTTON_RIGHT], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btnConfirmAxis, sendTop && buttons[BUTTON_CONFIRM], bb::rmt::UNIT_RAW);
 
   // E-stop: both top buttons + Confirm. On the right remote too -- the left one forwards its packets unchanged,
   // E-stop bit included. The droid latches it until it is reset there (or from the Deck, if the droid allows).

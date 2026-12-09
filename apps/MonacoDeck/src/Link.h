@@ -19,7 +19,8 @@ struct ControlInput {
     float leftX = 0, leftY = 0;     // -1..1, right / up positive
     float rightX = 0, rightY = 0;   // -1..1, right / up positive
     float triggerL = 0, triggerR = 0; // 0..1
-    enum Button { A, B, X, Y, LEFT_STICK, L1, R1, START, DPAD_DOWN, DPAD_RIGHT, DPAD_LEFT, DPAD_UP, RIGHT_STICK, NUM_BUTTONS };
+    enum Button { A, B, X, Y, LEFT_STICK, L1, R1, START, DPAD_DOWN, DPAD_RIGHT, DPAD_LEFT, DPAD_UP, RIGHT_STICK,
+                  PADDLE_L4, PADDLE_L5, PADDLE_R4, PADDLE_R5, NUM_BUTTONS };   // paddles: the Steam Deck's back buttons
     bool buttons[NUM_BUTTONS] = {};
     bool haveIMU = false;           // the handheld's orientation, from the gamepad's gyro and accelerometer
     float roll = 0, pitch = 0, heading = 0; // degrees, -180..180

@@ -348,7 +348,8 @@ private:
             {"a", ControlInput::A}, {"b", ControlInput::B}, {"x", ControlInput::X}, {"y", ControlInput::Y},
             {"l1", ControlInput::L1}, {"r1", ControlInput::R1}, {"start", ControlInput::START},
             {"lstick", ControlInput::LEFT_STICK}, {"rstick", ControlInput::RIGHT_STICK}, {"up", ControlInput::DPAD_UP},
-            {"down", ControlInput::DPAD_DOWN}, {"left", ControlInput::DPAD_LEFT}, {"right", ControlInput::DPAD_RIGHT}};
+            {"down", ControlInput::DPAD_DOWN}, {"left", ControlInput::DPAD_LEFT}, {"right", ControlInput::DPAD_RIGHT},
+            {"l4", ControlInput::PADDLE_L4}, {"l5", ControlInput::PADDLE_L5}, {"r4", ControlInput::PADDLE_R4}, {"r5", ControlInput::PADDLE_R5}};
         return b;
     }
     float* value(const std::string& k) {
@@ -542,12 +543,15 @@ struct PointerInput {
     bool stickHeld[2] = {};                          // [left/right stick]
     float stick[2][2] = {};                          // [left/right stick][x/y], -1..1, right / up positive
     bool buttons[ControlInput::NUM_BUTTONS] = {};
+    bool triggerL = false, triggerR = false;         // L2 / R2 clicked: fully pulled
 
     //! Into the input from the gamepad or keyboard: a held stick replaces its axes, a held button adds to its button
     void applyTo(ControlInput& in) const {
         if(stickHeld[0]) { in.leftX = stick[0][0]; in.leftY = stick[0][1]; }
         if(stickHeld[1]) { in.rightX = stick[1][0]; in.rightY = stick[1][1]; }
         for(int b = 0; b < ControlInput::NUM_BUTTONS; b++) in.buttons[b] = in.buttons[b] || buttons[b];
+        if(triggerL) in.triggerL = 1;
+        if(triggerR) in.triggerR = 1;
     }
 };
 
@@ -724,6 +728,10 @@ static ControlInput readInput(SDL_Gamepad* pad) {
         in.buttons[ControlInput::DPAD_RIGHT] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_RIGHT);
         in.buttons[ControlInput::DPAD_LEFT] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_LEFT);
         in.buttons[ControlInput::DPAD_UP] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_DPAD_UP);
+        in.buttons[ControlInput::PADDLE_L4] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_PADDLE1);
+        in.buttons[ControlInput::PADDLE_L5] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_PADDLE2);
+        in.buttons[ControlInput::PADDLE_R4] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1);
+        in.buttons[ControlInput::PADDLE_R5] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2);
         return in;
     }
     // Keyboard fallback, for trying it out without a gamepad
@@ -1047,8 +1055,12 @@ int main(int argc, char** argv) {
         }
         ControlInput in = menuNeutral ? ControlInput() : liveInput;
         memcpy(in.pots, pots, sizeof(pots)); // pots keep their values, also while the menu is open
-        link.setInput(in);
         LinkStatus st = link.status();
+        // A paddle with an action (Settings > Actions) does the action, and doesn't go to the droid as a button
+        if(const DroidSetup* su = prefs.currentSetup())
+            for(int k = 0; k < 4; k++)
+                if(!su->paddleAction[k].empty()) in.buttons[ControlInput::PADDLE_L4 + k] = false;
+        link.setInput(in);
 
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
@@ -1131,13 +1143,8 @@ int main(int argc, char** argv) {
         const float stageX = 16 + sideW + 16, stageW = 1280 - 2 * stageX;   // between the sides
         const float stageBottom = padLayout ? 560 : 536, estopY = stageBottom - 70;
         const float barY = padLayout ? 574 : 620, barH = padLayout ? 130 : 84;
-        bool paddles[4] = {};   // the Steam Deck's back buttons L4, L5, R4, R5 (SDL: paddles)
-        if(pad != nullptr && !menuNeutral) {
-            paddles[0] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_PADDLE1);
-            paddles[1] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_LEFT_PADDLE2);
-            paddles[2] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1);
-            paddles[3] = SDL_GetGamepadButton(pad, SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2);
-        }
+        bool paddles[4] = {};   // the Steam Deck's back buttons L4, L5, R4, R5 (also those with an action)
+        for(int k = 0; k < 4 && !menuNeutral; k++) paddles[k] = liveInput.buttons[ControlInput::PADDLE_L4 + k];
         auto label = [](const std::string& l, const char* fallback) { return l.empty() ? fallback : l.c_str(); };
         if(padLayout) {
             // Left half = the primary (left) remote, right half = the secondary (right) one
@@ -1182,13 +1189,18 @@ int main(int argc, char** argv) {
                           label(prefs.stickY[0], "Up/down"), v1, label(prefs.stickX[0], "Left/right"), v2, ui::ACCENT, pots[0], 0, pointer);
             drawStickCard(c, 1280 - 16 - CARD_W, 108, label(prefs.stickTitle[1], "Right stick"), "Right remote", in.rightX, in.rightY,
                           label(prefs.stickY[1], "Up/down"), v4, label(prefs.stickX[1], "Left/right"), v3, ui::BLUE, pots[1], 1, pointer);
-            // shoulder buttons, stick clicks and Start under the cards
-            const float cy = 108 + CARD_H + 10, ch = 52, w2 = (CARD_W - 12) / 2, w3 = (CARD_W - 24) / 3, rx = 1280 - 16 - CARD_W;
-            pointer.buttons[ControlInput::L1] = drawChip(c, 16, cy, w2, ch, "L1", in.buttons[ControlInput::L1]);
-            pointer.buttons[ControlInput::LEFT_STICK] = drawChip(c, 16 + w2 + 12, cy, w2, ch, "LS", in.buttons[ControlInput::LEFT_STICK]);
-            pointer.buttons[ControlInput::R1] = drawChip(c, rx, cy, w3, ch, "R1", in.buttons[ControlInput::R1]);
-            pointer.buttons[ControlInput::RIGHT_STICK] = drawChip(c, rx + w3 + 12, cy, w3, ch, "RS", in.buttons[ControlInput::RIGHT_STICK]);
-            pointer.buttons[ControlInput::START] = drawChip(c, rx + 2 * (w3 + 12), cy, w3, ch, "Start", in.buttons[ControlInput::START]);
+            // buttons 5-8 of each half under its card -- stick click, shoulder, trigger, paddle (as on the Steam
+            // Deck) -- and Start, for the E-stop combo
+            const float cy = 108 + CARD_H + 10, ch = 52, g = 8, w4 = (CARD_W - 3 * g) / 4, w5 = (CARD_W - 4 * g) / 5, rx = 1280 - 16 - CARD_W;
+            pointer.buttons[ControlInput::L1] = drawChip(c, 16, cy, w4, ch, "L1", in.buttons[ControlInput::L1]);
+            pointer.triggerL = drawChip(c, 16 + (w4 + g), cy, w4, ch, "L2", in.triggerL > 0.5f);
+            pointer.buttons[ControlInput::LEFT_STICK] = drawChip(c, 16 + 2 * (w4 + g), cy, w4, ch, "L3", in.buttons[ControlInput::LEFT_STICK]);
+            pointer.buttons[ControlInput::PADDLE_L4] = drawChip(c, 16 + 3 * (w4 + g), cy, w4, ch, "L4", liveInput.buttons[ControlInput::PADDLE_L4]);
+            pointer.buttons[ControlInput::R1] = drawChip(c, rx, cy, w5, ch, "R1", in.buttons[ControlInput::R1]);
+            pointer.triggerR = drawChip(c, rx + (w5 + g), cy, w5, ch, "R2", in.triggerR > 0.5f);
+            pointer.buttons[ControlInput::RIGHT_STICK] = drawChip(c, rx + 2 * (w5 + g), cy, w5, ch, "R3", in.buttons[ControlInput::RIGHT_STICK]);
+            pointer.buttons[ControlInput::PADDLE_R4] = drawChip(c, rx + 3 * (w5 + g), cy, w5, ch, "R4", liveInput.buttons[ControlInput::PADDLE_R4]);
+            pointer.buttons[ControlInput::START] = drawChip(c, rx + 4 * (w5 + g), cy, w5, ch, "Start", in.buttons[ControlInput::START]);
         }
         char imuText[48];
         if(orientation.active) snprintf(imuText, sizeof imuText, "IMU %.0f %.0f %.0f", in.roll, in.pitch, in.heading);

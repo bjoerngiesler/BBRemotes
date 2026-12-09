@@ -224,10 +224,13 @@ void Link::axisValues(const ControlInput& in, float out[2 * NUM_AXES]) {
     l[AXIS_BTN2] = button(ControlInput::DPAD_RIGHT);
     l[AXIS_BTN3] = button(ControlInput::DPAD_LEFT);
     l[AXIS_BTN4] = button(ControlInput::DPAD_UP);
+    // Buttons 5-8 (stick button, then the three a remote has at the top): each half from its own side --
+    // stick click, shoulder button, trigger (pressed past halfway), the upper back paddle. Start isn't a button
+    // here: it is part of the E-stop combo (L1 + R1 + Start), and View opens the menu.
     l[AXIS_BTN_JOY] = button(ControlInput::LEFT_STICK);
     l[AXIS_BTN_L] = button(ControlInput::L1);
-    l[AXIS_BTN_R] = button(ControlInput::R1);
-    l[AXIS_BTN_CONF] = button(ControlInput::START);
+    l[AXIS_BTN_R] = in.triggerL > 0.5f ? 1.0f : 0.0f;
+    l[AXIS_BTN_CONF] = button(ControlInput::PADDLE_L4);
     // Right half (secondary)
     r[AXIS_JOY_H] = centered(in.rightX);
     r[AXIS_JOY_V] = centered(in.rightY);
@@ -239,7 +242,9 @@ void Link::axisValues(const ControlInput& in, float out[2 * NUM_AXES]) {
     r[AXIS_BTN3] = button(ControlInput::X);
     r[AXIS_BTN4] = button(ControlInput::Y);
     r[AXIS_BTN_JOY] = button(ControlInput::RIGHT_STICK);
-    r[AXIS_BTN_L] = r[AXIS_BTN_R] = r[AXIS_BTN_CONF] = 0;
+    r[AXIS_BTN_L] = button(ControlInput::R1);
+    r[AXIS_BTN_R] = in.triggerR > 0.5f ? 1.0f : 0.0f;
+    r[AXIS_BTN_CONF] = button(ControlInput::PADDLE_R4);
 }
 
 void Link::loadInputs(const NodeDescription& node) {

@@ -33,6 +33,11 @@ the file. Without it, the remotes start without a password and you set it on the
 | Confirm, long press | lock or unlock the face buttons |
 | Both top buttons + Confirm | **E-stop**: the droid stops and stays stopped until it is reset on the droid |
 
+**What goes to the droid.** Buttons 1-4 and the joystick click go to the droid from both remotes, unless an
+action is assigned to them. The three top buttons (left, right, Confirm) are buttons 6-8 for the droid: the right
+remote always sends them; the left remote sends them only while its face buttons are locked, because unlocked
+they work its menu.
+
 | In menus and dialogs | |
 |---|---|
 | Left top button | up / previous field |
