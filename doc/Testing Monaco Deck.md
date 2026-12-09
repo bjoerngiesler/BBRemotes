@@ -54,7 +54,7 @@ Either download `bbremotes-macos-universal.zip` from the same release, unpack it
 
 ```
 git clone https://github.com/bjoerngiesler/BBRemotes.git
-cd BBRemotes/examples/MonacoHostTools
+cd BBRemotes/apps/MonacoHostTools
 make
 ```
 

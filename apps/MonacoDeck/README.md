@@ -19,7 +19,7 @@ The models folder is `~/Library/Application Support/Bavarian Builders/MonacoDeck
 - **Windows:** in an [MSYS2](https://www.msys2.org) UCRT64 shell, `pacman -S make git vim mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-sdl3 mingw-w64-ucrt-x86_64-pkgconf`, then `make`: `MonacoDeck.exe`, with the logo as its icon. No Bluetooth LE on Windows yet; Wi-Fi and a satellite transceiver on a COM port work.
 - **Bazzite (ROG Ally, Steam Deck):** see below.
 
-`make check` runs headless end-to-end tests against `examples/MonacoHostTools/monaco_rx` over loopback: pairing, mappings and parameters, and the droid's model with a stored pairing when the droid comes up after the Deck.
+`make check` runs headless end-to-end tests against `apps/MonacoHostTools/monaco_rx` over loopback: pairing, mappings and parameters, and the droid's model with a stored pairing when the droid comes up after the Deck.
 
 ## Run
 
@@ -111,9 +111,9 @@ While it is open, the gamepad steers the menu and the droid gets neutral values.
 ## Trying it out without a droid
 
 ```
-cd ../../examples/MonacoHostTools && make
+cd ../MonacoHostTools && make
 ./monaco_rx MyDroid                            # terminal 1: a receiver on this computer
 ../../apps/MonacoDeck/MonacoDeck --loopback   # terminal 2: View/C -> Droids -> search -> pair MyDroid
 ```
 
-Or watch it in the remote viewer: `./monaco_simbridge --loopback`, open [`viewer.html`](../../examples/MonacoHostTools/viewer.html), and pair the transmitter (`--loopback`) with "SimBridge" -- it shows up as the left (primary) remote.
+Or watch it in the remote viewer: `./monaco_simbridge --loopback`, open [`viewer.html`](../MonacoHostTools/viewer.html), and pair the transmitter (`--loopback`) with "SimBridge" -- it shows up as the left (primary) remote.

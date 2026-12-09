@@ -5,7 +5,7 @@
 #   make app        just the app bundle (macOS)
 #   make STATIC=1   release build: SDL3 linked in (on Linux and Windows also the C++ runtime)
 #   make check      headless test: transmitter -> monaco_rx over loopback, including changing a mapping and
-#                   parameters (needs ../../examples/MonacoHostTools)
+#                   parameters (needs ../MonacoHostTools)
 #   make clean
 APP      := MonacoDeck
 BUNDLE   := Monaco Deck
@@ -109,8 +109,8 @@ $(BUILD)/bundle.stamp: $(APP) ../tools/make_app_bundle.sh assets/bavarian_builde
 	@touch $@
 
 check: $(APP)$(EXE)
-	@$(MAKE) -s -C ../../examples/MonacoHostTools monaco_rx
-	@rm -f $(BUILD)/monaco_rx_TxCheck_*.par $(BUILD)/monaco_rx_TxCheck_udp_state.bin; (cd $(BUILD) && ../../../examples/MonacoHostTools/monaco_rx --password check-password TxCheck 9 > rx.log 2>&1) & rxpid=$$!; \
+	@$(MAKE) -s -C ../MonacoHostTools monaco_rx
+	@rm -f $(BUILD)/monaco_rx_TxCheck_*.par $(BUILD)/monaco_rx_TxCheck_udp_state.bin; (cd $(BUILD) && ../../MonacoHostTools/monaco_rx --password check-password TxCheck 9 > rx.log 2>&1) & rxpid=$$!; \
 	BBR_UDP_IF=127.0.0.1 ./$(APP) --headless --loopback --password check-password --pair TxCheck --config-test --seconds 4 > $(BUILD)/tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \
 	grep -hE "Paired|^  |config test|RX from|done|telemetry" $(BUILD)/tx.log $(BUILD)/rx.log | head -24; \
 	if [ $$tx -eq 0 ] && [ $$rx -eq 0 ]; then echo "check PASSED"; else echo "check FAILED (tx $$tx, rx $$rx)"; exit 1; fi
@@ -118,11 +118,11 @@ check: $(APP)$(EXE)
 	@# later): the model query at start goes unanswered, the Deck must ask again once the droid's telemetry comes in.
 	@# The droid on a fixed port, so it comes back where the pairing says; it saves the pairing a moment after it.
 	@cd $(BUILD) && rm -f model_state.bin monaco_rx_ModelCheck_*; \
-	(../../../examples/MonacoHostTools/monaco_rx --loopback --port 7740 --password check-password ModelCheck 7 > model_rx1.log 2>&1) & \
+	(../../MonacoHostTools/monaco_rx --loopback --port 7740 --password check-password ModelCheck 7 > model_rx1.log 2>&1) & \
 	BBR_UDP_IF=127.0.0.1 ../$(APP) --headless --loopback --password check-password --state model_state.bin --pair ModelCheck --seconds 1 > model_tx1.log 2>&1; \
 	wait; \
 	BBR_UDP_IF=127.0.0.1 ../$(APP) --headless --loopback --password check-password --state model_state.bin --expect-model HostRx --seconds 15 > model_tx2.log 2>&1 & txpid=$$!; \
-	sleep 3; (../../../examples/MonacoHostTools/monaco_rx --loopback --port 7740 --password check-password ModelCheck 14 > model_rx2.log 2>&1) & rxpid=$$!; \
+	sleep 3; (../../MonacoHostTools/monaco_rx --loopback --port 7740 --password check-password ModelCheck 14 > model_rx2.log 2>&1) & rxpid=$$!; \
 	wait $$txpid; tx=$$?; kill $$rxpid 2>/dev/null; wait $$rxpid 2>/dev/null; \
 	grep -h "^model" model_tx2.log; \
 	if [ $$tx -eq 0 ]; then echo "model check PASSED (droid switched on after the Deck)"; else echo "model check FAILED (tx $$tx)"; grep -hE "Paired|Could not" model_tx1.log; exit 1; fi

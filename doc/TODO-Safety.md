@@ -15,7 +15,7 @@ Current state (checked on commit 4e872ed):
   timeout they keep their last value.
 - The timer is reset only by primary control packets (`commHappened()` in [src/MCS/BBRMProtocol.cpp](../src/MCS/BBRMProtocol.cpp) ~line 143).
   Keep it that way.
-- The watchdog callbacks in examples/MCSReceiver, examples/SimBridge and [examples/MonacoHostTools/monaco_rx.cpp](../examples/MonacoHostTools/monaco_rx.cpp)
+- The watchdog callbacks in examples/MCSReceiver, apps/SimBridge and [apps/MonacoHostTools/monaco_rx.cpp](../apps/MonacoHostTools/monaco_rx.cpp)
   only print a message. Only the README's minimal droid zeroes its inputs.
 - Monaco Deck already sends neutral values when its UI thread stops calling `setInput()`
   ([apps/MonacoDeck/src/Link.h](../apps/MonacoDeck/src/Link.h), INPUT_TIMEOUT_MS). Good; the remotes don't have an equivalent yet.
@@ -137,7 +137,7 @@ at rest would use 0.5 as its failsafe value and arm at half speed.
 
 Done: test/host (`make -C test/host check`, in CI): golden bytes for control, pairing, config and state packets,
 Sat lines and the reader's resync, mixes, S1 refusal, failsafe and arming, builder ID filter, link stats. The
-loopback test went into examples/MonacoHostTools `make check` ("failsafe check"), not Deck's, since it is
+loopback test went into apps/MonacoHostTools `make check` ("failsafe check"), not Deck's, since it is
 monaco_tx -> monaco_rx.
 
 ## S9. Examples and docs (done)

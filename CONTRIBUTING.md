@@ -22,14 +22,14 @@ cross-compiler works too: `make CXX=x86_64-w64-mingw32-g++`.
 | What | How | Needs |
 |---|---|---|
 | Host tests | `make -C test/host check` | a C++17 compiler |
-| Host tools (`monaco_rx`, `monaco_tx`, `monaco_simbridge`) | `make -C examples/MonacoHostTools` | a C++17 compiler |
+| Host tools (`monaco_rx`, `monaco_tx`, `monaco_simbridge`) | `make -C apps/MonacoHostTools` | a C++17 compiler |
 | Monaco Deck | `make -C apps/MonacoDeck` | SDL3 (`brew install sdl3`, or your distribution's SDL3 development package); libsystemd on Linux for BLE |
 | Simulator | `make -C apps/Simulator` | SDL3 |
 | Monaco Remotes firmware | `pio run -d apps/MonacoRemotes` | PlatformIO; the libraries go to `~/.platformio/libdeps/MonacoRemotes` |
 | SatBridge firmware | `pio run -d apps/SatBridge` | PlatformIO |
 
 Details per app: [Monaco Deck](apps/MonacoDeck/README.md), [Simulator](apps/Simulator/README.md),
-[host tools](examples/MonacoHostTools/README.md). The remotes compile in a default password from
+[host tools](apps/MonacoHostTools/README.md). The remotes compile in a default password from
 `apps/MonacoRemotes/bbr_password.txt` if it exists (git ignores it; see [`scripts/bbr_pairing_key.py`](scripts/bbr_pairing_key.py)).
 
 To try things without a droid: `monaco_rx` is a receiver that behaves like a small droid; pair Monaco Deck with it
@@ -42,7 +42,7 @@ checks locally before you open one:
 
 ```
 make -C test/host check                       # library core: wire format (golden bytes), mixes, failsafe, pairing, storage, ...
-make -C examples/MonacoHostTools check        # receiver and transmitter over UDP loopback
+make -C apps/MonacoHostTools check        # receiver and transmitter over UDP loopback
 make -C apps/MonacoDeck check                 # Monaco Deck (headless) pairs with, configures and drives monaco_rx
 make -C apps/Simulator check                  # simulator cores against the reference simulations; Deck drives the simulator
 ```
@@ -187,7 +187,7 @@ transport ([src/MCS/UDP](src/MCS/UDP)) is the easiest one to read.
 2. Add the `ProtocolType` value, create it in the factory, and list it with the other Monaco types in
    `describeStoredProtocol()`, as above.
 3. Make it usable: the transport options of the host tools
-   ([examples/MonacoHostTools/Transport.h](examples/MonacoHostTools/Transport.h)), Monaco Deck's links
+   ([apps/MonacoHostTools/Transport.h](apps/MonacoHostTools/Transport.h)), Monaco Deck's links
    ([apps/MonacoDeck/src/Link.cpp](apps/MonacoDeck/src/Link.cpp)) and the remotes' menus
    ([`apps/MonacoRemotes/src`](apps/MonacoRemotes/src/), grep for `MONACO_UDP`), as far as they apply.
 4. Document it: the transport section of [doc/Protocol.md](doc/Protocol.md) (addressing, broadcast, framing),

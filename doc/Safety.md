@@ -109,7 +109,7 @@ don't pair, and remotes and Deck say which side needs an update -- a droid with 
 E-stop bit.
 
 The host tests check all of this: `make -C test/host check` (unit tests) and
-`make -C examples/MonacoHostTools check` (two programs over loopback: inputs are neutral when the watchdog
+`make -C apps/MonacoHostTools check` (two programs over loopback: inputs are neutral when the watchdog
 callback runs, a transmitter that comes back with the stick deflected doesn't move the input until it was
 centered, an E-stop latches and holds the inputs at their failsafe values).
 

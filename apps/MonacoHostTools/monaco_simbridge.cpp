@@ -3,7 +3,7 @@
   remote viewer viewer.html) over a local WebSocket. Reaches the remotes over UDP (remote on Wi-Fi, no extra
   hardware), through a SatBridge on a serial port (remote on ESP-NOW, apps/SatBridge), or over Bluetooth LE.
 
-  Like examples/SimBridge (the ESP-NOW/USB variant) it has D-O's inputs and default mixes, so a remote
+  Like apps/SimBridge (the ESP-NOW/USB variant) it has D-O's inputs and default mixes, so a remote
   set up for D-O works unchanged. Remotes pair with it as "SimBridge". It speaks the same line protocol
   as SimBridge, over WebSocket text messages on ws://localhost:7702 instead of USB serial:
 
@@ -305,7 +305,7 @@ static void wsStep() {
 }
 
 // ------------------------------------------------------------------------------------------------
-// Receiver: inputs, mixes and line formats shared with examples/SimBridge (SimBridgeCore.h)
+// Receiver: inputs, mixes and line formats shared with apps/SimBridge (SimBridgeCore.h)
 // ------------------------------------------------------------------------------------------------
 
 static MProtocol* protocol = nullptr;

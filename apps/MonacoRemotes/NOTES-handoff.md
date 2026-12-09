@@ -55,6 +55,6 @@ Test: put the remote on the table for 2–3 s first, then 10 gestures of 30 cm e
 ## Where things are
 
 - BBRemotes (library): this repository's root (`../..`), symlinked via [`platformio.ini`](platformio.ini). LibBB comes from its own repository (https://github.com/bjoerngiesler/LibBB, a lib_deps git URL). The display board's firmware and its serial protocol ([`RDSerialInterface.h`](display/src/RDSerialInterface.h)) are in [`display/`](display/) (moved from BBDroids `Arduino/RemoteDisplay`).
-- Host tools (command-line receiver, transmitter, `monaco_simbridge`): [`examples/MonacoHostTools`](../../examples/MonacoHostTools/). SimBridge firmware: [`examples/SimBridge`](../../examples/SimBridge/).
+- Host tools (command-line receiver, transmitter, `monaco_simbridge`): [`apps/MonacoHostTools`](../MonacoHostTools/). SimBridge firmware: [`apps/SimBridge`](../SimBridge/).
 - Simulator: [`apps/Simulator`](../Simulator/) (simulated D-O, a Monaco receiver; BB-8 to follow). The browser sims in BBDroids (`Code/Arduino/DODroid/sim`, `Code/Arduino/BB8Droid/sim`) are being retired.
 - Goal: a sim2real loop. Drive the sim from a remote, then the sim and the real droid together, then fit sim parameters and tune controllers in sim.

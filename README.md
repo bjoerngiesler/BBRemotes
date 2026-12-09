@@ -182,11 +182,13 @@ See [`apps/Simulator`](apps/Simulator).
   there yet)
 
 **Tools**
-- [`examples/MonacoHostTools`](examples/MonacoHostTools): command-line receiver, transmitter and a bridge to
+- [`apps/MonacoHostTools`](apps/MonacoHostTools): command-line receiver, transmitter and a bridge to
   the browser simulation and remote viewer
 - [`examples/MCSReceiver`](examples/MCSReceiver), [`examples/MCSTransmitter`](examples/MCSTransmitter):
   minimal Arduino starting points
 - [`apps/SatBridge`](apps/SatBridge): firmware for an ESP32 board as a USB radio bridge
+- [`apps/SimBridge`](apps/SimBridge): firmware for an ESP32 board as a receiver for the browser simulations,
+  on USB serial (`monaco_simbridge` does the same without a board)
 - [`apps/models`](apps/models): URDF droid models (D-O, BB-8, R2-D2) with telemetry bindings
 
 ## A minimal droid
@@ -253,8 +255,10 @@ afford more.
 | [`apps/MonacoRemotes`](apps/MonacoRemotes) | Firmware of the Monaco remotes |
 | [`apps/MonacoDeck`](apps/MonacoDeck) | Monaco Deck, the handheld and PC transmitter |
 | [`apps/Simulator`](apps/Simulator) | Simulated droids (D-O, BB-8) as plugins, and a batch runner for tuning |
+| [`apps/MonacoHostTools`](apps/MonacoHostTools) | Command-line receiver, transmitter and simulation bridge for PCs |
+| [`apps/SatBridge`](apps/SatBridge), [`apps/SimBridge`](apps/SimBridge) | ESP32 firmware: radio bridge for PCs, receiver for the browser simulations |
 | [`apps/models`](apps/models) | Droid models (URDF) |
-| [`examples`](examples) | Starting points and host tools |
+| [`examples`](examples) | Minimal Arduino starting points: a receiver and a transmitter |
 | [`doc`](doc) | Background: the [Monaco Control System presentation](doc/20251201%20Monaco%20Control%20System.pdf), protocol notes, testing guide |
 
 ## Free and Open Source
