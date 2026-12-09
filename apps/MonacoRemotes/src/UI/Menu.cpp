@@ -59,6 +59,17 @@ std::shared_ptr<Menu> Menu::addSubmenu(const String& title, std::function<void(M
   return menu;
 }
 
+void Menu::addSubmenu(const String& title, const std::shared_ptr<Menu>& menu, const Icon* icon) {
+  menu->setName(title);
+  menu->setParent(this);
+  shared_ptr<MenuButton> entry = make_shared<MenuButton>();
+  entry->setTitle(title);
+  entry->setName(title + "MB");
+  entry->setMenu(menu);
+  entry->setIcon(icon);
+  addEntry(entry);
+}
+
 void Menu::addEntry(const shared_ptr<Button>& entry) {
   entry->setFillsBackground();
 

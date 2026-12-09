@@ -1,4 +1,6 @@
 #include "UI/UI.h"
+#include "UI/ActionMenu.h"
+#include "Actions.h"
 
 static const uint8_t BATTERY_W = 20;   // top bar: the battery symbol (the fill says enough, no percentage)
 #include "UI/Icons.h"
@@ -118,6 +120,7 @@ void UI::setMainWidget(Widget* widget) {
     mainWidget_->takeInputFocus();
     mainWidget_->setNeedsFullRedraw();
     mainWidget_->setNeedsContentsRedraw();
+    if(bannerText_.length() != 0) setNeedsFullRedrawAll();   // the banner comes or goes with the main screen
 
     setTopTitle(mainWidget_->name());
 }
@@ -255,8 +258,65 @@ void UI::populateMainMenu(Menu* menu) {
     } else {
         menu->addSubmenu("New droid...", [this](Menu* m) { populateNewDroidMenu(m); }, nullptr, &Icons::NEW);
     }
+    {
+        Protocol* proto;
+        NodeDescription droid;
+        if(Actions::inst.currentDroid(proto, droid))
+            menu->addSubmenu("Actions...", [this](Menu* m) { populateActionsMenu(m); }, nullptr, &Icons::ACTION);
+    }
     menu->addSubmenu("Droids...", [this](Menu* m) { populateDroidsMenu(m); }, nullptr, &Icons::DROIDS);
     menu->addSubmenu("Remotes...", [this](Menu* m) { populateRemotesMenu(m); }, nullptr, &Icons::REMOTES);
+}
+
+// The droid's actions, read from it each time the menu is entered
+void UI::populateActionsMenu(Menu* menu) {
+    menu->clear();
+    menu->setName("Actions");
+    showMessage("Retrieving...");
+    if(!Actions::inst.load(true)) {
+        showMessage("Retrieving failed", 2000, Display::LIGHTRED1);
+        return;
+    }
+    const auto& groups = Actions::inst.groups();
+    for(uint8_t gi = 0; gi < groups.size(); gi++) {
+        auto sub = make_shared<ActionMenu>();
+        sub->setEnterCallback([gi](Menu* m) { ((ActionMenu*)m)->populate(gi); });
+        menu->addSubmenu(String(groups[gi].name.c_str()) + "...", sub, &Icons::ACTION);
+    }
+    if(groups.empty()) menu->addEntry("No actions", [](Widget*) {}, false, &Icons::INFO);
+    menu->addSubmenu("On buttons...", [this](Menu* m) {
+        m->clear();
+        m->setName("On buttons");
+        m->addSubmenu("Left remote...", [this](Menu* mm) { populateActionButtonList(mm, false); }, nullptr, &Icons::REMOTE_LEFT);
+        m->addSubmenu("Right remote...", [this](Menu* mm) { populateActionButtonList(mm, true); }, nullptr, &Icons::REMOTE_RIGHT);
+    }, nullptr, &Icons::BUTTONS);
+}
+
+// Buttons 1-4 and Joy of one remote, each with its action; choosing one lists the droid's actions (and None).
+// Stored by name, so an assignment works with every droid that has an action of that name.
+void UI::populateActionButtonList(Menu* menu, bool right) {
+    static const char* NAMES[5] = {"Btn 1", "Btn 2", "Btn 3", "Btn 4", "Joy"};
+    menu->clear();
+    menu->setName(right ? "Right buttons" : "Left buttons");
+    for(int b = 0; b < 5; b++) {
+        const std::string& a = Actions::inst.assignment(right, b);
+        String title = String(NAMES[b]) + ": " + (a.empty() ? "-" : a.c_str());
+        menu->addSubmenu(title, [this, right, b](Menu* m) {
+            static const char* NAMES2[5] = {"Btn 1", "Btn 2", "Btn 3", "Btn 4", "Joy"};
+            m->clear();
+            m->setName(NAMES2[b]);
+            auto choose = [this, right, b](const std::string& key) {
+                if(!Actions::inst.assign(right, b, key)) showMessage("Storing failed", 2000, Display::LIGHTRED1);
+            };
+            m->addEntry("None", [choose](Widget*) { choose(""); }, true, &Icons::DELETE);
+            for(const auto& g: Actions::inst.groups())
+                for(const auto& act: g.actions) {
+                    std::string key = Actions::key(g, act);
+                    m->addEntry(String(key.c_str()), [choose, key](Widget*) { choose(key); }, true,
+                                act.type == ACTION_TOGGLE ? &Icons::TOGGLE_OFF : act.type == ACTION_HOLD ? &Icons::HOLD : &Icons::ACTION);
+                }
+        }, nullptr, a.empty() ? &Icons::BUTTONS : &Icons::ACTION);
+    }
 }
 
 // The current setup's droid: mixing, parameters, channel, info, rename, unpair.
@@ -792,7 +852,9 @@ void UI::populateMenus() {
 void UI::drawGUI(int part) {
     // part 0..3 draws a quarter (one per runloop cycle, so a single cycle doesn't carry the whole screen over
     // the display UART); -1 draws everything.
-    if(bannerText_.length() != 0 && dialog_ == nullptr) {   // the banner may cover the bars: nothing else is drawn
+    // The banner on the main screen only: menus and dialogs must still work (unpair, reset, Actions...).
+    // It may cover the bars: nothing else is drawn.
+    if(bannerText_.length() != 0 && dialog_ == nullptr && mainWidget_ == mainVis_.get()) {
         if(part <= 0) banner_->draw();
         needsScreensaverRedraw_ = true;
         return;

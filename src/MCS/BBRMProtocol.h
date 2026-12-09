@@ -151,6 +151,7 @@ public:
     virtual bool retrieveVersion(const NodeDescription& node, NodeVersion& version) override;
     virtual bool retrieveActions(const NodeDescription& node, std::vector<RemoteActionGroup>& groups) override;
     virtual bool performAction(const NodeDescription& node, uint8_t group, uint8_t index, ActionValue value, bool* state = nullptr) override;
+    virtual bool sendAction(const NodeDescription& node, uint8_t group, uint8_t index, ActionValue value) override;
     virtual bool requestTelemetryStream(const NodeDescription& node, uint8_t rateHz, uint8_t* channels = nullptr, uint8_t* parts = nullptr) override;
 
 

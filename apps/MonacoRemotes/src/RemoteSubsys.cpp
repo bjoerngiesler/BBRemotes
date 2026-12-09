@@ -1,4 +1,5 @@
 #include "RemoteSubsys.h"
+#include "Actions.h"
 #include "UI/UI.h"
 #include "BuilderID.h"
 #include "Secrets.h"
@@ -405,6 +406,7 @@ Result RemoteSubsys::initialize() {
         g.add("incrRotBtn", rightButtons_.incrRotBtn).range(0, Input::BUTTON_NONE).help("Right remote: incremental rotation button");
         g.add("incrPosBtn", rightButtons_.incrPosBtn).range(0, Input::BUTTON_NONE).help("Right remote: incremental translation button");
         g.add("known", rightButtonsKnown_).range(0, 1).help("0: take the right remote's button settings at the next sync");
+        Actions::inst.registerParameters();   // actions on buttons: the left remote fires them for both
     }
 
 

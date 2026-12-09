@@ -42,6 +42,9 @@ namespace Icons {
     extern const Icon LED;        //!< light bulb
     extern const Icon KEY;        //!< a key: the password
     extern const Icon DEADBAND;   //!< joystick crosshair with the dead zone in the middle
+    extern const Icon ACTION;     //!< lightning bolt: the droid's actions, and a trigger action
+    extern const Icon TOGGLE_ON, TOGGLE_OFF;   //!< a slide switch, on (green, knob right) or off
+    extern const Icon HOLD;       //!< an arrow pressing down on a button: an action that runs while held
     //! Transport badge as in the bottom bar ("XB", "ESP", ...), 20x18.
     const Icon* transportIcon(bb::rmt::ProtocolType type);
 };

@@ -1,4 +1,5 @@
 #include "LeftSubsys.h"
+#include "Actions.h"
 #include "RemoteSubsys.h"
 #include "UI/UI.h"
 #include "Config.h"
@@ -42,6 +43,9 @@ Result LeftSubsys::step() {
 
     if(transmitter_ == nullptr) return RES_SUBSYS_HW_DEPENDENCY_MISSING;
     //bb::printf("Updating transmitter in left\n");
+    // Actions on buttons and held actions; buttons with an action are sent as not pressed
+    Actions::inst.step();
+    for(int b = 0; b < 5; b++) Input::inst.setButtonSuppressed(Input::Button(b), Actions::inst.suppressed(b));
     Input::inst.updateTransmitter(transmitter_);
 
     LRBase::step();
@@ -117,7 +121,9 @@ void LeftSubsys::dataReceivedCB(const NodeAddr& addr, uint8_t seqnum, const void
 
     UI::ui.rightRemoteVis()->visualizeFromControlPacket(*p);
     UI::ui.updateRightSeqnum(seqnum);
-    ((MTransmitter*)transmitter_)->transmitRawControlPacket(*p);
+    MControlPacket forward = *p;
+    Actions::inst.processRightPacket(forward);   // its buttons with an action fire it here, and go out as not pressed
+    ((MTransmitter*)transmitter_)->transmitRawControlPacket(forward);
 } 
 
 void LeftSubsys::nodeCameAlive(const NodeAddr& addr, const MPairingPacket& packet) {

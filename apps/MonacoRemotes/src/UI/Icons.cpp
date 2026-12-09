@@ -238,6 +238,34 @@ const Icon Icons::DEADBAND = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) 
     D.circle(x+7, y+8, 2, acc(Display::LIGHTRED1, fg, bg), true);
 }};
 
+const Icon Icons::ACTION = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
+    uint8_t c = acc(Display::YELLOW, fg, bg);
+    for(int d = 0; d < 2; d++) {             // 2 px thick
+        D.line(x+10+d, y+1, x+4+d, y+9, c);
+        D.line(x+4, y+9+d, x+11, y+9+d, c);
+        D.line(x+11-d, y+9, x+5-d, y+17, c);
+    }
+}};
+
+const Icon Icons::TOGGLE_ON = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
+    uint8_t c = acc(Display::LIGHTGREEN1, fg, bg);
+    D.rect(x+1, y+5, x+15, y+12, c, false);
+    D.circle(x+11, y+8, 2, c, true);
+}};
+
+const Icon Icons::TOGGLE_OFF = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
+    D.rect(x+1, y+5, x+15, y+12, fg, false);
+    D.circle(x+5, y+8, 2, fg, false);
+}};
+
+const Icon Icons::HOLD = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
+    D.line(x+7, y+1, x+7, y+10, fg);         // arrow
+    D.line(x+8, y+1, x+8, y+10, fg);
+    D.line(x+4, y+7, x+7, y+10, fg);
+    D.line(x+11, y+7, x+8, y+10, fg);
+    D.rect(x+2, y+13, x+13, y+16, acc(Display::LIGHTBLUE1, fg, bg), true);   // the button
+}};
+
 // Transport badges for the menus: 20 wide (three letters), 14 high, in an 18 high icon.
 #define TRANSPORT_ICON(name, type) \
     static const Icon name = { 20, 18, [](int x, int y, uint8_t, uint8_t) { ProtocolIconWidget::drawBadge(type, x, y+2, 20, 14); }};

@@ -82,6 +82,8 @@ public:
   ButtonMode buttonMode(Button btn);
   //! The state after applying the button mode -- what is transmitted, and what incremental rotation uses.
   bool effectiveButtonState(Button btn) { return effective_[btn]; }
+  //! Send the button as not pressed (it has an action, see Actions), whatever its state
+  void setButtonSuppressed(Button btn, bool yn) { if(btn <= BUTTON_JOY) suppressed_[btn] = yn; }
 
   bool anyButtonPressed();
 
@@ -102,6 +104,7 @@ public:
   std::map<Button,bool> buttons, buttonsChanged;
   std::map<Button,ButtonMode> buttonModes_;
   std::map<Button,bool> toggled_, effective_, effectiveChanged_;
+  bool suppressed_[5] = {};
 
   bool btnLChanged, btnRChanged, btnConfirmChanged;
 

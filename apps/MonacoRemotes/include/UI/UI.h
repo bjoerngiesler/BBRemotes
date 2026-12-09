@@ -49,6 +49,9 @@ public:
     void pairDroid(Menu* menu, Protocol* p, Protocol* inter, const NodeDescription& n, std::shared_ptr<bool> paired, bool mayAsk);
     void populateRemotesMenu(Menu* menu);
     void showSetupInfo();
+    //! The droid's actions: one menu per group, and "On buttons..." to put actions on the remotes' buttons
+    void populateActionsMenu(Menu* menu);
+    void populateActionButtonList(Menu* menu, bool right);
     void showNameDialog(const String& title, const String& value, std::function<void(const std::string&)> onOK);
     //! A password (all printable characters, up to 32, scrolling): onOK gets it trimmed, unless it's empty.
     void showPasswordDialog(const String& title, std::function<void(const std::string&)> onOK);
@@ -72,8 +75,8 @@ public:
     void setTopTitle(const String& title);
 
     void showMessage(const String& str, unsigned int delayms=0, uint8_t color=Display::WHITE);
-    //! A message that stays on screen, in place of the main widget and the bars, until clearBanner() (a dialog or
-    //! menu still goes over it). For states that last, like the droid's E-stop being latched.
+    //! A message that stays on the main screen, in place of the main visualization and the bars, until
+    //! clearBanner(). Menus and dialogs are shown as usual meanwhile. For states that last, like the droid's E-stop being latched.
     void setBanner(const String& str, uint8_t color);
     void clearBanner();
     void showDialog(Widget* dialog);

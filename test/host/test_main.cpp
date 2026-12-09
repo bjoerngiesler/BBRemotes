@@ -1184,6 +1184,18 @@ static void testActions() {
     CHECK(t.remote.performAction(d, 0, 1, ACTION_ON));
     CHECK(t.remote.performAction(d, 0, 1, ACTION_OFF, &st));
     CHECK(!extend && !st);                                      // stopped on request
+    // sendAction: the same request without waiting for the answer (a remote's loop renewing a hold); the
+    // answer reaches the remote later and is dropped there
+    CHECK(t.remote.sendAction(d, 0, 1, ACTION_ON));
+    t.bus.pump();
+    CHECK(extend);
+    t.remote.step();
+    CHECK(t.remote.sendAction(d, 0, 1, ACTION_OFF));
+    t.bus.pump();
+    t.remote.step();
+    CHECK(!extend);
+    CHECK(t.remote.performAction(d, 1, 0, ACTION_FLIP, &st) && st);   // waiting requests still get their answers
+    CHECK(t.remote.performAction(d, 1, 0, ACTION_OFF, &st) && !st);
 
     // E-stop: the hold stops, and nothing can be performed while latched
     CHECK(t.remote.performAction(d, 0, 1, ACTION_ON));

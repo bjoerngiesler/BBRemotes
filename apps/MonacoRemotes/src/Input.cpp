@@ -656,11 +656,11 @@ Result Input::updateTransmitter(bb::rmt::Transmitter* trans) {
   trans->setAxisValue(pot2Axis, pot2, bb::rmt::UNIT_UNITY);
   trans->setAxisValue(battAxis, constrain(battery, 0.0f, 1.0f), bb::rmt::UNIT_UNITY);   // the left remote shows the right one's
 
-  trans->setAxisValue(btn1Axis, effective_[BUTTON_1], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btn2Axis, effective_[BUTTON_2], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btn3Axis, effective_[BUTTON_3], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btn4Axis, effective_[BUTTON_4], bb::rmt::UNIT_RAW);
-  trans->setAxisValue(btnJoyAxis, effective_[BUTTON_JOY], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btn1Axis, effective_[BUTTON_1] && !suppressed_[BUTTON_1], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btn2Axis, effective_[BUTTON_2] && !suppressed_[BUTTON_2], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btn3Axis, effective_[BUTTON_3] && !suppressed_[BUTTON_3], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btn4Axis, effective_[BUTTON_4] && !suppressed_[BUTTON_4], bb::rmt::UNIT_RAW);
+  trans->setAxisValue(btnJoyAxis, effective_[BUTTON_JOY] && !suppressed_[BUTTON_JOY], bb::rmt::UNIT_RAW);
   trans->setAxisValue(btnLAxis, buttons[BUTTON_LEFT], bb::rmt::UNIT_RAW);
   trans->setAxisValue(btnRAxis, buttons[BUTTON_RIGHT], bb::rmt::UNIT_RAW);
   trans->setAxisValue(btnConfirmAxis, buttons[BUTTON_CONFIRM], bb::rmt::UNIT_RAW);

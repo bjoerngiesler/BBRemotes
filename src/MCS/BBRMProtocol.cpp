@@ -292,20 +292,16 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 		break;
 
 	case MPacket::PACKET_TYPE_CONFIG:
-		printf("Config packet from %s\n", addr.toString().c_str());
-		if(reply == MConfigPacket::CONFIG_REPLY_ERROR || reply == MConfigPacket::CONFIG_REPLY_OK) {
-			printf("This is a Reply packet! Discarding.\n");
-			return false;
+		// A reply nobody waits for (it came too late, or to sendAction()): dropped without a word
+		if(reply == MConfigPacket::CONFIG_REPLY_ERROR || reply == MConfigPacket::CONFIG_REPLY_OK) return false;
+		{
+			// Actions come up to 10 times a second while a remote holds one: not worth a line each
+			bool quiet = packet.payload.config.type == MConfigPacket::CONFIG_DO_ACTION;
+			if(!quiet) printf("Config packet from %s\n", addr.toString().c_str());
+			res = incomingConfigPacket(addr, packet.source, packet.seqnum, packet2.payload.config);
+			if(!quiet) printf("Sending reply with %s flag set\n", res ? "OK" : "ERROR");
 		}
-		res = incomingConfigPacket(addr, packet.source, packet.seqnum, packet2.payload.config);
-		if(res == true) {
-			printf("Sending reply with OK flag set\n");
-			packet2.payload.config.reply = MConfigPacket::CONFIG_REPLY_OK;
-		}
-		else {
-			printf("Sending reply with ERROR flag set\n");
-			packet2.payload.config.reply = MConfigPacket::CONFIG_REPLY_ERROR;
-		}
+		packet2.payload.config.reply = res ? MConfigPacket::CONFIG_REPLY_OK : MConfigPacket::CONFIG_REPLY_ERROR;
 
 		return sendPacket(addr, packet2);
 		break;
@@ -1926,9 +1922,13 @@ bool MProtocol::handleActionRequest(const NodeAddr& addr, MConfigPacket& packet)
 		MConfigPacket::ActionPacket& p = packet.cfgPayload.action;
 		// Only the transmitter that drives, while it drives: link up, no E-stop
 		if(receiver_ == nullptr || !hasActiveTx_ || !(activeTx_ == addr) || !controlLinkUp() || receiver_->estopLatched()) {
-			printf("Rejecting action from %s: %s\n", addr.toString().c_str(),
-			       receiver_ != nullptr && receiver_->estopLatched() ? "E-stop latched" :
-			       !(hasActiveTx_ && activeTx_ == addr) ? "not the active transmitter" : "no link");
+			static unsigned long lastWarning = 0;   // a held action asks 10 times a second
+			if(lastWarning == 0 || millis() - lastWarning > 2000) {
+				lastWarning = millis() | 1;
+				printf("Rejecting action from %s: %s\n", addr.toString().c_str(),
+				       receiver_ != nullptr && receiver_->estopLatched() ? "E-stop latched" :
+				       !(hasActiveTx_ && activeTx_ == addr) ? "not the active transmitter" : "no link");
+			}
 			return false;
 		}
 		if(!reg->perform(p.group, p.index, p.value)) return false;
@@ -1989,6 +1989,20 @@ bool MProtocol::performAction(const NodeDescription& node, uint8_t group, uint8_
 		return c.cfgPayload.action.group == group && c.cfgPayload.action.index == index; }, rep)) return false;
 	if(state != nullptr) *state = rep.cfgPayload.action.state;
 	return true;
+}
+
+bool MProtocol::sendAction(const NodeDescription& node, uint8_t group, uint8_t index, ActionValue value) {
+	MPacket packet;
+	packet.source = source_;
+	packet.type = MPacket::PACKET_TYPE_CONFIG;
+	MConfigPacket& req = packet.payload.config;
+	req = {};
+	req.type = MConfigPacket::CONFIG_DO_ACTION;
+	req.reply = MConfigPacket::CONFIG_TRANSMIT_REPLY;   // the node answers as always; the answer is dropped here
+	req.cfgPayload.action.group = group;
+	req.cfgPayload.action.index = index;
+	req.cfgPayload.action.value = value;
+	return sendPacket(node.addr, packet);
 }
 
 bool MProtocol::requestTelemetryStream(const NodeDescription& node, uint8_t rateHz, uint8_t* channels, uint8_t* parts) {

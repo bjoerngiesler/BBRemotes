@@ -24,6 +24,8 @@ public:
 
   std::shared_ptr<Button> addEntry(const String& title, std::function<void(Widget*)> callback, bool backAfterCB=false, const Icon* icon=nullptr);
   std::shared_ptr<Menu> addSubmenu(const String& title, std::function<void(Menu*)> enterCB=nullptr, std::function<void(Menu*)> leaveCB=nullptr, const Icon* icon=nullptr);
+  //! A submenu of a Menu subclass, made by the caller
+  void addSubmenu(const String& title, const std::shared_ptr<Menu>& menu, const Icon* icon=nullptr);
 
   //! Text colour of an entry (e.g. to mark the current one). Use instead of setForegroundColor(): the selected
   //! entry is drawn inverted.

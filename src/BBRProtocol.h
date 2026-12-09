@@ -367,6 +367,9 @@ public:
     virtual bool retrieveActions(const NodeDescription& node, std::vector<RemoteActionGroup>& groups) { return false; }
     //! `state`, if given: the toggle's / hold's state after the request.
     virtual bool performAction(const NodeDescription& node, uint8_t group, uint8_t index, ActionValue value, bool* state = nullptr) { return false; }
+    //! The same request without waiting for the node's answer: for a loop that must keep running, like a remote
+    //! renewing a hold every 100 ms. True if it was sent; whether the node did it, only the state tells.
+    virtual bool sendAction(const NodeDescription& node, uint8_t group, uint8_t index, ActionValue value) { return performAction(node, group, index, value); }
 
     void setParameterRegistry(ParameterRegistry* registry) { parameterRegistry_ = registry; }
     ParameterRegistry* parameterRegistry() { return parameterRegistry_; }
