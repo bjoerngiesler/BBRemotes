@@ -61,6 +61,14 @@ public:
     ButtonFunction rightButtonFunction(Input::Button btn);
     Input::ButtonMode rightButtonMode(Input::Button btn);
 
+    //! Which remote is primary (parameter remote.rightPrimary, left remote only). The primary's packets carry
+    //! the primary flag: by default it drives (speed and turn), the secondary does the dome. The right remote
+    //! needn't know: the left remote sets the flag on its own packets and on the right's, which it forwards.
+    bool rightIsPrimary() const { return rightPrimary_ != 0; }
+    //! Swap the roles. The button settings and actions are exchanged between the remotes as well, so that they
+    //! stay with the role (P1 stays P1). Saves, and sends the right remote its new button settings.
+    bool setRightIsPrimary(bool yn);
+
     //! Left remote: bring the right remote's settings in line -- input.joyDeadband and display.ledBrightness as
     //! on the left, its button settings from the group "rightbtn", and the default password (parameter
     //! pairing.key, sent if pairing.keyID differs; the left remote's password wins). Runs from step()
@@ -97,7 +105,8 @@ protected:
         unsigned int incrPosBtn = Input::BUTTON_NONE;
     } buttonParams_, rightButtons_;
     bool rightSyncPending_ = false;
-    unsigned int rightButtonsKnown_ = 0;    // parameter rightbtn.known: 0 = adopt the right remote's button settings
+    unsigned int rightButtonsKnown_ = 0;
+    unsigned int rightPrimary_ = 0;         // parameter remote.rightPrimary (left remote)    // parameter rightbtn.known: 0 = adopt the right remote's button settings
     unsigned long rightSyncAtMs_ = 0;
     static bool normalizeButtonParams(ButtonParams& b);
     static bool setButtonFunctionIn(ButtonParams& b, Input::Button btn, Input::ButtonMode mode, ButtonFunction function);

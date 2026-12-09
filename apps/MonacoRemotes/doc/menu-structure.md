@@ -17,8 +17,8 @@ on the selected (inverted) entry.
         * <Action 1..n>                   [bolt] trigger, [switch] toggle (shows its state), [arrow on button] hold:
                                           OK down fires / switches / starts, OK up ends a hold
     * On buttons... [four buttons]
-        * Left remote... / Right remote... [remotes, one highlighted]
-            * <Btn 1..4, Joy>: <action>   [bolt] if it has one
+        * Primary remote... / Secondary remote... [remotes, the one it is highlighted]
+            * <P1..P4, PJoy> or <S1..S4, SJoy>: <action>   [bolt] if it has one
                 * None [bin] / <Group/Action 1..n>
 * Droids... [two droids]
     * <Setup 1..n> [transport badge]      current one in green; select = switch to it
@@ -29,9 +29,10 @@ on the selected (inverted) entry.
     * Delete... [bin]
         * <Setup 1..n> [transport badge]  all setups, current one in green; deleting it switches to "default"
 * Remotes... [two remotes]
+    * Primary: Left / Right [the primary remote highlighted]   select = swap; the button settings and actions go along
     * Button Mode... [four buttons]
-        * Left remote... / Right remote... [remotes, one highlighted]
-            * <Button 1..n>               immediate, on/off toggle, incremental rotation / translation, shown by icon
+        * Primary remote... / Secondary remote... [remotes, the one it is highlighted]
+            * <P1..P4, PJoy> or <S1..S4, SJoy>   immediate, on/off toggle, incremental rotation / translation, shown by icon
     * LED Brightness... [bulb]
     * Joystick Deadband... [crosshair]
     * Password... [key]                   the default password; the left remote passes it on to the right one

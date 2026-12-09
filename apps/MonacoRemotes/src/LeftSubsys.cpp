@@ -9,6 +9,12 @@
 
 LeftSubsys LeftSubsys::inst;
 
+static bool isMonacoProto(Protocol* p) {
+    if(p == nullptr) return false;
+    ProtocolType t = p->protocolType();
+    return t == MONACO_XBEE || t == MONACO_UDP || t == MONACO_ESPNOW || t == MONACO_BLE;
+}
+
 Result LeftSubsys::initialize() {
     receiver_ = nullptr;
     interSetupComplete_ = false;
@@ -46,6 +52,12 @@ Result LeftSubsys::step() {
     // Actions on buttons and held actions; buttons with an action are sent as not pressed
     Actions::inst.step();
     for(int b = 0; b < 5; b++) Input::inst.setButtonSuppressed(Input::Button(b), Actions::inst.suppressed(b));
+    // The primary flag goes on the remote that is primary (remote.rightPrimary); the right remote's packets get
+    // theirs in dataReceivedCB()
+    if(isMonacoProto(currentProto_)) {
+        bool wantPrimary = !RemoteSubsys::inst.rightIsPrimary();
+        if(((MProtocol*)currentProto_)->areTransmittersPrimary() != wantPrimary) ((MProtocol*)currentProto_)->setTransmittersArePrimary(wantPrimary);
+    }
     Input::inst.updateTransmitter(transmitter_);
 
     LRBase::step();
@@ -66,7 +78,7 @@ void LeftSubsys::setupCurrent(Protocol* p) {
     case MONACO_ESPNOW:
     case MONACO_BLE:
         ((MProtocol*)p)->setPacketSource(MPacket::PACKET_SOURCE_LEFT_REMOTE);
-        ((MProtocol*)p)->setTransmittersArePrimary(true);
+        ((MProtocol*)p)->setTransmittersArePrimary(!RemoteSubsys::inst.rightIsPrimary());
         ((MProtocol*)p)->setNodeCameAliveCB([this](const NodeAddr& a, const MPairingPacket& p){nodeCameAlive(a,p);});
         p->rePairWithConnected(true, false, false);
         break;
@@ -122,6 +134,7 @@ void LeftSubsys::dataReceivedCB(const NodeAddr& addr, uint8_t seqnum, const void
     UI::ui.rightRemoteVis()->visualizeFromControlPacket(*p);
     UI::ui.updateRightSeqnum(seqnum);
     MControlPacket forward = *p;
+    forward.primary = RemoteSubsys::inst.rightIsPrimary();   // the right remote doesn't know its role
     Actions::inst.processRightPacket(forward);   // its buttons with an action fire it here, and go out as not pressed
     ((MTransmitter*)transmitter_)->transmitRawControlPacket(forward);
 } 

@@ -68,16 +68,16 @@ sudo usermod -aG dialout $USER
 
 ## Controls
 
-The handheld is a Monaco remote **pair**: its left half sends the packets of a left (primary) remote, its right half those of a right (secondary) remote. Droid mixes address the right one's axes as `SECONDARY_ADD + n` (shown as "R ..." in the Mappings tab). Buttons 1-4 sit where A, B, X, Y sit: 1 bottom, 2 right, 3 left, 4 top. Buttons 6-8 are the three a Monaco remote has at the top. Start sends nothing to the droid: it is part of the E-stop combo (L1 + R1 + Start). L5 and R5 send nothing either -- they are there for actions (Settings > Actions, "Paddle"), and so are L4 and R4: a paddle with an action no longer sends its button.
+The handheld is a Monaco remote **pair**: one half is the **primary** remote, the other the **secondary** ([Primary and secondary](../../README.md#primary-and-secondary)). By default the left half is primary; "Right side is primary" in Settings > Mappings swaps them, for left-handers. The main screen says which side is which (the primary in orange). Droid mixes address the secondary's axes as `SECONDARY_ADD + n`; the Mappings tab shows axes as "P ..." and "S ...". The orientation always goes with the primary. Buttons are P1-P8 on the primary half and S1-S8 on the secondary. Buttons 1-4 sit where A, B, X, Y sit: 1 bottom, 2 right, 3 left, 4 top. Buttons 6-8 are the three a Monaco remote has at the top. The table shows the default, the left half primary; with the right side primary the two columns swap. Start sends nothing to the droid: it is part of the E-stop combo (L1 + R1 + Start). L5 and R5 send nothing either -- they are there for actions (Settings > Actions, "Paddle"), and so are L4 and R4: a paddle with an action no longer sends its button.
 
-| Control | Left remote (primary) | Right remote (secondary) |
+| Control | Primary (left half) | Secondary (right half) |
 |---|---|---|
-| Left stick, click (L3) | JoyH (0), JoyV (1), BtnJoy (15) = button 5 | |
-| Right stick, click (R3) | | JoyH, JoyV, BtnJoy = button 5 |
-| D-pad down, right, left, up | Btn1-4 (11-14) | |
-| A, B, X, Y | | Btn1-4 |
-| L1, L2 (pulled past halfway), L4 (upper left back paddle) | BtnL (16), BtnR (17), BtnConf (18) = buttons 6-8 | |
-| R1, R2, R4 | | BtnL, BtnR, BtnConf = buttons 6-8 |
+| Left stick, click (L3) | JoyH (0), JoyV (1), BtnJoy (15) = P5 | |
+| Right stick, click (R3) | | JoyH, JoyV, BtnJoy = S5 |
+| D-pad down, right, left, up | Btn1-4 (11-14) = P1-P4 | |
+| A, B, X, Y | | Btn1-4 = S1-S4 |
+| L1, L2 (pulled past halfway), L4 (upper left back paddle) | BtnL (16), BtnR (17), BtnConf (18) = P6-P8 | |
+| R1, R2, R4 | | BtnL, BtnR, BtnConf = S6-S8 |
 | Handheld orientation (gyro + accelerometer) | RotR (2), RotP (3), RotH (4) | |
 | On-screen sliders beside each stick | Pot1 (8), Pot2 (9) | Pot1, Pot2 |
 
@@ -86,7 +86,7 @@ The orientation comes from the gamepad's motion sensors (Steam Deck; ROG Ally wh
 **View/Back** (or `C`, or clicking the droid name) opens the settings window:
 
 - **Droids:** the droid setups (see above): the one in use (pair, unpair, rename, copy, disconnect; for a satellite transceiver also its port and channel), all setups to switch between, "New droid..." and delete. The app connects with the setup in use at start.
-- **Mappings:** the droid's inputs and the receiver-side mix that feeds each one -- axis, 5-point curve (presets or per point), optional second axis added or multiplied. The plot shows where the controls are right now, computed exactly as when sending. "Apply to droid" sends the mix and reads it back to confirm.
+- **Mappings:** which side is primary, and the droid's inputs and the receiver-side mix that feeds each one -- axis, 5-point curve (presets or per point), optional second axis added or multiplied. The plot shows where the controls are right now, computed exactly as when sending. "Apply to droid" sends the mix and reads it back to confirm.
 - **Display:** full screen on/off (also F11 or Alt+Enter; saved), the main screen's layout (see below), and which 3D model the stage shows (see above).
 - **Actions:** the droid's actions (doors, arms, routines) by group: fire, switch or hold them here; "Pin" puts one on the main screen's action bar, "Paddle" on one of the Steam Deck's back buttons (L4, L5, R4, R5). Both are kept per droid setup. Only the transmitter that drives the droid can fire actions.
 
@@ -114,4 +114,4 @@ cd ../../examples/MonacoHostTools && make
 ../../apps/MonacoDeck/MonacoDeck --loopback   # terminal 2: View/C -> Droids -> search -> pair MyDroid
 ```
 
-Or watch it in the remote viewer: `./monaco_simbridge --loopback`, open [`viewer.html`](../../examples/MonacoHostTools/viewer.html), and pair the transmitter (`--loopback`) with "SimBridge" -- it shows up as the left remote.
+Or watch it in the remote viewer: `./monaco_simbridge --loopback`, open [`viewer.html`](../../examples/MonacoHostTools/viewer.html), and pair the transmitter (`--loopback`) with "SimBridge" -- it shows up as the left (primary) remote.

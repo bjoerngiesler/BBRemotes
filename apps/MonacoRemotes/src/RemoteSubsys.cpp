@@ -406,6 +406,8 @@ Result RemoteSubsys::initialize() {
         g.add("incrRotBtn", rightButtons_.incrRotBtn).range(0, Input::BUTTON_NONE).help("Right remote: incremental rotation button");
         g.add("incrPosBtn", rightButtons_.incrPosBtn).range(0, Input::BUTTON_NONE).help("Right remote: incremental translation button");
         g.add("known", rightButtonsKnown_).range(0, 1).help("0: take the right remote's button settings at the next sync");
+        ParameterRegistry::global().group("remote").add("rightPrimary", rightPrimary_).range(0, 1)
+            .help("0 = the left remote is primary (drives by default), 1 = the right one (left-handed)");
         Actions::inst.registerParameters();   // actions on buttons: the left remote fires them for both
     }
 
@@ -1200,6 +1202,19 @@ bool RemoteSubsys::setButtonFunction(Input::Button btn, Input::ButtonMode mode, 
 bool RemoteSubsys::setRightButtonFunction(Input::Button btn, Input::ButtonMode mode, ButtonFunction function) {
     if(!setButtonFunctionIn(rightButtons_, btn, mode, function)) return false;
     rightButtonsKnown_ = 1;   // edited here: from now on the left decides
+    bool ok = ParameterRegistry::global().save();
+    requestRightSync();
+    return ok;
+}
+
+bool RemoteSubsys::setRightIsPrimary(bool yn) {
+    if(!isLeftRemote) return false;
+    if(yn == rightIsPrimary()) return true;
+    std::swap(buttonParams_, rightButtons_);
+    applyButtonParams();
+    rightButtonsKnown_ = 1;
+    Actions::inst.swapSides();
+    rightPrimary_ = yn ? 1 : 0;
     bool ok = ParameterRegistry::global().save();
     requestRightSync();
     return ok;

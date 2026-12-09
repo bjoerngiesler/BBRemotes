@@ -129,9 +129,11 @@ axis and 127 on an 8-bit axis. A value in 0..1 is sent as ⌊*v* · (2^width −
 which control sits on which axis. A droid maps axes to its inputs through *mixes* that the remote can
 read and change (config packets, below).
 
-**Primary and secondary.** A pair of remotes (left and right) sends as one transmitter: the left
-remote's axes go in the primary packet, the right remote's in a secondary packet right after it, with
-`primary` = 0. Receivers see the secondary packet's axes as axis IDs 19..37 (axis *n* + 19,
+**Primary and secondary.** A pair of remotes sends as one transmitter: the primary remote's axes go
+in the primary packet, the secondary remote's in a secondary packet right after it, with `primary` =
+0. Which of a Monaco pair is primary is a setting on the left remote (by default the left one): the
+left remote sends both packets -- its own and the right remote's, which it forwards -- and sets the
+`primary` bit on each by that setting. The `source` field still says which remote a packet comes from. Receivers see the secondary packet's axes as axis IDs 19..37 (axis *n* + 19,
 `SECONDARY_ADD`). The primary packets carry the link: the link timeout watches them, and secondary
 packets reach the inputs only while it is up. Secondary packets have a timeout of their own: if they
 stop while the primary ones keep coming, only the inputs mixed from secondary axes go to their failsafe
@@ -148,7 +150,7 @@ secondary packets carry it, and it is honoured from either.
 doesn't change for longer than the receiver's link timeout, the receiver treats the link as lost (its
 radio is still sending, but the program behind it has hung) and ignores the packets, except for the
 E-stop bit. Secondary packets are checked the same way, apart from the primary ones (a left remote
-forwards its right half's packets with the right remote's own counter); a stalled counter there counts
+forwards the right remote's packets with the right remote's own counter); a stalled counter there counts
 as silent secondary packets. If `heartbeatActive` is 0, the receiver doesn't check the counter.
 
 Control packets from nodes that are not paired with the receiver are ignored.

@@ -25,6 +25,7 @@ struct ControlInput {
     bool haveIMU = false;           // the handheld's orientation, from the gamepad's gyro and accelerometer
     float roll = 0, pitch = 0, heading = 0; // degrees, -180..180
     float pots[2][2] = {{0, 0}, {0, 0}};    // [left/right half][Pot1/Pot2], 0..1, from the on-screen sliders
+    bool rightPrimary = false;      // the right half is the primary remote (AppPrefs::rightPrimary), the left the secondary
 };
 
 struct LinkOptions {
@@ -139,8 +140,9 @@ public:
     void holdAction(uint8_t group, uint8_t index);
 
     static const int NUM_AXES = bb::rmt::NUM_DEFAULT_AXES;
-    //! The axis values this input produces, as the droid sees them (UNIT_UNITY, 0..1): [0..18] the primary (left)
-    //! packet, [19..37] the secondary (right) one, i.e. the axis numbers receivers use (SECONDARY_ADD = 19).
+    //! The axis values this input produces, as the droid sees them (UNIT_UNITY, 0..1): [0..18] the primary
+    //! packet, [19..37] the secondary one, i.e. the axis numbers receivers use (SECONDARY_ADD = 19). The left
+    //! half is the primary remote unless in.rightPrimary.
     static void axisValues(const ControlInput& in, float out[2 * NUM_AXES]);
     static const char* axisName(int axis);
     //! Serial ports a SatBridge may be plugged into (USB serial devices), for picking one.

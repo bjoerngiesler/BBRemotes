@@ -312,7 +312,7 @@ public:
      * already sees neutral inputs; use it to stop motors, brake, or log. It is called once per timeout, from
      * step() -- if the droid's loop blocks, it never fires (use the motor controller's own timeout as well).
      *
-     * Secondary control packets (the right remote of a pair) are supervised separately: they only reach the
+     * Secondary control packets (the secondary remote of a pair) are supervised separately: they only reach the
      * inputs while the primary link is up, and if they stop for `seconds` while the primary keeps going, the
      * inputs mixed from secondary axes go to their failsafe values (the callback isn't called for that).
      */
@@ -449,7 +449,7 @@ protected:
     //! False while the node only relays others' packets (e.g. a SatBridge): step() then doesn't run its transmitter.
     virtual bool transmitsOwnPackets() { return true; }
     virtual void commHappened();
-    //! A secondary control packet arrived (Monaco: the right remote's half of a pair); see setCommTimeoutWatchdog().
+    //! A secondary control packet arrived (Monaco: the secondary remote of a pair); see setCommTimeoutWatchdog().
     void secondaryCommHappened();
     //! True (and prints a rate-limited error) if this protocol has a receiver but no comm timeout watchdog. Every
     //! step() calls it first and returns false without doing anything else if it's true.

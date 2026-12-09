@@ -4,6 +4,12 @@ Firmware for the Monaco remotes: a pair of handheld remotes, left and right, tha
 commercial droids (Droid Depot, Sphero). The left remote has the display and the menus, talks to the droid, and
 forwards the right remote's sticks and buttons with its own. The right remote talks only to the left one.
 
+For the droid the two are not left and right but a **primary** and a **secondary** remote
+([Primary and secondary](../../README.md#primary-and-secondary)): by default the primary drives and the
+secondary does the dome. The left remote is primary out of the box; for left-handers, Remotes... > Primary
+makes it the right one. That swaps the button settings and actions along with the role, so P1 stays P1. The
+buttons are named by role: P1-P4 and PJoy on the primary, S1-S4 and SJoy on the secondary.
+
 This page walks through using the remotes: the controls, the first setup, pairing, mixes and parameters. Building
 your own droid for them is in the main [README](../../README.md); how the protocol works is in
 [doc/Protocol.md](../../doc/Protocol.md).
@@ -33,10 +39,10 @@ the file. Without it, the remotes start without a password and you set it on the
 | Confirm, long press | lock or unlock the face buttons |
 | Both top buttons + Confirm | **E-stop**: the droid stops and stays stopped until it is reset on the droid |
 
-**What goes to the droid.** Buttons 1-4 and the joystick click go to the droid from both remotes, unless an
-action is assigned to them. The three top buttons (left, right, Confirm) are buttons 6-8 for the droid: the right
-remote always sends them; the left remote sends them only while its face buttons are locked, because unlocked
-they work its menu.
+**What goes to the droid.** Buttons 1-4 and the joystick click (P1-P5, S1-S5) go to the droid from both
+remotes, unless an action is assigned to them. The three top buttons (left, right, Confirm) are buttons 6-8 for
+the droid (P6-P8 or S6-S8, by the remote's role): the right remote always sends them; the left remote sends them
+only while its face buttons are locked, because unlocked they work its menu -- whichever of the two is primary.
 
 | In menus and dialogs | |
 |---|---|
@@ -80,12 +86,13 @@ ESP-NOW, pair the remotes once more.
     Unpair...
 Actions...               the droid's actions (doors, arms, routines), by group (Monaco droids)
     <group>...           OK fires a trigger, switches a toggle; a hold runs while OK is held down
-    On buttons...        put an action on a button of the left or the right remote
+    On buttons...        put an action on a button of the primary or the secondary remote
 Droids...                all stored setups: select one to switch to it
     New droid...         pick the transport, search, pair, name the setup
     Copy...
     Delete...
 Remotes...
+    Primary: Left        which remote is primary; select to swap (for left-handers)
     Button Mode...       per button of either remote: immediate, toggle, incremental rotation / translation
     LED Brightness...
     Joystick Deadband...
@@ -148,7 +155,8 @@ defines them (`bb::rmt::ActionRegistry`), the remote reads them when you open Ac
   icon shows its state. **Hold** (arrow on a button): runs while OK is held down, stops when you let go.
 - The entry says what happened for a moment: "done", "on"/"off", "running", or "refused". Refused: another
   remote drives the droid (hold any button for 2 s to take over), the link is down, or the E-stop is latched.
-- **On buttons...** puts an action on Button 1-4 or the stick button of either remote. The button then does
+- **On buttons...** puts an action on P1-P4, PJoy, S1-S4 or SJoy: buttons 1-4 or the stick button of the
+  primary or the secondary remote. The button then does
   the action -- triggers and toggles when pressed, holds while held -- and no longer goes to the droid as a
   button. Its incremental rotation or translation, if it had one, is taken off it. Assignments are stored by
   name ("Group/Name"), so they work with every droid that has an action of that name; with a droid that

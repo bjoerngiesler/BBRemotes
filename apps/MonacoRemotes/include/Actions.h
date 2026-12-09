@@ -39,7 +39,8 @@ public:
     static std::string key(const RemoteActionGroup& g, const RemoteAction& a) { return g.name + "/" + a.name; }
     bool find(const std::string& key, uint8_t& group, uint8_t& index, ActionType& type);
 
-    //! What a button (0..4 = Button 1..4, Joy) of the left or right remote is assigned; "" for nothing
+    //! What a button (0..4 = Button 1..4, Joy) of the left or right remote is assigned; "" for nothing.
+    //! Stored per physical remote; which of them is primary is RemoteSubsys::rightIsPrimary().
     const std::string& assignment(bool right, int button) const { return (right ? right_ : left_)[button]; }
     //! Assign (or with "", clear) and save. The button's incremental function, if any, is taken off it.
     bool assign(bool right, int button, const std::string& key);
@@ -58,6 +59,9 @@ public:
     //! A control packet from the right remote, before it is forwarded: its buttons with an action fire it, and
     //! are cleared in the packet
     void processRightPacket(MControlPacket& packet);
+    //! The primary role moved to the other remote: the assignments go with it (left and right exchanged), so an
+    //! action stays on the same primary or secondary button. Running button holds end.
+    void swapSides();
     //! Left remote: Button 0..4 with an action, which the transmitter must send as not pressed
     bool suppressed(int button) const { return leftActive_[button]; }
 

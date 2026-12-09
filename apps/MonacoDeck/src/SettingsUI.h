@@ -40,6 +40,8 @@ struct AppPrefs {
     bool fullscreen = true;    // borderless full screen; F11 / Alt+Enter toggle
     int layout = 0;            // the main screen: 0 = by the input (a gamepad connected: its layout), 1 = gamepad
                                // (controls shown small, large action bar), 2 = mouse / touch; saved
+    bool rightPrimary = false; // the right half is the primary remote (by default it drives), the left the
+                               // secondary; for left-handers; saved
     // The model the stage shows: the choice of the setup in use (DroidSetup::model; main loads it when the setup
     // changes and stores the settings window's changes in the setup), the app's own (below) when none is in use
     std::string path;          // a URDF model (…/model.urdf) or a single OBJ/STL file; empty = the droid's model

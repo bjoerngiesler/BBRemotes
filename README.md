@@ -95,8 +95,8 @@ run on Seeed XIAO ESP32-S3 boards and speak every Monaco transport.
 
 ## Monaco Deck
 
-A full Monaco transmitter for handheld gaming PCs and desktops. It treats the handheld as a remote **pair**: the
-left half acts as the left remote and the right half as the right one, gyro included. The droid can't tell the
+A full Monaco transmitter for handheld gaming PCs and desktops. It treats the handheld as a remote **pair**: one
+half acts as the primary remote and the other as the secondary, gyro included. The droid can't tell the
 difference.
 
 - Runs on **Steam Deck and ROG Ally** (Bazzite, SteamOS, Game Mode), Linux, macOS and Windows. One executable, built
@@ -116,6 +116,19 @@ difference.
 </p>
 
 Build and run: [`apps/MonacoDeck`](apps/MonacoDeck).
+
+## Primary and secondary
+
+A pair of remotes, or the two halves of the Deck, are a **primary** and a **secondary** remote. The droid knows
+them only by that role, never as left and right. By default the primary drives (speed and turn) and the
+secondary does the rest, such as the dome; the droid's mixes decide what each control does. Out of the box the
+left remote, or the Deck's left half, is the primary. Left-handers can make the right one primary instead: on
+the left remote in Remotes... > Primary, on the Deck in Settings > Mappings. The droid then drives with the
+other hand, and nothing on the droid changes.
+
+The buttons are named by role, too: **P1-P8** on the primary, **S1-S8** on the secondary. Buttons 1-4 are the
+four function buttons, 5 the stick click, and 6-8 the three on top of a Monaco remote. On the droid they are the
+axes Btn1 ... BtnConf of the primary packet and the same plus 19 (`SECONDARY_ADD`) of the secondary one.
 
 ## Simulator
 

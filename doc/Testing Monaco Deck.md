@@ -82,7 +82,7 @@ Driving:
 
 1. On the Mac: `./monaco_simbridge`
 2. In the same folder: `open viewer.html`. It connects to `monaco_simbridge` by itself and shows everything Monaco Deck sends:
-   - the left remote's sticks, buttons and triggers;
+   - the primary remote's sticks, buttons and triggers (by default the Deck's left half);
    - the droid's inputs after mixing;
    - the packet rate.
 3. In Monaco Deck: Droids, New droid..., **Wi-Fi**, pair with **"SimBridge"**.

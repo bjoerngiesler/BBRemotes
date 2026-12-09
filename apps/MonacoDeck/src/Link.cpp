@@ -199,24 +199,25 @@ std::vector<std::string> Link::serialPorts() {
 
 const char* Link::axisName(int axis) { return axis >= 0 && axis < NUM_AXES ? defaultAxisName(AxisID(axis)) : ""; }
 
-// The handheld as a Monaco remote pair: the left half is the primary (left) remote, the right half the secondary
-// (right) one. Buttons 1-4 sit where A, B, X, Y sit: 1 bottom, 2 right, 3 left, 4 top -- on the left half the
-// D-pad, on the right half the face buttons.
+// The handheld as a Monaco remote pair: by default the left half is the primary remote (by default it drives),
+// the right half the secondary one (the dome); in.rightPrimary swaps them, for the other hand. The orientation
+// goes with the primary. Buttons 1-4 sit where A, B, X, Y sit: 1 bottom, 2 right, 3 left, 4 top -- on the left
+// half the D-pad, on the right half the face buttons.
 void Link::axisValues(const ControlInput& in, float out[2 * NUM_AXES]) {
     auto centered = [](float v) { return (v + 1) * 0.5f; };             // -1..1 -> 0..1
     auto degrees = [](float d) { return (d + 180.0f) / 360.0f; };       // -180..180 -> 0..1
     auto button = [&in](int b) { return in.buttons[b] ? 1.0f : 0.0f; };
     for(int i = 0; i < 2 * NUM_AXES; i++) out[i] = 0.5f;               // e.g. acceleration: untouched, neutral
-    float* l = out;
-    float* r = out + NUM_AXES;
-    // Left half (primary)
+    float* l = in.rightPrimary ? out + NUM_AXES : out;
+    float* r = in.rightPrimary ? out : out + NUM_AXES;
+    if(in.haveIMU) {
+        out[AXIS_ROT_R] = degrees(in.roll);
+        out[AXIS_ROT_P] = degrees(in.pitch);
+        out[AXIS_ROT_H] = degrees(in.heading);
+    }
+    // Left half
     l[AXIS_JOY_H] = centered(in.leftX);
     l[AXIS_JOY_V] = centered(in.leftY);
-    if(in.haveIMU) {
-        l[AXIS_ROT_R] = degrees(in.roll);
-        l[AXIS_ROT_P] = degrees(in.pitch);
-        l[AXIS_ROT_H] = degrees(in.heading);
-    }
     l[AXIS_POT1] = in.pots[0][0];
     l[AXIS_POT2] = in.pots[0][1];
     l[AXIS_BATT] = 1;
@@ -231,7 +232,7 @@ void Link::axisValues(const ControlInput& in, float out[2 * NUM_AXES]) {
     l[AXIS_BTN_L] = button(ControlInput::L1);
     l[AXIS_BTN_R] = in.triggerL > 0.5f ? 1.0f : 0.0f;
     l[AXIS_BTN_CONF] = button(ControlInput::PADDLE_L4);
-    // Right half (secondary)
+    // Right half
     r[AXIS_JOY_H] = centered(in.rightX);
     r[AXIS_JOY_V] = centered(in.rightY);
     r[AXIS_POT1] = in.pots[1][0];
@@ -474,7 +475,7 @@ const std::vector<std::pair<const char*, AxisID>>& Link::spheroButtons() {
 }
 
 void Link::applyInput(const ControlInput& in) {
-    // A remote pair: the primary packet from the left half, the secondary one from the right half (axisValues())
+    // A remote pair: the primary packet from one half, the secondary one from the other (axisValues())
     float v[2 * NUM_AXES];
     axisValues(in, v);
     if(protocol_ == nullptr) {   // a commercial droid: both halves on one transmitter

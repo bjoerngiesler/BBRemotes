@@ -287,24 +287,31 @@ void UI::populateActionsMenu(Menu* menu) {
     menu->addSubmenu("On buttons...", [this](Menu* m) {
         m->clear();
         m->setName("On buttons");
-        m->addSubmenu("Left remote...", [this](Menu* mm) { populateActionButtonList(mm, false); }, nullptr, &Icons::REMOTE_LEFT);
-        m->addSubmenu("Right remote...", [this](Menu* mm) { populateActionButtonList(mm, true); }, nullptr, &Icons::REMOTE_RIGHT);
+        bool rp = RemoteSubsys::inst.rightIsPrimary();
+        m->addSubmenu("Primary remote...", [this, rp](Menu* mm) { populateActionButtonList(mm, rp); }, nullptr, rp ? &Icons::REMOTE_RIGHT : &Icons::REMOTE_LEFT);
+        m->addSubmenu("Secondary remote...", [this, rp](Menu* mm) { populateActionButtonList(mm, !rp); }, nullptr, rp ? &Icons::REMOTE_LEFT : &Icons::REMOTE_RIGHT);
     }, nullptr, &Icons::BUTTONS);
+}
+
+// The name of button 0..4 (Button 1..4, Joy) of the left or right remote by its role: P1..P4, PJoy for the
+// primary remote, S1..S4, SJoy for the secondary.
+static String roleButtonName(bool right, int b) {
+    static const char* NUM[5] = {"1", "2", "3", "4", "Joy"};
+    bool primary = right == RemoteSubsys::inst.rightIsPrimary();
+    return String(primary ? "P" : "S") + NUM[b];
 }
 
 // Buttons 1-4 and Joy of one remote, each with its action; choosing one lists the droid's actions (and None).
 // Stored by name, so an assignment works with every droid that has an action of that name.
 void UI::populateActionButtonList(Menu* menu, bool right) {
-    static const char* NAMES[5] = {"Btn 1", "Btn 2", "Btn 3", "Btn 4", "Joy"};
     menu->clear();
-    menu->setName(right ? "Right buttons" : "Left buttons");
+    menu->setName(right == RemoteSubsys::inst.rightIsPrimary() ? "Primary buttons" : "Secondary buttons");
     for(int b = 0; b < 5; b++) {
         const std::string& a = Actions::inst.assignment(right, b);
-        String title = String(NAMES[b]) + ": " + (a.empty() ? "-" : a.c_str());
+        String title = roleButtonName(right, b) + ": " + (a.empty() ? "-" : a.c_str());
         menu->addSubmenu(title, [this, right, b](Menu* m) {
-            static const char* NAMES2[5] = {"Btn 1", "Btn 2", "Btn 3", "Btn 4", "Joy"};
             m->clear();
-            m->setName(NAMES2[b]);
+            m->setName(roleButtonName(right, b));
             auto choose = [this, right, b](const std::string& key) {
                 if(!Actions::inst.assign(right, b, key)) showMessage("Storing failed", 2000, Display::LIGHTRED1);
             };
@@ -623,6 +630,14 @@ void UI::populateRemotesMenu(Menu* menu) {
     menu->clear();
     menu->setName("Remotes");
     Protocol* inter = RemoteSubsys::inst.interremoteProtocol();
+    // Which remote is primary: drives by default; the secondary does the dome. Swap for the other hand.
+    bool rp = RemoteSubsys::inst.rightIsPrimary();
+    menu->addEntry(rp ? "Primary: Right" : "Primary: Left", [this, menu, rp](Widget*) {
+        bool ok = RemoteSubsys::inst.setRightIsPrimary(!rp);
+        if(ok) showMessage(rp ? "Left remote\nis primary" : "Right remote\nis primary", 1500, Display::LIGHTGREEN1);
+        else showMessage("Storing failed", 2000, Display::LIGHTRED1);
+        menu->enter();   // repopulate: the entry shows the new state
+    }, false, rp ? &Icons::REMOTE_RIGHT : &Icons::REMOTE_LEFT);
     menu->addSubmenu("Button Mode...", [this](Menu* m) { populateButtonModeMenu(m); }, nullptr, &Icons::BUTTONS);
     menu->addEntry("LED Brightness...", [this](Widget*) { showLEDBrightnessDialog(); }, false, &Icons::LED);
     menu->addEntry("Joystick Deadband...", [this](Widget*) { showJoyDeadbandDialog(); }, false, &Icons::DEADBAND);
@@ -756,12 +771,13 @@ void UI::showChannelDialog(Protocol* proto, const String& linkName) {
     showDialog(channelDialog_.get());
 }
 
-// Button Mode: the left remote's buttons, and on the left remote also the right remote's (stored here, sent there).
+// Button Mode: the primary and the secondary remote's buttons (the right remote's are stored here and sent there).
 void UI::populateButtonModeMenu(Menu* menu) {
     menu->clear();
     menu->setName("Button Mode");
-    menu->addSubmenu("Left remote...", [this](Menu* m) { populateButtonList(m, false); }, nullptr, &Icons::REMOTE_LEFT);
-    menu->addSubmenu("Right remote...", [this](Menu* m) { populateButtonList(m, true); }, nullptr, &Icons::REMOTE_RIGHT);
+    bool rp = RemoteSubsys::inst.rightIsPrimary();
+    menu->addSubmenu("Primary remote...", [this, rp](Menu* m) { populateButtonList(m, rp); }, nullptr, rp ? &Icons::REMOTE_RIGHT : &Icons::REMOTE_LEFT);
+    menu->addSubmenu("Secondary remote...", [this, rp](Menu* m) { populateButtonList(m, !rp); }, nullptr, rp ? &Icons::REMOTE_LEFT : &Icons::REMOTE_RIGHT);
 }
 
 // Function buttons; the icon shows each one's mode and whether it does incremental rotation or translation.
@@ -769,16 +785,15 @@ void UI::populateButtonModeMenu(Menu* menu) {
 // sent to the right remote. Saved on OK.
 void UI::populateButtonList(Menu* menu, bool right) {
     menu->clear();
-    menu->setName(right ? "Right Buttons" : "Left Buttons");
-    static const struct { Input::Button btn; const char* name; } BUTTONS[] = {
-        {Input::BUTTON_1, "Button 1"}, {Input::BUTTON_2, "Button 2"}, {Input::BUTTON_3, "Button 3"},
-        {Input::BUTTON_4, "Button 4"}, {Input::BUTTON_JOY, "Joy Btn"},
+    menu->setName(right == RemoteSubsys::inst.rightIsPrimary() ? "Primary Buttons" : "Secondary Buttons");
+    static const struct { Input::Button btn; } BUTTONS[] = {
+        {Input::BUTTON_1}, {Input::BUTTON_2}, {Input::BUTTON_3}, {Input::BUTTON_4}, {Input::BUTTON_JOY},
     };
     auto modeOf = [right](Input::Button b) { return right ? RemoteSubsys::inst.rightButtonMode(b) : Input::inst.buttonMode(b); };
     auto fnOf = [right](Input::Button b) { return right ? RemoteSubsys::inst.rightButtonFunction(b) : RemoteSubsys::inst.buttonFunction(b); };
     for(auto& b: BUTTONS) {
         Input::Button btn = b.btn;
-        String name = b.name;
+        String name = roleButtonName(right, btn);
         bool toggle = modeOf(btn) == Input::BUTTON_MODE_TOGGLE;
         RemoteSubsys::ButtonFunction fn = fnOf(btn);
         menu->addEntry(name, [this, menu, btn, name, right, modeOf, fnOf](Widget*) {

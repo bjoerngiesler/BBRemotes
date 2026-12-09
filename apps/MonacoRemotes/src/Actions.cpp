@@ -141,6 +141,14 @@ void Actions::step() {
     }
 }
 
+void Actions::swapSides() {
+    for(int b = 0; b < 5; b++) {
+        release(OWNER_LEFT + b);
+        release(OWNER_RIGHT + b);
+        std::swap(left_[b], right_[b]);
+    }
+}
+
 void Actions::processRightPacket(MControlPacket& packet) {
     unsigned long now = millis();
     for(int b = 0; b < 5; b++) {

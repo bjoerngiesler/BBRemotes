@@ -22,11 +22,14 @@ const ImVec4 WARN(0.89f, 0.41f, 0.35f, 1);
 const ImU32 ACCENT_U = IM_COL32(255, 138, 61, 255);
 const ImU32 BLUE_U = IM_COL32(111, 182, 255, 255);
 
-// Axis numbers on the wire: 0..18 from the primary (left) remote, +SECONDARY_ADD from the secondary (right) one.
+// Which half is primary, for the axis menus (AppPrefs::rightPrimary; set by the Mappings tab)
+bool sRightPrimary = false;
+
+// Axis numbers on the wire: 0..18 from the primary remote, +SECONDARY_ADD from the secondary one.
 std::string axisLabel(int axis) {
     if(axis == AXIS_INVALID || axis < 0) return "None";
-    if(axis < SECONDARY_ADD) return std::string("L ") + Link::axisName(axis);
-    if(axis < 2 * SECONDARY_ADD) return std::string("R ") + Link::axisName(axis - SECONDARY_ADD);
+    if(axis < SECONDARY_ADD) return std::string("P ") + Link::axisName(axis);
+    if(axis < 2 * SECONDARY_ADD) return std::string("S ") + Link::axisName(axis - SECONDARY_ADD);
     return "Axis " + std::to_string(axis);
 }
 
@@ -57,7 +60,8 @@ bool axisCombo(const char* label, uint8_t& axis, bool allowNone) {
     if(ImGui::BeginCombo(label, axisLabel(axis).c_str())) {
         if(allowNone && ImGui::Selectable("None", axis == AXIS_INVALID)) { axis = AXIS_INVALID; changed = true; }
         for(int remote = 0; remote < 2; remote++) {
-            ImGui::SeparatorText(remote == 0 ? "Left (primary) remote" : "Right (secondary) remote");
+            ImGui::SeparatorText(remote == 0 ? (sRightPrimary ? "Primary remote (right half)" : "Primary remote (left half)")
+                                             : (sRightPrimary ? "Secondary remote (left half)" : "Secondary remote (right half)"));
             for(int a = 0; a < Link::NUM_AXES; a++) {
                 int id = a + remote * SECONDARY_ADD;
                 if(ImGui::Selectable(axisLabel(id).c_str(), axis == id)) { axis = id; changed = true; }
@@ -606,7 +610,13 @@ void droidsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     case CONFIRM_DELETE: confirmDelete(prefs); break;
     }
 }
-void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, float scale) {
+void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, float scale, AppPrefs& prefs) {
+    // Primary / secondary: the primary remote drives by default (speed and turn), the secondary does the dome.
+    // Which half of the handheld is which; the droid's mappings refer to the roles, so they swap along.
+    if(ImGui::Checkbox("Right side is primary", &prefs.rightPrimary)) prefs.changed = true;
+    ImGui::SameLine();
+    ImGui::TextColored(MUTED, "(the primary drives by default, the secondary does the dome; swap for the other hand)");
+    sRightPrimary = prefs.rightPrimary;
     if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Droids)."); return; }
     if(!st.inputsLoaded) {
         if(!S.requestedInputs && !st.busy) { link.requestInputs(); S.requestedInputs = true; }
@@ -1026,7 +1036,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
     ImGui::Begin("Settings", open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
     if(ImGui::BeginTabBar("tabs")) {
         if(ImGui::BeginTabItem("Droids", nullptr, tabFlags("droids"))) { droidsTab(link, st, scale, prefs); ImGui::EndTabItem(); }
-        if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale); ImGui::EndTabItem(); }
+        if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Actions", nullptr, tabFlags("actions"))) { actionsTab(link, st, scale, prefs); ImGui::EndTabItem(); }
         if(ImGui::BeginTabItem("Telemetry", nullptr, tabFlags("telemetry"))) { telemetryTab(link, st, scale, prefs); ImGui::EndTabItem(); }

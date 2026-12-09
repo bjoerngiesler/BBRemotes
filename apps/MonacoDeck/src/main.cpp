@@ -198,6 +198,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m, DroidSetup& legacy, 
         else if(k == "modelTurns") m.appTurns = atoi(v.c_str()) & 3;
         else if(k == "fullscreen") m.fullscreen = v == "1";
         else if(k == "layout") m.layout = atoi(v.c_str()) % 3;
+        else if(k == "rightPrimary") m.rightPrimary = v == "1";
         else if(k == "setup") m.current = v;
         else if(k == "transport") {
             legacy.transport = v == "sat" ? DroidSetup::SATELLITE : v == "ble" ? DroidSetup::BLUETOOTH : v == "droiddepot" ? DroidSetup::DROIDDEPOT :
@@ -223,7 +224,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m, DroidSetup& legacy, 
 
 static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
-    f << "model=" << m.appPath << "\nmodelZUp=" << (m.appZUp ? 1 : 0) << "\nmodelTurns=" << m.appTurns << "\nfullscreen=" << (m.fullscreen ? 1 : 0) << "\nlayout=" << m.layout
+    f << "model=" << m.appPath << "\nmodelZUp=" << (m.appZUp ? 1 : 0) << "\nmodelTurns=" << m.appTurns << "\nfullscreen=" << (m.fullscreen ? 1 : 0) << "\nlayout=" << m.layout << "\nrightPrimary=" << (m.rightPrimary ? 1 : 0)
       << "\nsetup=" << (m.drafting ? m.draftPrevious : m.current)   // a setup being made isn't stored yet
       << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
     if(!m.defaultKey.empty()) f << "pairingKey=" << m.defaultKey << "\n";
@@ -676,10 +677,12 @@ static bool drawActionButton(Canvas& c, float x, float y, float w, float h, cons
 // Gamepad layout: one remote's half, small -- the stick (where the gamepad's is), its pots on each side (still
 // dragged on the screen: the gamepad has none) and the two axis values
 static const float SIDE_W = 236, SIDE_H = 240;
-static void drawCompactSide(Canvas& c, float x, float y, const char* title, float sx, float sy, ImU32 color, float pots[2], int side) {
+static void drawCompactSide(Canvas& c, float x, float y, const char* title, const char* role, float sx, float sy, ImU32 color, float pots[2], int side) {
     c.rect(x, y, SIDE_W, SIDE_H, ui::PANEL, 18);
     c.frame(x, y, SIDE_W, SIDE_H, ui::BORDER, 18);
-    c.text(x + 14, y + 8, fitSize(c, 22, SIDE_W - 28, title), ui::TEXT, title);
+    float roleW = c.textWidth(16, role);
+    c.text(x + 14, y + 8, fitSize(c, 22, SIDE_W - 40 - roleW, title), ui::TEXT, title);
+    c.text(x + SIDE_W - 14 - roleW, y + 13, 16, ui::MUTED, role);
     const float cx = x + SIDE_W / 2, cy = y + 112, r = 40;
     c.circle(cx, cy, r, ui::BG);
     c.ring(cx, cy, r, ui::TRACK, 2);
@@ -1053,7 +1056,9 @@ int main(int argc, char** argv) {
             liveInput = script.input();   // neutral before the start and after the end
             if(scriptRunning && millis() - scriptLastLog >= 100) { scriptLastLog = millis(); logTelemetry(link.status(), t, scriptHeader); }
         }
+        liveInput.rightPrimary = prefs.rightPrimary;
         ControlInput in = menuNeutral ? ControlInput() : liveInput;
+        in.rightPrimary = prefs.rightPrimary;
         memcpy(in.pots, pots, sizeof(pots)); // pots keep their values, also while the menu is open
         LinkStatus st = link.status();
         // A paddle with an action (Settings > Actions) does the action, and doesn't go to the droid as a button
@@ -1146,11 +1151,16 @@ int main(int argc, char** argv) {
         bool paddles[4] = {};   // the Steam Deck's back buttons L4, L5, R4, R5 (also those with an action)
         for(int k = 0; k < 4 && !menuNeutral; k++) paddles[k] = liveInput.buttons[ControlInput::PADDLE_L4 + k];
         auto label = [](const std::string& l, const char* fallback) { return l.empty() ? fallback : l.c_str(); };
+        // Each half is one remote of a pair: the primary (orange; by default it drives) on the left unless
+        // Settings > Mappings says the right side
+        const bool rp = prefs.rightPrimary;
+        const char* roleL = rp ? "Secondary" : "Primary";
+        const char* roleR = rp ? "Primary" : "Secondary";
+        const ImU32 colL = rp ? ui::BLUE : ui::ACCENT, colR = rp ? ui::ACCENT : ui::BLUE;
         if(padLayout) {
-            // Left half = the primary (left) remote, right half = the secondary (right) one
             const float rx = 1280 - 16 - SIDE_W;
-            drawCompactSide(c, 16, 108, label(prefs.stickTitle[0], "Left stick"), in.leftX, in.leftY, ui::ACCENT, pots[0], 0);
-            drawCompactSide(c, rx, 108, label(prefs.stickTitle[1], "Right stick"), in.rightX, in.rightY, ui::BLUE, pots[1], 1);
+            drawCompactSide(c, 16, 108, label(prefs.stickTitle[0], "Left stick"), roleL, in.leftX, in.leftY, colL, pots[0], 0);
+            drawCompactSide(c, rx, 108, label(prefs.stickTitle[1], "Right stick"), roleR, in.rightX, in.rightY, colR, pots[1], 1);
             const float y0 = 108 + SIDE_H + 12, rh = 40, gap = 8, w3 = (SIDE_W - 2 * gap) / 3, w4 = (SIDE_W - 3 * gap) / 4;
             auto row3 = [&](float x, float y, const char* l[3], const bool on[3], const float lv[3]) {
                 for(int k = 0; k < 3; k++) if(l[k] != nullptr) drawMiniChip(c, x + k * (w3 + gap), y, w3, rh, l[k], on[k], lv[k]);
@@ -1184,11 +1194,10 @@ int main(int argc, char** argv) {
             char v1[32], v2[32], v3[32], v4[32];
             snprintf(v1, sizeof v1, "%.2f", in.leftY); snprintf(v2, sizeof v2, "%.2f", in.leftX);
             snprintf(v3, sizeof v3, "%.2f", in.rightX); snprintf(v4, sizeof v4, "%.2f", in.rightY);
-            // Left half = the primary (left) remote, right half = the secondary (right) one
-            drawStickCard(c, 16, 108, label(prefs.stickTitle[0], "Left stick"), "Left remote", in.leftX, in.leftY,
-                          label(prefs.stickY[0], "Up/down"), v1, label(prefs.stickX[0], "Left/right"), v2, ui::ACCENT, pots[0], 0, pointer);
-            drawStickCard(c, 1280 - 16 - CARD_W, 108, label(prefs.stickTitle[1], "Right stick"), "Right remote", in.rightX, in.rightY,
-                          label(prefs.stickY[1], "Up/down"), v4, label(prefs.stickX[1], "Left/right"), v3, ui::BLUE, pots[1], 1, pointer);
+            drawStickCard(c, 16, 108, label(prefs.stickTitle[0], "Left stick"), roleL, in.leftX, in.leftY,
+                          label(prefs.stickY[0], "Up/down"), v1, label(prefs.stickX[0], "Left/right"), v2, colL, pots[0], 0, pointer);
+            drawStickCard(c, 1280 - 16 - CARD_W, 108, label(prefs.stickTitle[1], "Right stick"), roleR, in.rightX, in.rightY,
+                          label(prefs.stickY[1], "Up/down"), v4, label(prefs.stickX[1], "Left/right"), v3, colR, pots[1], 1, pointer);
             // buttons 5-8 of each half under its card -- stick click, shoulder, trigger, paddle (as on the Steam
             // Deck) -- and Start, for the E-stop combo
             const float cy = 108 + CARD_H + 10, ch = 52, g = 8, w4 = (CARD_W - 3 * g) / 4, w5 = (CARD_W - 4 * g) / 5, rx = 1280 - 16 - CARD_W;
@@ -1222,11 +1231,13 @@ int main(int argc, char** argv) {
         }
         lastFrameMs = millis();
         auto ease = [dt](float& v, float target) { v += (target - v) * fminf(1.0f, dt * 8); };
+        // the preview drives with the primary half's stick (as the default mixes do)
+        const float driveX = prefs.rightPrimary ? in.rightX : in.leftX, driveY = prefs.rightPrimary ? in.rightY : in.leftY;
         ease(pose.headPitch, in.haveIMU ? fmaxf(-25, fminf(25, in.pitch)) : 0);
         ease(pose.headHeading, in.haveIMU ? fmaxf(-60, fminf(60, in.heading)) : 0);
-        ease(pose.bodyTilt, in.leftY * 10);
-        ease(pose.yaw, in.leftX * 25);
-        pose.wheelAngle += in.leftY * (1.0f / 0.1155f) * dt; // up to 1 m/s on a 0.1155 m wheel
+        ease(pose.bodyTilt, driveY * 10);
+        ease(pose.yaw, driveX * 25);
+        pose.wheelAngle += driveY * (1.0f / 0.1155f) * dt; // up to 1 m/s on a 0.1155 m wheel
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(170 * s, 34 * s), IM_COL32(24, 31, 42, 255));
         c.dl->AddEllipseFilled(c.P(640, 553), ImVec2(105 * s, 16 * s), IM_COL32(6, 8, 11, 170));
         // which URDF model: the droid's, else D-O -- unless a model file was chosen in the settings
@@ -1264,9 +1275,9 @@ int main(int argc, char** argv) {
                 base.valid = true;
                 base.speed = bt.speed; base.pitch = bt.imuPitch; base.roll = bt.imuRoll; base.heading = bt.imuHeading;
             } else if(channels.empty()) {
-                previewHeading = fmodf(previewHeading + in.leftX * 90 * dt + 360, 360);
+                previewHeading = fmodf(previewHeading + driveX * 90 * dt + 360, 360);
                 base.valid = true;
-                base.speed = in.leftY; base.pitch = in.leftY * 8; base.heading = previewHeading;
+                base.speed = driveY; base.pitch = driveY * 8; base.heading = previewHeading;
                 if(in.haveIMU) { channels["head.pitch"] = -fmaxf(-25, fminf(25, in.pitch)) * 0.01745f; channels["head.heading"] = -fmaxf(-60, fminf(60, in.heading)) * 0.01745f; }
             }
             for(auto& kv: opt.channels) channels[kv.first] = kv.second;
@@ -1314,9 +1325,11 @@ int main(int argc, char** argv) {
         }
 
         // Without a gamepad: a row with buttons 1-4 of each remote -- D-pad (left), A B X Y (right) -- to click
-        // or tap (labels: the settings', else Btn1-4). With one, the chips beside the stage show them.
+        // or tap (labels: the settings', else P1-4 / S1-4). With one, the chips beside the stage show them.
         static const char* keys[8] = {"Dn", "Rt", "Lt", "Up", "A", "B", "X", "Y"};
-        static const char* names[8] = {"Btn1", "Btn2", "Btn3", "Btn4", "Btn1", "Btn2", "Btn3", "Btn4"};
+        static const char* pnames[4] = {"P1", "P2", "P3", "P4"}, *snames[4] = {"S1", "S2", "S3", "S4"};
+        const char* names[8];   // by the role of the half: P1-4 on the primary, S1-4 on the secondary
+        for(int i = 0; i < 4; i++) { names[i] = prefs.rightPrimary ? snames[i] : pnames[i]; names[4 + i] = prefs.rightPrimary ? pnames[i] : snames[i]; }
         static const int buttonOf[8] = {ControlInput::DPAD_DOWN, ControlInput::DPAD_RIGHT, ControlInput::DPAD_LEFT, ControlInput::DPAD_UP,
                                         ControlInput::A, ControlInput::B, ControlInput::X, ControlInput::Y};
         static const ImU32 badgeBg[8] = {IM_COL32(34, 42, 54, 255), IM_COL32(34, 42, 54, 255), IM_COL32(34, 42, 54, 255), IM_COL32(34, 42, 54, 255),

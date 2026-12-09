@@ -76,12 +76,14 @@ longer moves) for longer than the comm timeout, the droid treats it like a lost 
 watchdog callback. Monaco Remotes call it from their main loop, Monaco Deck while its UI delivers input.
 Transmitters that never call it are not supervised this way.
 
-**The right remote is supervised too.** With a pair of remotes, the left one carries the link: the timeout
-watches its packets. The right remote's packets reach the inputs only while that link is up, so after a link
-loss a drive input on the right stick (e.g. the dome) can't re-arm and drive on its own. If the right remote
-goes silent, or its control loop stops, while the left one keeps sending, the inputs mixed from its axes go to
-their failsafe values and must see neutral again; the others keep working, and your watchdog callback isn't
-called (the droid is still under control).
+**The secondary remote is supervised too.** With a pair of remotes (or the Deck's two halves), the primary one
+carries the link: the timeout watches its packets. The secondary's packets reach the inputs only while that link
+is up, so after a link loss a drive input on the secondary stick (e.g. the dome) can't re-arm and drive on its
+own. If the secondary goes silent, or its control loop stops, while the primary keeps sending, the inputs mixed
+from its axes go to their failsafe values and must see neutral again; the others keep working, and your watchdog
+callback isn't called (the droid is still under control). Which remote of a pair is primary is a setting
+([Primary and secondary](../README.md#primary-and-secondary)); the radio link of a Monaco pair always runs
+through the left remote, which forwards the right one's packets.
 
 **One remote drives at a time.** Several remotes can be paired with a droid (yours, a spare, a friend's), but
 the droid follows only its *active* transmitter: the first one it hears after boot. The others' sticks and
