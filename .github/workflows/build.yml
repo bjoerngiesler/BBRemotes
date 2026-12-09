@@ -26,7 +26,9 @@ permissions:
 jobs:
   # Also runs the library's host tests (wire format golden bytes included) with another compiler and CPU: Apple Clang.
   macos:
-    runs-on: macos-latest
+    # Pushes, tags and manual runs: the self-hosted Mac (scripts/setup_mac_runner.sh), as GitHub's hosted macOS runners
+    # often keep a job queued for a long time. Pull requests: GitHub's runner, so code from a fork never runs on the Mac.
+    runs-on: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'bbremotes-mac' }}
     env:
       SDL_BRANCH: release-3.4.x
       MACOSX_DEPLOYMENT_TARGET: '11.0'
@@ -51,6 +53,7 @@ jobs:
       - name: SDL3 (static library, arm64 and x86_64)
         if: steps.sdlcache.outputs.cache-hit != 'true'
         run: |
+          rm -rf ../sdl ../sdl3   # the self-hosted Mac keeps what is next to the checkout
           git clone --depth 1 --branch "$SDL_BRANCH" https://github.com/libsdl-org/SDL.git ../sdl
           cmake -S ../sdl -B ../sdl/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$GITHUB_WORKSPACE/../sdl3" \
             -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64" -DSDL_SHARED=OFF -DSDL_STATIC=ON -DSDL_TESTS=OFF -DSDL_EXAMPLES=OFF
