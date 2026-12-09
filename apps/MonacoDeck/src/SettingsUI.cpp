@@ -967,11 +967,28 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
         bool changed = ImGui::Checkbox("Show the droid's camera", &s.camera);
         ImGui::SameLine();
         ImGui::TextColored(MUTED, "(small at the top right of the stage; tap it to swap it with the 3D view)");
+        // The URL is typed into a copy and taken over with "Connect" or Enter: the feed restarts for every URL it gets,
+        // and a half-typed one would make it try to reach a camera after every letter.
+        static std::string editUrl, editSetupId, editBase;
+        if(editSetupId != s.id || editBase != s.cameraUrl) { editUrl = s.cameraUrl; editSetupId = s.id; editBase = s.cameraUrl; }
         char buf[256];
-        snprintf(buf, sizeof buf, "%s", s.cameraUrl.c_str());
+        snprintf(buf, sizeof buf, "%s", editUrl.c_str());
+        const char* connectLabel = "Connect";
         ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
-        if(ImGui::InputTextWithHint("Camera URL", "http://192.168.4.1:81/stream", buf, sizeof buf)) s.cameraUrl = buf;
-        changed = changed || ImGui::IsItemDeactivatedAfterEdit();
+        bool enter = ImGui::InputTextWithHint("##cameraUrl", "http://192.168.4.1:81/stream", buf, sizeof buf, ImGuiInputTextFlags_EnterReturnsTrue);
+        editUrl = buf;
+        const bool edited = editUrl != s.cameraUrl;
+        ImGui::SameLine();
+        ImGui::BeginDisabled(!edited);
+        if(ImGui::Button(connectLabel) || (enter && edited)) { s.cameraUrl = editBase = editUrl; changed = true; }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::Text("Camera URL");
+        if(edited) {
+            ImGui::TextColored(MUTED, "Changed, not in use yet: \"Connect\" or Enter uses it.");
+            ImGui::SameLine();
+            if(ImGui::SmallButton("Undo")) editUrl = s.cameraUrl;
+        }
         if(changed && cur != nullptr && !prefs.setupsDir.empty()) Setups::save(prefs.setupsDir, s);
         ImGui::PushStyleColor(ImGuiCol_Text, MUTED);
         ImGui::TextWrapped("A network camera's MJPEG stream (ESP32-CAM, IP webcam apps, mjpg-streamer, most network cameras) or a "

@@ -214,14 +214,21 @@ void CameraFeed::run(std::string url) {
                 // connect with a timeout (non-blocking, then wait), so an absent camera doesn't hold up stop()
                 hostnet::setNonBlocking(sock);
                 ::connect(sock, res->ai_addr, (int)res->ai_addrlen);
-                fd_set wr; FD_ZERO(&wr); FD_SET(sock, &wr);
-                timeval tv{3, 0};
+                // 3 s in steps of 100 ms, so stop() (a new URL) doesn't wait for the whole timeout
                 bool connected = false;
-                if(::select(sock + 1, nullptr, &wr, nullptr, &tv) > 0) {
-                    int err = 0; socklen_t el = sizeof err;
-                    getsockopt(sock, SOL_SOCKET, SO_ERROR, (char*)&err, &el);
-                    connected = err == 0;
+                for(int i = 0; i < 30 && !stop_; i++) {
+                    fd_set wr; FD_ZERO(&wr); FD_SET(sock, &wr);
+                    timeval tv{0, 100000};
+                    int r = ::select(sock + 1, nullptr, &wr, nullptr, &tv);
+                    if(r == 0) continue;
+                    if(r > 0) {
+                        int err = 0; socklen_t el = sizeof err;
+                        getsockopt(sock, SOL_SOCKET, SO_ERROR, (char*)&err, &el);
+                        connected = err == 0;
+                    }
+                    break;
                 }
+                if(stop_) { hostnet::close(sock); freeaddrinfo(res); break; }
                 if(!connected) setStatus("Can't reach the camera at " + host + ":" + port);
                 else {
                     // blocking again, with a receive timeout so the loop sees stop_
