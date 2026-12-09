@@ -307,13 +307,14 @@ void UI::populateActionButtonList(Menu* menu, bool right) {
     menu->clear();
     menu->setName(right == RemoteSubsys::inst.rightIsPrimary() ? "Primary buttons" : "Secondary buttons");
     for(int b = 0; b < 5; b++) {
-        const std::string& a = Actions::inst.assignment(right, b);
+        bool secondary = right != RemoteSubsys::inst.rightIsPrimary();
+        const std::string& a = Actions::inst.assignment(secondary, b);
         String title = roleButtonName(right, b) + ": " + (a.empty() ? "-" : a.c_str());
         menu->addSubmenu(title, [this, right, b](Menu* m) {
             m->clear();
             m->setName(roleButtonName(right, b));
             auto choose = [this, right, b](const std::string& key) {
-                if(!Actions::inst.assign(right, b, key)) showMessage("Storing failed", 2000, Display::LIGHTRED1);
+                if(!Actions::inst.assign(right != RemoteSubsys::inst.rightIsPrimary(), b, key)) showMessage("Storing failed", 2000, Display::LIGHTRED1);
             };
             m->addEntry("None", [choose](Widget*) { choose(""); }, true, &Icons::DELETE);
             for(const auto& g: Actions::inst.groups())

@@ -29,7 +29,7 @@ on the selected (inverted) entry.
     * Delete... [bin]
         * <Setup 1..n> [transport badge]  all setups, current one in green; deleting it switches to "default"
 * Remotes... [two remotes]
-    * Primary: Left / Right [the primary remote highlighted]   select = swap; the button settings and actions go along
+    * Primary: Left / Right [the primary remote highlighted]   select = swap; button modes and actions stay with the role
     * Button Mode... [four buttons]
         * Primary remote... / Secondary remote... [remotes, the one it is highlighted]
             * <P1..P4, PJoy> or <S1..S4, SJoy>   immediate, on/off toggle, incremental rotation / translation, shown by icon

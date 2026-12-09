@@ -10,8 +10,8 @@ static const char* const BUTTON_NAMES[5] = {"1", "2", "3", "4", "joy"};
 void Actions::registerParameters() {
     ParameterGroup& g = ParameterRegistry::global().group("actions");
     for(int b = 0; b < 5; b++) {
-        g.add(std::string("left") + BUTTON_NAMES[b], left_[b], 40).help("Left remote: action on this button (Group/Name)");
-        g.add(std::string("right") + BUTTON_NAMES[b], right_[b], 40).help("Right remote: action on this button (Group/Name)");
+        g.add(std::string("p") + BUTTON_NAMES[b], primary_[b], 40).help("Primary remote: action on this button (Group/Name)");
+        g.add(std::string("s") + BUTTON_NAMES[b], secondary_[b], 40).help("Secondary remote: action on this button (Group/Name)");
     }
 }
 
@@ -49,9 +49,15 @@ bool Actions::find(const std::string& key, uint8_t& group, uint8_t& index, Actio
     return false;
 }
 
-bool Actions::assign(bool right, int button, const std::string& key) {
+const std::string& Actions::physical(bool right, int button) const {
+    bool secondary = right != RemoteSubsys::inst.rightIsPrimary();
+    return assignment(secondary, button);
+}
+
+bool Actions::assign(bool secondary, int button, const std::string& key) {
     if(button < 0 || button > 4) return false;
-    (right ? right_ : left_)[button] = key;
+    (secondary ? secondary_ : primary_)[button] = key;
+    bool right = secondary != RemoteSubsys::inst.rightIsPrimary();   // the remote with that role now
     if(!key.empty()) {
         // The button now does the action: no incremental rotation or translation on it, and immediate mode
         // (a toggle-mode button would report "pressed" until pressed again)
@@ -107,8 +113,8 @@ void Actions::step() {
     unsigned long now = millis();
     bool anyAssigned = false;
     for(int b = 0; b < 5; b++) {
-        handleButton(OWNER_LEFT + b, Input::inst.buttons[Input::Button(b)], leftWas_[b], leftActive_[b], left_[b]);
-        anyAssigned = anyAssigned || !left_[b].empty() || !right_[b].empty();
+        handleButton(OWNER_LEFT + b, Input::inst.buttons[Input::Button(b)], leftWas_[b], leftActive_[b], physical(false, b));
+        anyAssigned = anyAssigned || !primary_[b].empty() || !secondary_[b].empty();
     }
 
     // Holds: renewed while their owner holds them -- the menu's Confirm button, a left remote's button, or a
@@ -141,11 +147,10 @@ void Actions::step() {
     }
 }
 
-void Actions::swapSides() {
+void Actions::releaseButtonHolds() {
     for(int b = 0; b < 5; b++) {
         release(OWNER_LEFT + b);
         release(OWNER_RIGHT + b);
-        std::swap(left_[b], right_[b]);
     }
 }
 
@@ -155,7 +160,7 @@ void Actions::processRightPacket(MControlPacket& packet) {
         uint8_t axis = AXIS_BTN1 + b;
         bool pressed = packet.getAxis(axis, bb::rmt::UNIT_RAW) > 0.5f;
         int owner = OWNER_RIGHT + b;
-        handleButton(owner, pressed, rightWas_[b], rightActive_[b], right_[b]);
+        handleButton(owner, pressed, rightWas_[b], rightActive_[b], physical(true, b));
         if(pressed) for(auto& h: holds_) if(h.owner == owner) h.aliveMs = now;
         if(rightActive_[b]) packet.setAxis(axis, 0, bb::rmt::UNIT_RAW);
     }

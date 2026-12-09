@@ -7,7 +7,7 @@ forwards the right remote's sticks and buttons with its own. The right remote ta
 For the droid the two are not left and right but a **primary** and a **secondary** remote
 ([Primary and secondary](../../README.md#primary-and-secondary)): by default the primary drives and the
 secondary does the dome. The left remote is primary out of the box; for left-handers, Remotes... > Primary
-makes it the right one. That swaps the button settings and actions along with the role, so P1 stays P1. The
+makes it the right one. Button modes and actions stay with the role, so whatever P1 did, it still does. The
 buttons are named by role: P1-P4 and PJoy on the primary, S1-S4 and SJoy on the secondary.
 
 This page walks through using the remotes: the controls, the first setup, pairing, mixes and parameters. Building

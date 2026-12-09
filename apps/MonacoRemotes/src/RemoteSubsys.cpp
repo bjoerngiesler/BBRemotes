@@ -1216,7 +1216,7 @@ bool RemoteSubsys::setRightIsPrimary(bool yn) {
     return ParameterRegistry::global().save();
 }
 
-// remote.rightPrimary changed, from wherever: the button settings and actions go with the roles. Not saved here
+// remote.rightPrimary changed, from wherever: the button settings go with the roles. Not saved here
 // (the console saves with "rss params save"): until then the stored flag and the stored buttons still match.
 void RemoteSubsys::rightPrimaryChanged() {
     if(loadingParams_) { buttonsForRightPrimary_ = rightPrimary_; return; }
@@ -1224,7 +1224,7 @@ void RemoteSubsys::rightPrimaryChanged() {
     std::swap(buttonParams_, rightButtons_);
     applyButtonParams();
     rightButtonsKnown_ = 1;
-    Actions::inst.swapSides();
+    Actions::inst.releaseButtonHolds();   // the actions are stored by role: they follow by themselves
     buttonsForRightPrimary_ = rightPrimary_;
     requestRightSync();
 }

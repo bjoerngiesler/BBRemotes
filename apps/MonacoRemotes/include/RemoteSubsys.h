@@ -66,8 +66,8 @@ public:
     //! needn't know: the left remote sets the flag on its own packets and on the right's, which it forwards.
     bool rightIsPrimary() const { return rightPrimary_ != 0; }
     //! Swap the roles and save. However the parameter changes (this, the console, a configurator), the button
-    //! settings and actions are exchanged between the remotes as well, so that they stay with the role (P1 stays
-    //! P1), and the right remote gets its new button settings.
+    //! settings are exchanged between the remotes as well, so that they stay with the role (P1 stays P1), and the
+    //! right remote gets its new ones. Actions on buttons are stored by role (Actions) and follow by themselves.
     bool setRightIsPrimary(bool yn);
 
     //! Left remote: bring the right remote's settings in line -- input.joyDeadband and display.ledBrightness as
@@ -108,8 +108,9 @@ protected:
     bool rightSyncPending_ = false;
     unsigned int rightButtonsKnown_ = 0;
     unsigned int rightPrimary_ = 0;         // parameter remote.rightPrimary (left remote)
-    // The button settings and actions are stored per physical remote (the left remote applies its own, the right
-    // one gets "rightbtn"). They belong to the roles of this value of rightPrimary_: a change exchanges them.
+    // The button settings are stored per physical remote, as each remote applies its own (the left remote its
+    // group "remote", the right one gets "rightbtn"). They belong to the roles of this value of rightPrimary_: a
+    // change exchanges them.
     unsigned int buttonsForRightPrimary_ = 0;
     bool loadingParams_ = false;            // loading stored parameters: they are consistent, nothing to exchange
     void rightPrimaryChanged();
