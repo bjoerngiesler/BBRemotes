@@ -115,4 +115,29 @@ inline const char* lastError() {
 #endif
 }
 
+//! Code of the last socket error (errno, or WSAGetLastError() on Windows), to tell repeats of the same error apart
+inline int lastErrorCode() {
+#if defined(_WIN32)
+    return WSAGetLastError();
+#else
+    return errno;
+#endif
+}
+
+//! What a failed sendto with this error code usually means, in plain words; nullptr if there is nothing to add
+inline const char* sendErrorHint(int code) {
+#if defined(_WIN32)
+    if(code == WSAEHOSTUNREACH || code == WSAENETUNREACH || code == WSAEADDRNOTAVAIL)
+        return "there is no route to that address from here: the destination is not in a network this computer is on";
+    if(code == WSAENOBUFS || code == WSAEWOULDBLOCK)
+        return "packets are piling up faster than the network sends them";
+#else
+    if(code == EHOSTUNREACH || code == ENETUNREACH || code == EADDRNOTAVAIL)
+        return "there is no route to that address from here: the destination is not in a network this computer is on";
+    if(code == ENOBUFS || code == EAGAIN || code == EWOULDBLOCK)
+        return "packets are piling up faster than the network sends them";
+#endif
+    return nullptr;
+}
+
 } // namespace hostnet

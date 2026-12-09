@@ -21,6 +21,19 @@ inline int setIntOption(int s, int l, int n, int v) { return ::setsockopt(s, l, 
 inline int setOption(int s, int l, int n, const void* v, int size) { return ::setsockopt(s, l, n, v, size); }
 inline bool transientReceiveError() { return false; }
 inline const char* lastError() { return strerror(errno); }
+inline int lastErrorCode() { return errno; }
+// lwIP has no separate "unreachable" errno for sendto: a packet it can't deliver (no route, or nobody answers ARP
+// for the address) sits in a small queue, and once that is full every send fails with ENOMEM ("Not enough space").
+inline const char* sendErrorHint(int code) {
+    if(code == ENOMEM || code == ENOBUFS)
+        return "lwIP's queue for undeliverable packets is full: the destination is not reachable, usually because it is "
+               "not in the Wi-Fi network this node is on (or that node is off)";
+    if(code == EHOSTUNREACH || code == ENETUNREACH)
+        return "there is no route to that address: it is not in the Wi-Fi network this node is on";
+    if(code == EAGAIN || code == EWOULDBLOCK)
+        return "packets are piling up faster than Wi-Fi sends them";
+    return nullptr;
+}
 }
 #else
 #include <HostNet.h>
@@ -60,6 +73,7 @@ void MUDPProtocol::closeSockets() {
     hostnet::close(groupSock_);
     unicastSock_ = groupSock_ = -1;
     initialized_ = false;
+    resetSendErrors();
 }
 
 void MUDPProtocol::deinit() {
@@ -244,10 +258,48 @@ bool MUDPProtocol::sendTo(uint32_t ipNetOrder, uint16_t port, const MPacket& pac
     size_t size = sizeof(MPacket) + (simChannels_ > 0 ? 1 : 0);
     int n = (int)::sendto(unicastSock_, (const char*)buf, size, 0, (sockaddr*)&dst, sizeof(dst));
     if(n != (int)size) {
-        bb::rmt::printf("UDP: sending to %s:%u failed (%s)\n", inet_ntoa(dst.sin_addr), (unsigned int)port, hostnet::lastError());
+        int code = (n < 0) ? hostnet::lastErrorCode() : -1; // -1: sent only part of it
+        if(code == 0) code = -2;                            // 0 means "no error" in reportSendFailure()
+        reportSendFailure(ipNetOrder, port, code, n < 0 ? hostnet::lastError() : "datagram truncated");
         return false;
     }
+    reportSendSuccess();
     return true;
+}
+
+static std::string ipString(uint32_t ipNetOrder, uint16_t port) {
+    const uint8_t* b = (const uint8_t*)&ipNetOrder;
+    char s[24];
+    snprintf(s, sizeof(s), "%u.%u.%u.%u:%u", b[0], b[1], b[2], b[3], (unsigned int)port);
+    return s;
+}
+
+void MUDPProtocol::reportSendFailure(uint32_t ipNetOrder, uint16_t port, int code, const char* text) {
+    unsigned long now = millis();
+    sendFailuresTotal_++;
+    lastSendFailureMs_ = now;
+    if(code == sendErrorCode_) { // the same error goes on: count it, sum up now and then
+        sendFailures_++;
+        if(now - sendErrorReportMs_ < SEND_ERROR_REPORT_MS) return;
+        bb::rmt::printf("UDP: still failing (%s): %u sends in the last %lus, last to %s\n", text, sendFailures_,
+                        (now - sendErrorReportMs_ + 500) / 1000, ipString(ipNetOrder, port).c_str());
+    } else {
+        bb::rmt::printf("UDP: sending to %s failed (%s)\n", ipString(ipNetOrder, port).c_str(), text);
+        const char* hint = hostnet::sendErrorHint(code);
+        if(hint != nullptr) bb::rmt::printf("UDP:   That means %s. This node is at %s.\n", hint, localAddr_.toString().c_str());
+        bb::rmt::printf("UDP:   Further failures like this are summed up every %lus.\n", SEND_ERROR_REPORT_MS / 1000);
+        sendErrorCode_ = code;
+    }
+    sendFailures_ = 0;
+    sendErrorReportMs_ = now;
+}
+
+void MUDPProtocol::reportSendSuccess() {
+    // lwIP takes a packet now and then while the destination is still unreachable (when an ARP request times out
+    // and frees queue space), so one successful send proves little: only a while without failures counts.
+    if(sendErrorCode_ == 0 || millis() - lastSendFailureMs_ < SEND_ERROR_REPORT_MS) return;
+    bb::rmt::printf("UDP: sending works again, after %u failed sends\n", sendFailuresTotal_);
+    resetSendErrors();
 }
 
 bool MUDPProtocol::transmitRaw(const NodeAddr& addr, const MPacket& packet) {

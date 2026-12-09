@@ -92,6 +92,11 @@ protected:
     bool receiveOne(AddrAndPacket& ap);
     bool receiveFrom(int sock, AddrAndPacket& ap);
     bool sendTo(uint32_t ipNetOrder, uint16_t port, const MPacket& packet);
+    //! Failed sends repeat with every packet: the first is explained in full, then one summary every
+    //! SEND_ERROR_REPORT_MS while the same error goes on, and a note once sends have gone through for that long.
+    void reportSendFailure(uint32_t ipNetOrder, uint16_t port, int code, const char* text);
+    void reportSendSuccess();
+    void resetSendErrors() { sendErrorCode_ = 0; sendFailures_ = sendFailuresTotal_ = 0; }
 
     int unicastSock_ = -1, groupSock_ = -1;
     uint32_t groupIP_;              // network byte order
@@ -108,6 +113,12 @@ protected:
     static const size_t MAX_QUEUE_LENGTH = 32;
     std::deque<AddrAndPacket> pending_;
     unsigned int badPackets_ = 0;
+
+    static const unsigned long SEND_ERROR_REPORT_MS = 5000;
+    int sendErrorCode_ = 0;           // error of the failures being counted; 0 = sending works
+    unsigned int sendFailures_ = 0;   // failures since the last message
+    unsigned int sendFailuresTotal_ = 0;
+    unsigned long sendErrorReportMs_ = 0, lastSendFailureMs_ = 0;
     uint8_t simChannels_ = 0, simChannel_ = 1;
 };
 
