@@ -1,13 +1,17 @@
 /*
-  BBRemoteTransmitter example
+  MCSTransmitter example
   2025 by Björn Giesler
-  This example realizes a simple 3-axis remote control using the Bavarian Builders' 
-  BBRemotes framework to communicate over various communication mechanisms.
+  A simple remote control with one 2-axis joystick, using the Bavarian Builders' BBRemotes framework to send
+  over one of several transports. It pairs with the first receiver it finds (e.g. the MCSReceiver example)
+  and sends the stick as the Monaco axes AXIS_JOY_H and AXIS_JOY_V.
   HOW TO USE:
-    1. Choose what communication protocol you want to use, and uncomment the respective
-       lines in the protocol section.
-    2. Modify the pin mappings in the pins section to reflect the pins you have connected
-       the hardware (joysticks, pots, buttons) to.
+    1. Choose the protocol you want to use in the protocol section below. The MCSReceiver example uses
+       MONACO_ESPNOW.
+    2. Modify the pin mappings in the pins section to reflect the pins you have connected the joystick to.
+       Keep the stick centered while the example starts: that is where it measures the center.
+    3. For MONACO_XBEE, also check the XBee pins in setup().
+    4. Put the droid's password on the first line of bbr_password.txt next to platformio.ini. The build
+       refuses to run without it (see doc/Security.md).
 */
 
 #include <LibBBRemotes.h>
@@ -15,9 +19,9 @@
 using namespace bb::rmt;
 
 // Uncomment the protocol you want to use
-ProtocolType type = 
-  MONACO_XBEE;
-  // MONACO_ESPNOW;
+ProtocolType type =
+  MONACO_ESPNOW;
+  // MONACO_XBEE;
   // MONACO_BLE;
   // MONACO_UDP;
   // SPHERO_BLE;
@@ -31,17 +35,19 @@ static const uint8_t JOY_VER_PIN        = A2;
 
 // Code below
 
-#define XSTR(s) STR(s)
-#define STR(s) #s
 Protocol *protocol = nullptr;
 Transmitter *tx = nullptr;
 
-enum Axes {
-  JOY_HOR_AXIS  = 0,
-  JOY_VER_AXIS  = 1
-};
+// The ESP32's ADC reads 0..4095. The center is measured at startup, because cheap joysticks rarely sit at 2048.
+static const float ADC_MAX = 4095.0f;
+float joyCenterHor, joyCenterVer;
 
-float joyCalibHor, joyCalibVer;
+// Reads one stick axis as -1..1 around the measured center. Flip the sign if your stick is mounted the other way
+// round: the receiver expects right and forward to be positive.
+float readAxis(uint8_t pin, float center) {
+  float v = (analogRead(pin) - center) / (ADC_MAX / 2.0f);
+  return constrain(v, -1.0f, 1.0f);
+}
 
 bool pair() {
   protocol->discoverNodes();
@@ -69,21 +75,24 @@ bool pair() {
 
 void setup() {
   Serial.begin(115200);
-  while(!Serial);
-  delay(3000);
+  // Give the serial monitor a moment to connect, but don't wait for it forever: the remote runs without a computer.
+  while(!Serial && millis() < 3000);
   Serial.printf("MCS Transmitter example\n");
-  Serial.printf("Transmission protocol used: %s\n", XSTR(PROTOCOL));
+  Serial.printf("Transmission protocol used: %s\n", protocolTypeName(type));
 
-  joyCalibHor = 0;
-  joyCalibVer = 0;
+  // Measure the stick's center. Don't touch it while the example starts.
+  joyCenterHor = 0;
+  joyCenterVer = 0;
   for(unsigned int i=0; i<100; i++) {
-    joyCalibHor += digitalRead(JOY_HOR_PIN) / 4096.0f;
-    joyCalibVer += digitalRead(JOY_VER_PIN) / 4096.0f;
+    joyCenterHor += analogRead(JOY_HOR_PIN);
+    joyCenterVer += analogRead(JOY_VER_PIN);
   }
-  joyCalibHor /= 100.0f;
-  joyCalibVer /= 100.0f;
+  joyCenterHor /= 100.0f;
+  joyCenterVer /= 100.0f;
 
-  Serial1.setPins(D7, D6);
+  // Only for MONACO_XBEE: the XBee is connected to Serial1. Here it's on D7 (RX) and D6 (TX), the XIAO's UART
+  // pins. If your XBee is on your board's default Serial1 pins, you don't need this; other protocols ignore it.
+  if(type == MONACO_XBEE) Serial1.setPins(D7, D6);
 
   protocol = ProtocolFactory::getOrCreateProtocol(type);
   if(protocol == nullptr) {
@@ -97,51 +106,38 @@ void setup() {
     while(true);
   }
 
-  Serial.print("Sizes:\n");
-  Serial.print("Control packet:"); Serial.println(sizeof(MControlPacket));
-  Serial.print("State packet:"); Serial.println(sizeof(MStatePacket));
-  Serial.print("Config packet:"); Serial.println(sizeof(MConfigPacket));
-  Serial.print("Pairing packet:"); Serial.println(sizeof(MPairingPacket));
-  Serial.print("Pairing Discovery:"); Serial.println(sizeof(MPairingPacket::PairingDiscovery));
-  Serial.print("Pairing Request:"); Serial.println(sizeof(MPairingPacket::PairingRequest));
-  Serial.print("Pairing Reply:"); Serial.println(sizeof(MPairingPacket::PairingReplyResult));
-  Serial.print("MPacket:"); Serial.println(sizeof(MPacket));
-
+  // Pair with the first receiver found and connect to it; try again every second until it works.
   while(true) {
-    Serial.println("Pairing");
-    if(!protocol->isPaired()) pair();
-    Serial.println("Connecting");
-    if(!protocol->isConnected()) protocol->connect();
+    if(!protocol->isPaired()) {
+      Serial.println("Pairing...");
+      pair();
+    }
+    if(protocol->isPaired() && !protocol->isConnected()) {
+      Serial.println("Connecting...");
+      protocol->connect();
+    }
     if(protocol->isPaired() && protocol->isConnected()) {
-      Serial.println("Done");
+      Serial.println("Connected.");
       break;
     }
 
     protocol->step();
-
     delay(1000);
   }
 
-  Serial.println("Retrieving inputs");
+  // Ask the receiver which inputs it has (speed, turn rate, ...), and name our axes so a configurator can show them.
   protocol->retrieveInputs();
-  
-  Serial.println("Set axis names");
-  tx->setAxisName(JOY_HOR_AXIS, "JoyHor");
-  tx->setAxisName(JOY_VER_AXIS, "JoyVer");
-  Serial.println("Done");
+  tx->setAxisName(AXIS_JOY_H, "JoyHor");
+  tx->setAxisName(AXIS_JOY_V, "JoyVer");
 }
 
 void loop() {
-  float joyVer = analogRead(JOY_VER_PIN) / 4096.0f - joyCalibVer;
-  float joyHor = analogRead(JOY_HOR_PIN) / 4096.0f - joyCalibHor;
-  //Serial.println("Set axis values");
-  tx->setAxisValue(JOY_VER_AXIS, joyVer, UNIT_UNITY);
-  tx->setAxisValue(JOY_HOR_AXIS, joyHor, UNIT_UNITY);
+  tx->setAxisValue(AXIS_JOY_H, readAxis(JOY_HOR_PIN, joyCenterHor), UNIT_UNITY_CENTERED);
+  tx->setAxisValue(AXIS_JOY_V, readAxis(JOY_VER_PIN, joyCenterVer), UNIT_UNITY_CENTERED);
   // Tell the receivers our loop is alive: if it hangs while the radio keeps sending, they stop the droid
   tx->heartbeat();
   // An E-stop button, if you have one: the droid latches it until it is reset there.
   // tx->setEstop(digitalRead(ESTOP_PIN) == LOW);
-  //Serial.println("Transmitting");
   protocol->step();
   delay(10);
 }
