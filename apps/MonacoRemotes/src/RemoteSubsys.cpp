@@ -407,7 +407,8 @@ Result RemoteSubsys::initialize() {
         g.add("incrPosBtn", rightButtons_.incrPosBtn).range(0, Input::BUTTON_NONE).help("Right remote: incremental translation button");
         g.add("known", rightButtonsKnown_).range(0, 1).help("0: take the right remote's button settings at the next sync");
         ParameterRegistry::global().group("remote").add("rightPrimary", rightPrimary_).range(0, 1)
-            .help("0 = the left remote is primary (drives by default), 1 = the right one (left-handed)");
+            .help("0 = the left remote is primary (drives by default), 1 = the right one (left-handed)")
+            .onChange([this](bb::rmt::Parameter&, bb::rmt::Parameter::Source) { rightPrimaryChanged(); });
         Actions::inst.registerParameters();   // actions on buttons: the left remote fires them for both
     }
 
@@ -419,7 +420,7 @@ Result RemoteSubsys::initialize() {
 
 Result RemoteSubsys::start() {
     // All parameter groups are registered by now (Display, Input and we were initialized before start()).
-    if(ParameterRegistry::global().load(true) == false) bb::printf("No stored parameters loaded\n");
+    if(loadParams() == false) bb::printf("No stored parameters loaded\n");
     applyButtonParams();
     // The right remote may have been running all along (no COMEALIVE then): bring it in line soon after boot.
     if(isLeftRemote) requestRightSync(4000);
@@ -1210,13 +1211,30 @@ bool RemoteSubsys::setRightButtonFunction(Input::Button btn, Input::ButtonMode m
 bool RemoteSubsys::setRightIsPrimary(bool yn) {
     if(!isLeftRemote) return false;
     if(yn == rightIsPrimary()) return true;
+    rightPrimary_ = yn ? 1 : 0;
+    rightPrimaryChanged();
+    return ParameterRegistry::global().save();
+}
+
+// remote.rightPrimary changed, from wherever: the button settings and actions go with the roles. Not saved here
+// (the console saves with "rss params save"): until then the stored flag and the stored buttons still match.
+void RemoteSubsys::rightPrimaryChanged() {
+    if(loadingParams_) { buttonsForRightPrimary_ = rightPrimary_; return; }
+    if(!isLeftRemote || rightPrimary_ == buttonsForRightPrimary_) return;
     std::swap(buttonParams_, rightButtons_);
     applyButtonParams();
     rightButtonsKnown_ = 1;
     Actions::inst.swapSides();
-    rightPrimary_ = yn ? 1 : 0;
-    bool ok = ParameterRegistry::global().save();
+    buttonsForRightPrimary_ = rightPrimary_;
     requestRightSync();
+}
+
+// Stored parameters, as saved together: the flag and the buttons match, so nothing is exchanged
+bool RemoteSubsys::loadParams() {
+    loadingParams_ = true;
+    bool ok = ParameterRegistry::global().load(true);
+    loadingParams_ = false;
+    buttonsForRightPrimary_ = rightPrimary_;
     return ok;
 }
 
@@ -1449,7 +1467,7 @@ Result RemoteSubsys::handleParamsCommand(const std::vector<String>& words, Conso
 
     if(words[1] == "load") {
         if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
-        if(!reg.load(true)) { stream->printf("Loading parameters failed (nothing stored?).\n"); return RES_CMD_FAILURE; }
+        if(!loadParams()) { stream->printf("Loading parameters failed (nothing stored?).\n"); return RES_CMD_FAILURE; }
         applyButtonParams();
         stream->printf("Loaded.\n");
         return RES_OK;

@@ -65,8 +65,9 @@ public:
     //! the primary flag: by default it drives (speed and turn), the secondary does the dome. The right remote
     //! needn't know: the left remote sets the flag on its own packets and on the right's, which it forwards.
     bool rightIsPrimary() const { return rightPrimary_ != 0; }
-    //! Swap the roles. The button settings and actions are exchanged between the remotes as well, so that they
-    //! stay with the role (P1 stays P1). Saves, and sends the right remote its new button settings.
+    //! Swap the roles and save. However the parameter changes (this, the console, a configurator), the button
+    //! settings and actions are exchanged between the remotes as well, so that they stay with the role (P1 stays
+    //! P1), and the right remote gets its new button settings.
     bool setRightIsPrimary(bool yn);
 
     //! Left remote: bring the right remote's settings in line -- input.joyDeadband and display.ledBrightness as
@@ -106,7 +107,13 @@ protected:
     } buttonParams_, rightButtons_;
     bool rightSyncPending_ = false;
     unsigned int rightButtonsKnown_ = 0;
-    unsigned int rightPrimary_ = 0;         // parameter remote.rightPrimary (left remote)    // parameter rightbtn.known: 0 = adopt the right remote's button settings
+    unsigned int rightPrimary_ = 0;         // parameter remote.rightPrimary (left remote)
+    // The button settings and actions are stored per physical remote (the left remote applies its own, the right
+    // one gets "rightbtn"). They belong to the roles of this value of rightPrimary_: a change exchanges them.
+    unsigned int buttonsForRightPrimary_ = 0;
+    bool loadingParams_ = false;            // loading stored parameters: they are consistent, nothing to exchange
+    void rightPrimaryChanged();
+    bool loadParams();    // parameter rightbtn.known: 0 = adopt the right remote's button settings
     unsigned long rightSyncAtMs_ = 0;
     static bool normalizeButtonParams(ButtonParams& b);
     static bool setButtonFunctionIn(ButtonParams& b, Input::Button btn, Input::ButtonMode mode, ButtonFunction function);
