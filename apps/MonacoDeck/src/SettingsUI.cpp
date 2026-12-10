@@ -159,9 +159,9 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
             ImGui::TableNextRow(); ImGui::TableNextColumn(); ImGui::TextColored(MUTED, "%s", k);
             ImGui::TableNextColumn(); ImGui::TextUnformatted(v.c_str());
         };
-        row("Droid type", bb::rmt::droidTypeName(st.droidType));
-        row("Model", !st.modelKnown ? "(not told)" : st.modelName.empty() ? "(none)" : st.modelName);
-        row("Version", st.droidVersion.empty() ? "(not told)" : st.droidVersion);
+        row("Droid type", bb::rmt::droidTypeName(st.droid->droidType));
+        row("Model", !st.droid->modelKnown ? "(not told)" : st.droid->modelName.empty() ? "(none)" : st.droid->modelName);
+        row("Version", st.droid->droidVersion.empty() ? "(not told)" : st.droid->droidVersion);
         std::filesystem::path shown(prefs.modelInUse);
         row("Shown", (prefs.modelInUse.empty() ? "-" : shown.has_parent_path() ? (shown.parent_path().filename() / shown.filename()).string() : prefs.modelInUse) +
                      (prefs.path.empty() ? "" : "  (chosen for this droid)"));
@@ -194,15 +194,15 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
         ImGui::TextWrapped("%s", "Over XBee the stream competes with the control packets: expect a low frame rate, maybe stuttering control.");
         ImGui::PopStyleColor();
     }
-    if(!st.channelsLoaded) { ImGui::TextColored(MUTED, "The droid offers no telemetry channels."); return; }
-    if(st.channels.empty()) { ImGui::TextColored(MUTED, "The droid has no telemetry channels."); return; }
+    if(!st.droid->channelsLoaded) { ImGui::TextColored(MUTED, "The droid offers no telemetry channels."); return; }
+    if(st.droid->channels.empty()) { ImGui::TextColored(MUTED, "The droid has no telemetry channels."); return; }
     if(prefs.telemetryRate > 0) {
         if(!st.streamRunning) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1), "The droid didn't accept the stream request");
         else {
             // on the air: 18 byte packets plus per-packet overhead of the transport -- shown as payload only
             ImGui::PushStyleColor(ImGuiCol_Text, MUTED);
             ImGui::TextWrapped("%zu channels in %d packets per frame: %.1f frames/s, %.0f %% complete, %.0f packets/s (%.1f kB/s payload), last frame %lu ms ago",
-                               st.channels.size(), st.streamParts, st.framesPerSec, st.completePercent, st.packetsPerSec,
+                               st.droid->channels.size(), st.streamParts, st.framesPerSec, st.completePercent, st.packetsPerSec,
                                st.packetsPerSec * 18 / 1000.0f, st.frameAgeMs);
             ImGui::PopStyleColor();
         }
@@ -210,8 +210,8 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
     ImGui::BeginChild("channels", ImVec2(0, std::max(ImGui::GetContentRegionAvail().y, ImGui::GetFontSize() * 12)), ImGuiChildFlags_Borders);
     if(ImGui::BeginTable("ch", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
         std::string group;
-        for(size_t i = 0; i < st.channels.size(); i++) {
-            const auto& c = st.channels[i];
+        for(size_t i = 0; i < st.droid->channels.size(); i++) {
+            const auto& c = st.droid->channels[i];
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             if(c.group != group) { group = c.group; ImGui::Text("%s.%s", c.group.c_str(), c.name.c_str()); }
@@ -637,29 +637,29 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
     ImGui::TextColored(MUTED, "(the primary drives by default, the secondary does the dome; swap for the other hand)");
     sRightPrimary = prefs.rightPrimary;
     if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Droids)."); return; }
-    if(!st.inputsLoaded) {
+    if(!st.droid->inputsLoaded) {
         if(!S.requestedInputs && !st.busy) { link.requestInputs(); S.requestedInputs = true; }
         ImGui::Text("%s", st.busy ? st.busyText.c_str() : "Reading the droid's inputs...");
         return;
     }
-    if(st.inputs.empty()) { ImGui::TextColored(MUTED, "This droid has no inputs."); return; }
-    if(S.selected >= (int)st.inputs.size()) S.selected = 0;
+    if(st.droid->inputs.empty()) { ImGui::TextColored(MUTED, "This droid has no inputs."); return; }
+    if(S.selected >= (int)st.droid->inputs.size()) S.selected = 0;
     if(!S.editValid) {
-        const DroidInput& di = st.inputs[S.selected];
+        const DroidInput& di = st.droid->inputs[S.selected];
         S.edit = di.hasMix ? di.mix : AxisMix(0, INTERP_LIN_CENTERED);
         S.editValid = true; S.dirty = false;
     }
 
     // left: inputs
     ImGui::BeginChild("inputs", ImVec2(ImGui::GetContentRegionAvail().x * 0.3f, 0), ImGuiChildFlags_Borders);
-    for(size_t i = 0; i < st.inputs.size(); i++) {
+    for(size_t i = 0; i < st.droid->inputs.size(); i++) {
         ImGui::PushID((int)i);
-        std::string label = st.inputs[i].name + "##sel";
+        std::string label = st.droid->inputs[i].name + "##sel";
         if(ImGui::Selectable(label.c_str(), S.selected == (int)i, 0, ImVec2(0, ImGui::GetFontSize() * 2.1f))) {
             S.selected = (int)i; S.editValid = false;
         }
         ImVec2 r = ImGui::GetItemRectMin();
-        ImGui::GetWindowDrawList()->AddText(nullptr, ImGui::GetFontSize() * 0.8f, ImVec2(r.x + 4 * scale, r.y + ImGui::GetFontSize() * 1.15f), ImGui::GetColorU32(MUTED), mixSummary(st.inputs[i]).c_str());
+        ImGui::GetWindowDrawList()->AddText(nullptr, ImGui::GetFontSize() * 0.8f, ImVec2(r.x + 4 * scale, r.y + ImGui::GetFontSize() * 1.15f), ImGui::GetColorU32(MUTED), mixSummary(st.droid->inputs[i]).c_str());
         ImGui::PopID();
     }
     touchScroll();
@@ -668,7 +668,7 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
 
     // right: editor
     ImGui::BeginChild("editor", ImVec2(0, 0));
-    const DroidInput& di = st.inputs[S.selected];
+    const DroidInput& di = st.droid->inputs[S.selected];
     ImGui::PushFont(nullptr, ImGui::GetFontSize() * 1.3f);
     ImGui::Text("%s", di.name.c_str());
     ImGui::PopFont();
@@ -744,15 +744,15 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
 void parametersTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     driveInMenuToggle(prefs);
     if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Droids)."); return; }
-    if(!st.paramsLoaded) {
+    if(!st.droid->paramsLoaded) {
         if(!S.requestedParams && !st.busy) { link.requestParameters(); S.requestedParams = true; }
         ImGui::Text("%s", st.busy ? st.busyText.c_str() : "Reading the droid's parameters...");
         return;
     }
     ImGui::BeginChild("params", ImVec2(0, -(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y)));
-    if(st.params.empty()) ImGui::TextColored(MUTED, "This droid has no parameters.");
-    for(size_t g = 0; g < st.params.size(); g++) {
-        const RemoteParameterGroup& grp = st.params[g];
+    if(st.droid->params.empty()) ImGui::TextColored(MUTED, "This droid has no parameters.");
+    for(size_t g = 0; g < st.droid->params.size(); g++) {
+        const RemoteParameterGroup& grp = st.droid->params[g];
         if(!ImGui::CollapsingHeader(grp.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
         if(ImGui::BeginTable(grp.name.c_str(), 2, ImGuiTableFlags_SizingStretchProp)) {
             ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthFixed, ImGui::GetContentRegionAvail().x * 0.36f);
@@ -816,16 +816,16 @@ void parametersTab(Link& link, const LinkStatus& st, float scale, AppPrefs& pref
 void actionsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     driveInMenuToggle(prefs);
     if(!st.paired) { ImGui::TextColored(MUTED, "Pair with a droid first (Droids)."); return; }
-    if(!st.actionsLoaded) {
+    if(!st.droid->actionsLoaded) {
         ImGui::TextColored(MUTED, "%s", st.busy ? st.busyText.c_str() : "No actions read from this droid (older firmware?).");
         if(ImGui::Button("Read actions")) link.requestActions();
         return;
     }
     DroidSetup* setup = prefs.currentSetup();
     ImGui::BeginChild("actions", ImVec2(0, -(ImGui::GetFrameHeight() + ImGui::GetStyle().ItemSpacing.y)));
-    if(st.actions.empty()) ImGui::TextColored(MUTED, "This droid has no actions.");
-    for(size_t g = 0; g < st.actions.size(); g++) {
-        const RemoteActionGroup& grp = st.actions[g];
+    if(st.droid->actions.empty()) ImGui::TextColored(MUTED, "This droid has no actions.");
+    for(size_t g = 0; g < st.droid->actions.size(); g++) {
+        const RemoteActionGroup& grp = st.droid->actions[g];
         if(!ImGui::CollapsingHeader(grp.name.c_str(), ImGuiTreeNodeFlags_DefaultOpen)) continue;
         if(!ImGui::BeginTable(grp.name.c_str(), 4, ImGuiTableFlags_SizingStretchProp)) continue;
         ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 1.2f);
@@ -930,7 +930,7 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
 
     ImGui::BeginChild("models", ImVec2(ImGui::GetContentRegionAvail().x * 0.5f, ImGui::GetFontSize() * 10), ImGuiChildFlags_Borders);
     // automatic (the model the droid names), every URDF model found, then the single files
-    std::string droidModel = st.modelKnown && !st.modelName.empty() ? st.modelName : genericDroidModel(st.droidType);
+    std::string droidModel = st.droid->modelKnown && !st.droid->modelName.empty() ? st.droid->modelName : genericDroidModel(st.droid->droidType);
     std::string autoLabel = "Automatic: the droid's model (" + droidModel + ")";
     if(ImGui::Selectable(autoLabel.c_str(), prefs.path.empty())) { prefs.path.clear(); prefs.changed = true; }
     for(auto& m: models) {
@@ -1068,7 +1068,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
         S = State();
         S.seenPaired = st.pairedName;
     }
-    if(st.configVersion != S.seenVersion) { S.seenVersion = st.configVersion; S.editValid = false; }
+    if(st.droid->configVersion != S.seenVersion) { S.seenVersion = st.droid->configVersion; S.editValid = false; }
 
     // Full screen (the drive screen's 1280 x 720 area, a small margin), text at 32 units of it: big enough for a
     // handheld's 7" screen and fingers. Padding, scroll bars, slider grabs and the close button grow with it.

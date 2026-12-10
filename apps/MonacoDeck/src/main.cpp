@@ -138,41 +138,41 @@ static int runConfigTest(Link& link) {
 
     link.requestInputs();
     LinkStatus st = wait();
-    check(st.inputsLoaded && !st.inputs.empty(), "read " + std::to_string(st.inputs.size()) + " inputs");
-    if(st.inputs.empty()) return failures + 1;
-    bb::rmt::AxisMix original = st.inputs[0].mix, changed(4, bb::rmt::INTERP_LIN_CENTERED_INV, 1, bb::rmt::INTERP_LIN_CENTERED, bb::rmt::MIX_ADD);
+    check(st.droid->inputsLoaded && !st.droid->inputs.empty(), "read " + std::to_string(st.droid->inputs.size()) + " inputs");
+    if(st.droid->inputs.empty()) return failures + 1;
+    bb::rmt::AxisMix original = st.droid->inputs[0].mix, changed(4, bb::rmt::INTERP_LIN_CENTERED_INV, 1, bb::rmt::INTERP_LIN_CENTERED, bb::rmt::MIX_ADD);
     link.requestSetMix(0, changed);
     st = wait();
-    check(st.inputs[0].hasMix && same(st.inputs[0].mix, changed), "set mix of " + st.inputs[0].name + ": " + st.message);
+    check(st.droid->inputs[0].hasMix && same(st.droid->inputs[0].mix, changed), "set mix of " + st.droid->inputs[0].name + ": " + st.message);
     link.requestSetMix(0, original);
     st = wait();
-    check(same(st.inputs[0].mix, original), "restored mix of " + st.inputs[0].name);
+    check(same(st.droid->inputs[0].mix, original), "restored mix of " + st.droid->inputs[0].name);
 
     link.requestParameters();
     st = wait();
-    check(st.paramsLoaded, "read " + std::to_string(st.params.size()) + " parameter groups");
+    check(st.droid->paramsLoaded, "read " + std::to_string(st.droid->params.size()) + " parameter groups");
     auto find = [&](const LinkStatus& s, const std::string& g, const std::string& n, int& gi, int& pi) {
-        for(gi = 0; gi < (int)s.params.size(); gi++) if(s.params[gi].name == g)
-            for(pi = 0; pi < (int)s.params[gi].parameters.size(); pi++) if(s.params[gi].parameters[pi].name == n) return true;
+        for(gi = 0; gi < (int)s.droid->params.size(); gi++) if(s.droid->params[gi].name == g)
+            for(pi = 0; pi < (int)s.droid->params[gi].parameters.size(); pi++) if(s.droid->params[gi].parameters[pi].name == n) return true;
         return false;
     };
     int g, i;
     if(find(st, "drive", "maxSpeed", g, i)) {
-        float old = st.params[g].parameters[i].value.f;
+        float old = st.droid->params[g].parameters[i].value.f;
         link.requestSetParameter(g, i, 0.8);
         st = wait();
-        check(fabsf(st.params[g].parameters[i].value.f - 0.8f) < 1e-4, "set drive.maxSpeed to 0.8: " + st.message);
+        check(fabsf(st.droid->params[g].parameters[i].value.f - 0.8f) < 1e-4, "set drive.maxSpeed to 0.8: " + st.message);
         link.requestSetParameter(g, i, 5.0);  // out of range: the droid must refuse
         st = wait();
-        check(fabsf(st.params[g].parameters[i].value.f - 0.8f) < 1e-4, "out-of-range value refused: " + st.message);
+        check(fabsf(st.droid->params[g].parameters[i].value.f - 0.8f) < 1e-4, "out-of-range value refused: " + st.message);
         link.requestSetParameter(g, i, old);
         wait();
     }
     if(find(st, "wifi", "ssid", g, i)) {
-        std::string old = st.params[g].parameters[i].stringValue;
+        std::string old = st.droid->params[g].parameters[i].stringValue;
         link.requestSetStringParameter(g, i, "TestNet");
         st = wait();
-        check(st.params[g].parameters[i].stringValue == "TestNet", "set wifi.ssid: " + st.message);
+        check(st.droid->params[g].parameters[i].stringValue == "TestNet", "set wifi.ssid: " + st.message);
         link.requestSetStringParameter(g, i, old);
         wait();
     }
@@ -389,9 +389,9 @@ private:
 
 // One log line of a scripted run: base telemetry and all channel values (the header once channels are known)
 static void logTelemetry(const LinkStatus& s, float t, bool& headerDone) {
-    if(!headerDone && s.channelsLoaded) {
+    if(!headerDone && s.droid->channelsLoaded) {
         std::string h = "      t  pitch   roll heading |";
-        for(auto& c: s.channels) h += " " + c.group + "." + c.name;
+        for(auto& c: s.droid->channels) h += " " + c.group + "." + c.name;
         printf("%s\n", h.c_str());
         headerDone = true;
     }
@@ -405,9 +405,10 @@ static void logTelemetry(const LinkStatus& s, float t, bool& headerDone) {
 
 static void printMixes(Link& link) {
     link.requestInputs();
-    for(int i = 0; i < 1500 && !link.status().inputsLoaded; i++) delay(20);
-    if(!link.status().inputsLoaded) printf("mixes not loaded: %s\n", link.status().message.c_str());
-    for(auto& di: link.status().inputs)
+    for(int i = 0; i < 1500 && !link.status().droid->inputsLoaded; i++) delay(20);
+    LinkStatus st = link.status();   // keeps its snapshot of the droid alive for the loop
+    if(!st.droid->inputsLoaded) printf("mixes not loaded: %s\n", st.message.c_str());
+    for(auto& di: st.droid->inputs)
         if(di.hasMix) {
             auto c = [](const bb::rmt::Interpolator& p) { char b[40]; snprintf(b, sizeof(b), "%d/%d/%d/%d/%d", p.i0, p.i25, p.i50, p.i75, p.i100); return std::string(b); };
             ::printf("mix %-10s axis1 %d curve %s  axis2 %d curve %s  type %d\n", di.name.c_str(), int(di.mix.axis1), c(di.mix.interp1).c_str(),
@@ -475,12 +476,18 @@ static int runHeadless(const AppOptions& o) {
 
     unsigned long sendStart = millis(), lastPrint = 0;
     bool modelSeen = false;
+    std::string batteryShown = "-";
+    {   // what the Channels window would offer on this link (make check: none over UDP, and why)
+        LinkStatus s = link.status();
+        if(s.canMeasure) printf("radio channels: can measure, channel %u\n", (unsigned)s.channel);
+        else printf("radio channels: no measurement -- %s\n", s.noMeasureReason.c_str());
+    }
     while(o.seconds <= 0 || millis() - sendStart < o.seconds * 1000) {
         if(!o.expectModel.empty() && !modelSeen) {   // --expect-model: done once the droid has told it
             LinkStatus s = link.status();
-            if(s.modelKnown && s.modelName == o.expectModel) {
+            if(s.droid->modelKnown && s.droid->modelName == o.expectModel) {
                 modelSeen = true;
-                printf("model %s after %.1f s\n", s.modelName.c_str(), (millis() - sendStart) / 1000.0f);
+                printf("model %s after %.1f s\n", s.droid->modelName.c_str(), (millis() - sendStart) / 1000.0f);
                 break;
             }
         }
@@ -492,12 +499,16 @@ static int runHeadless(const AppOptions& o) {
             lastPrint = millis();
             LinkStatus s = link.status();
             if(s.haveTelemetry) printf("telemetry: speed %.2f heading %.0f\n", s.telemetry.speed, s.telemetry.imuHeading);
+            if(s.batteryText != batteryShown) {   // the main screen's battery badge, as it changes
+                batteryShown = s.batteryText;
+                printf("battery: %s\n", s.batteryText.empty() ? "none" : s.batteryText.c_str());
+            }
         }
         delay(10);
     }
     if(!o.expectModel.empty() && !modelSeen) {
         LinkStatus s = link.status();
-        printf("model %s expected, got %s\n", o.expectModel.c_str(), !s.modelKnown ? "none (the droid didn't answer)" : s.modelName.c_str());
+        printf("model %s expected, got %s\n", o.expectModel.c_str(), !s.droid->modelKnown ? "none (the droid didn't answer)" : s.droid->modelName.c_str());
         link.stop();
         return 4;
     }
@@ -1325,13 +1336,13 @@ int main(int argc, char** argv) {
         std::string wantUrdf;
         if(isModelName(prefs.path)) {   // a model chosen by name; if it's gone, the droid's own
             wantUrdf = findDroidModel(prefs.path, prefs.modelsDir);
-            if(wantUrdf.empty()) wantUrdf = findModelForDroid(st.modelKnown ? st.modelName : "", st.droidType, prefs.modelsDir);
+            if(wantUrdf.empty()) wantUrdf = findModelForDroid(st.droid->modelKnown ? st.droid->modelName : "", st.droid->droidType, prefs.modelsDir);
         }
         else if(isUrdfPath(prefs.path)) wantUrdf = prefs.path;
         else if(prefs.path.empty())   // the droid's model, else a generic one for its type (D-O for none)
-            wantUrdf = findModelForDroid(st.modelKnown ? st.modelName : "", st.droidType, prefs.modelsDir);
+            wantUrdf = findModelForDroid(st.droid->modelKnown ? st.droid->modelName : "", st.droid->droidType, prefs.modelsDir);
         // the droid's colours only for its own model, not for one chosen in the settings
-        std::string wantColors = prefs.path.empty() ? st.modelColors : "";
+        std::string wantColors = prefs.path.empty() ? st.droid->modelColors : "";
         if((wantUrdf != urdfPath || wantColors != urdfColors) && wantUrdf != urdfFailed) {
             std::string err;
             if(wantUrdf.empty()) urdfPath.clear();
@@ -1348,9 +1359,9 @@ int main(int argc, char** argv) {
             std::vector<float> values;
             bb::rmt::Telemetry bt;
             unsigned long nowMs = millis();
-            if(st.channelsLoaded && link.playbackChannels(nowMs, values))
-                for(size_t i = 0; i < st.channels.size() && i < values.size(); i++)
-                    channels[st.channels[i].group + "." + st.channels[i].name] = values[i];
+            if(st.droid->channelsLoaded && link.playbackChannels(nowMs, values))
+                for(size_t i = 0; i < st.droid->channels.size() && i < values.size(); i++)
+                    channels[st.droid->channels[i].group + "." + st.droid->channels[i].name] = values[i];
             ModelAnimator::Base base;
             if(link.playbackBase(nowMs, bt)) {
                 base.valid = true;
@@ -1483,15 +1494,15 @@ int main(int argc, char** argv) {
             auto findAction = [&st](const std::string& key, int& g, int& i) {
                 size_t slash = key.find('/');
                 if(slash == std::string::npos) return false;
-                for(size_t gi = 0; gi < st.actions.size(); gi++) {
-                    if(st.actions[gi].name != key.substr(0, slash)) continue;
-                    for(size_t ii = 0; ii < st.actions[gi].actions.size(); ii++)
-                        if(st.actions[gi].actions[ii].name == key.substr(slash + 1)) { g = int(gi); i = int(ii); return true; }
+                for(size_t gi = 0; gi < st.droid->actions.size(); gi++) {
+                    if(st.droid->actions[gi].name != key.substr(0, slash)) continue;
+                    for(size_t ii = 0; ii < st.droid->actions[gi].actions.size(); ii++)
+                        if(st.droid->actions[gi].actions[ii].name == key.substr(slash + 1)) { g = int(gi); i = int(ii); return true; }
                 }
                 return false;
             };
             auto use = [&](const std::string& id, int g, int i, bool down) {
-                const bb::rmt::RemoteAction& a = st.actions[g].actions[i];
+                const bb::rmt::RemoteAction& a = st.droid->actions[g].actions[i];
                 bool& was = wasDown[id];
                 if(a.type == bb::rmt::ACTION_HOLD && down) link.holdAction(g, i);
                 else if(down && !was) link.requestAction(g, i, a.type == bb::rmt::ACTION_TOGGLE ? bb::rmt::ACTION_FLIP : bb::rmt::ACTION_ON);
@@ -1510,14 +1521,14 @@ int main(int argc, char** argv) {
             }
             const float gap = 12, total = 1280 - 32;
             if(shown.empty()) {
-                if(st.actionsLoaded && !st.actions.empty())
+                if(st.droid->actionsLoaded && !st.droid->actions.empty())
                     c.textCentered(640, barY + barH / 2 - 12, 22, IM_COL32(110, 122, 140, 255), "Put this droid's actions here: Settings (View button), tab Actions, \"Pin\"");
             }
             const float bw = shown.empty() ? 0 : fminf(320, (total - gap * (shown.size() - 1)) / shown.size());
             float ax = 640 - (bw * shown.size() + gap * (shown.size() - 1)) / 2;
             for(size_t p = 0; p < shown.size(); p++, ax += bw + gap) {
                 int g = shown[p].first, i = shown[p].second;
-                const bb::rmt::RemoteAction& a = st.actions[g].actions[i];
+                const bb::rmt::RemoteAction& a = st.droid->actions[g].actions[i];
                 bool held = pressArea(c, ("##action" + keysShown[p]).c_str(), ax, barY, bw, barH);
                 if(!menuNeutral || prefs.driveInMenu) use("bar" + keysShown[p], g, i, held);
                 bool lit = (a.type == bb::rmt::ACTION_TOGGLE && a.state) || held;

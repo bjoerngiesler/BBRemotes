@@ -186,7 +186,7 @@ transport ([src/MCS/UDP](src/MCS/UDP)) is the easiest one to read.
    `describeStoredProtocol()`, as above.
 3. Make it usable: the transport options of the host tools
    ([apps/MonacoHostTools/Transport.h](apps/MonacoHostTools/Transport.h)), Monaco Deck's links
-   ([apps/MonacoDeck/src/Link.cpp](apps/MonacoDeck/src/Link.cpp)) and the remotes' menus
+   ([apps/MonacoDeck/src/Link.cpp](apps/MonacoDeck/src/Link.cpp): one `setup...()` per transport) and the remotes' menus
    ([`apps/MonacoRemotes/src`](apps/MonacoRemotes/src/), grep for `MONACO_UDP`), as far as they apply.
 4. Document it: the transport section of [doc/Protocol.md](doc/Protocol.md) (addressing, broadcast, framing),
    and [doc/Security.md](doc/Security.md) (whether the link is encrypted).

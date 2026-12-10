@@ -10,6 +10,7 @@
 #include "TelemetryPlayback.h"
 #include <atomic>
 #include <deque>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -53,6 +54,30 @@ struct DiscoveredNode {
     bb::rmt::NodeDescription descr;
 };
 
+//! What the link knows about the (first) paired droid that changes only now and then: its configuration, model,
+//! actions and telemetry channels. LinkStatus shares it as an immutable snapshot, so the UI's status() every frame
+//! doesn't copy it.
+struct DroidInfo {
+    // Configuration, retrieved on request
+    bool inputsLoaded = false;
+    std::vector<DroidInput> inputs;
+    bool paramsLoaded = false;
+    std::vector<bb::rmt::RemoteParameterGroup> params;
+    unsigned configVersion = 0;      // bumped whenever inputs or params are (re)loaded
+
+    // Model and extended telemetry
+    bool modelKnown = false;         // the droid answered the model query
+    uint8_t droidType = 0;           // bb::rmt::DroidType
+    std::string modelName;           // e.g. "DO": apps/models/DO/model.urdf
+    std::string droidVersion;        // e.g. "BBRemotes 1.0.0, firmware 0.9dev"; empty if the droid didn't say
+    bool actionsLoaded = false;      // the droid's actions (doors, arms, ...), read with the model
+    std::vector<bb::rmt::RemoteActionGroup> actions;
+    std::string modelColors;         // recolours the model by material, as a colors.txt ("name = #rrggbb" lines):
+                                     // e.g. a Sphero R2-Q5 on the R2 model
+    bool channelsLoaded = false;
+    std::vector<bb::rmt::RemoteTelemetryChannel> channels;
+};
+
 struct LinkStatus {
     bool ready = false;
     std::string transport;           // e.g. "UDP 192.168.1.5:7710" or "SatBridge /dev/cu.usbmodem2101"
@@ -75,25 +100,11 @@ struct LinkStatus {
     std::string passwordFor;         // pairing with this droid failed for the password: ask for its own
     std::string pairedKey;           // the last pairing used a password asked for (requestPairing with a key): its key, hex
 
-    // Configuration of the (first) paired droid, retrieved on request
-    bool inputsLoaded = false;
-    std::vector<DroidInput> inputs;
-    bool paramsLoaded = false;
-    std::vector<bb::rmt::RemoteParameterGroup> params;
-    unsigned configVersion = 0;      // bumped whenever inputs or params are (re)loaded
+    //! The (first) paired droid's configuration, model, actions and telemetry channels; never null
+    std::shared_ptr<const DroidInfo> droid = std::make_shared<const DroidInfo>();
 
-    // Model and extended telemetry of the (first) paired droid
-    bool modelKnown = false;         // the droid answered the model query
-    uint8_t droidType = 0;           // bb::rmt::DroidType
-    std::string modelName;           // e.g. "DO": apps/models/DO/model.urdf
-    std::string droidVersion;        // e.g. "BBRemotes 1.0.0, firmware 0.9dev"; empty if the droid didn't say
-    bool actionsLoaded = false;      // the droid's actions (doors, arms, ...), read with the model
-    std::vector<bb::rmt::RemoteActionGroup> actions;
-    std::string modelColors;         // recolours the model by material, as a colors.txt ("name = #rrggbb" lines):
-                                     // e.g. a Sphero R2-Q5 on the R2 model
-    bool channelsLoaded = false;
-    std::vector<bb::rmt::RemoteTelemetryChannel> channels;
-    std::vector<float> channelValues;   // per channel (same order), from the newest frame
+    // Extended telemetry of the (first) paired droid
+    std::vector<float> channelValues;   // per droid->channels entry (same order), from the newest frame
     int streamRateHz = 0;            // what the UI asked for (0 = off)
     bool streamRunning = false;      // the droid accepted the stream request
     uint8_t streamParts = 0;         // packets per frame
@@ -181,24 +192,7 @@ public:
     bool playbackBase(unsigned long nowMs, bb::rmt::Telemetry& t, float* delayMs = nullptr);
 
 private:
-    void run();
-    bool setupProtocol();
-    void applyInput(const ControlInput& in);
-    void refreshPairedStatus();
-    //! The droid we talk to when there are several paired nodes: the one whose telemetry came last, else the
-    //! one paired last. Link thread. Returns false if nothing is paired.
-    bool currentDroid(bb::rmt::NodeDescription& node);
-    bb::rmt::NodeAddr telemetryFrom_ = {};   // guarded by mutex_
-    bb::rmt::NodeAddr modelFrom_ = {};       // whom we asked for the model last (link thread)
-
-    LinkOptions options_;
-    std::thread thread_;
-    std::atomic<bool> stop_{false};
-    std::atomic<bool> estopClick_{false};
-
-    std::mutex mutex_;               // guards everything below
-    ControlInput input_;
-    unsigned long inputMs_ = 0;
+    // A request from the UI, carried out by the link thread
     enum CommandType { DISCOVER, PAIR, SET_KEY, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS, GET_MODEL, RESET_ESTOP,
                        GET_ACTIONS, DO_ACTION, MEASURE, SET_CHANNEL };
     struct Command {
@@ -210,46 +204,107 @@ private:
         std::string text;
         bb::rmt::PairingKey key;
     };
-    void push(const Command& c);
+
+    // ---- link thread: the loop and its steps ----
+    void run();
+    void runCommand(const Command& c);
+    void stepInput();                // the UI's input (or neutral values), E-stop, heartbeat
+    void stepLinkStats();            // link quality and version mismatch of the droid we talk to
+    void stepModelQuery();           // ask the paired droid for its model, again if it didn't answer
+    void stepTelemetryStream();
+    void stepHold();
+    void stepCommercial();           // a commercial droid: reconnect, report a weak Sphero battery
+    void refreshChannelStatus();     // canMeasure, channel, ... from the protocol
+    void updateBattery();            // status_.battery* from telemetry or the Sphero droid
+    void refreshPairedStatus();
+    //! The droid we talk to when there are several paired nodes: the one whose telemetry came last, else the
+    //! one paired last. Returns false if nothing is paired.
+    bool currentDroid(bb::rmt::NodeDescription& node);
+    //! The current droid, if it is a Monaco one (configuration, actions): else false, and the message says why
+    bool currentMonacoDroid(bb::rmt::NodeDescription& node, const char* notPaired, const char* commercial);
+
+    // ---- link thread: setting up the protocol, one function per transport ----
+    bool setupProtocol();
+    bb::rmt::MProtocol* setupSat();
+    bb::rmt::MProtocol* setupBLE();
+    bb::rmt::MProtocol* setupUDP();
+    bool setupCommercial();
+    bool connectCommercial();        // a commercial droid paired before: (re)connect, with status
+    void setCommercialMixes(const bb::rmt::NodeAddr& addr);
+    void addNewCommercialMixes(const bb::rmt::NodeAddr& addr);   // mixes for inputs added since a setup was stored
+    //! Sphero: the left D-pad buttons' inputs (stance, lights) and axes
+    static const std::vector<std::pair<const char*, bb::rmt::AxisID>>& spheroButtons();
+    void applyInput(const ControlInput& in);
+
+    // ---- link thread: commands, one handler each ----
+    void cmdDiscover();
+    void cmdPair(const Command& c);
+    void cmdResetEstop();
+    void cmdGetModel();
+    void cmdActions(const Command& c);
+    void cmdConfig(const Command& c);   // GET_INPUTS ... SAVE_PARAMS
+    void cmdMeasure();
+    void cmdSetChannel(uint8_t channel);
+    void cmdUnpairAll();
     void loadInputs(const bb::rmt::NodeDescription& node);
     void copyParams(const bb::rmt::NodeDescription& node);
+    void loadActions(const bb::rmt::NodeDescription& node);
+
+    // ---- status helpers (they take the mutex) ----
+    void fail(const std::string& error);                     // status_.error, also to stderr
+    void setMessage(const std::string& message);
+    void setTransport(const std::string& transport);
+    void beginBusy(const std::string& text, bool measuring = false);
+    void endBusy(const std::string& message);                // empty: keep the last message
+    void endBusyLocked(const std::string& message);          // the same, with mutex_ held: results go with it
+    DroidInfo& editDroid();          // droid_, for a change (under mutex_): status() takes a new snapshot
+
+    LinkOptions options_;
+    std::thread thread_;
+    std::atomic<bool> stop_{false};
+    std::atomic<bool> estopClick_{false};
+
+    std::mutex mutex_;               // guards everything from here to "link thread only"
+    ControlInput input_;
+    unsigned long inputMs_ = 0;
+    void push(const Command& c);
     std::deque<Command> commands_;
-    bool running_ = false;           // a command taken from commands_ is being carried out (under mutex_)
-    LinkStatus status_;
+    bool running_ = false;           // a command taken from commands_ is being carried out
+    LinkStatus status_;              // all but status_.droid: that is droid_, snapshot taken by status()
+    DroidInfo droid_;
+    bool droidChanged_ = true;       // droid_ changed since the last snapshot
+    std::shared_ptr<const DroidInfo> droidSnapshot_;
     unsigned long telemetryMs_ = 0;
-    // extended telemetry (guarded by mutex_)
+    bb::rmt::NodeAddr telemetryFrom_ = {};
+    // extended telemetry
     int telemRate_ = 0, telemRateSent_ = 0;
     unsigned long telemRenewMs_ = 0, frameMs_ = 0, statsStartMs_ = 0;
     unsigned framesInWindow_ = 0, completeInWindow_ = 0, packetsInWindow_ = 0;
+    // hold action: what the UI holds and when it last said so
+    int holdGroup_ = -1, holdIndex_ = -1;
+    unsigned long holdMs_ = 0;
+    TelemetryPlayback channelPlayback_, basePlayback_;
+    void onTelemetryFrame(const bb::rmt::TelemetryFrame& f);
+
+    // ---- link thread only ----
+    bb::rmt::NodeAddr modelFrom_ = {};   // whom we asked for the model last
     bool modelRequested_ = false;
     // a model query the droid didn't answer (it wasn't on yet: the pairing came from storage): asked again once its
-    // telemetry comes in, a few times (an old firmware without the query never answers) (link thread)
+    // telemetry comes in, a few times (an old firmware without the query never answers)
     unsigned long modelFailedMs_ = 0;
     int modelRetries_ = 0;
     static const int MODEL_RETRIES = 3;
-    // hold action: what the UI holds and when it last said so (guarded); what the link thread sends (link thread)
-    int holdGroup_ = -1, holdIndex_ = -1;
-    unsigned long holdMs_ = 0;
-    int heldGroup_ = -1, heldIndex_ = -1;
+    int heldGroup_ = -1, heldIndex_ = -1;   // the hold action being sent
     unsigned long heldRenewMs_ = 0;
-    void stepHold();
-    void loadActions(const bb::rmt::NodeDescription& node);   // link thread
-    int spheroReported_ = -1;   // the Sphero battery state / sleep we last told the user about (-1: none)
-    TelemetryPlayback channelPlayback_, basePlayback_;
-    void onTelemetryFrame(const bb::rmt::TelemetryFrame& f);
-    void stepTelemetryStream();
-    void refreshChannelStatus();     // link thread: canMeasure, channel, ... from the protocol
-    void updateBattery();            // link thread: status_.battery* from telemetry or the Sphero droid
-    unsigned long channelStatusMs_ = 0;   // when it last ran (link thread)
+    int spheroReported_ = -1;        // the Sphero battery state / sleep we last told the user about (-1: none)
+    unsigned long channelStatusMs_ = 0;   // when refreshChannelStatus() last ran
+    unsigned long connectTryMs_ = 0;      // when connectCommercial() last ran
+    std::string bridgeLine_;         // the bridge's own text, collected into lines for the log
 
-    // owned by the link thread. proto_: the protocol in use; protocol_: the same if it is a Monaco one (droid
-    // configuration, telemetry, model), nullptr for a commercial droid
+    // proto_: the protocol in use; protocol_: the same if it is a Monaco one (droid configuration, telemetry,
+    // model), nullptr for a commercial droid
     bb::rmt::Protocol* proto_ = nullptr;
     bb::rmt::MProtocol* protocol_ = nullptr;
-    bool setupCommercial();
-    void setCommercialMixes(const bb::rmt::NodeAddr& addr);
-    //! Sphero: the left D-pad buttons' inputs (stance, lights) and axes
-    static const std::vector<std::pair<const char*, bb::rmt::AxisID>>& spheroButtons();
     bb::rmt::Transmitter* tx_ = nullptr;
     HardwareSerial satLink_;
 };

@@ -5,7 +5,7 @@
 #   make app        just the app bundle (macOS)
 #   make STATIC=1   release build: SDL3 linked in (on Linux and Windows also the C++ runtime)
 #   make check      headless test: transmitter -> monaco_rx over loopback, including changing a mapping and
-#                   parameters (needs ../MonacoHostTools)
+#                   parameters, the battery and radio channel status (needs ../MonacoHostTools)
 #   make clean
 APP      := MonacoDeck
 BUNDLE   := Monaco Deck
@@ -110,10 +110,14 @@ $(BUILD)/bundle.stamp: $(APP) ../tools/make_app_bundle.sh assets/bavarian_builde
 
 check: $(APP)$(EXE)
 	@$(MAKE) -s -C ../MonacoHostTools monaco_rx
-	@rm -f $(BUILD)/monaco_rx_TxCheck_*.par $(BUILD)/monaco_rx_TxCheck_udp_state.bin; (cd $(BUILD) && ../../MonacoHostTools/monaco_rx --password check-password TxCheck 9 > rx.log 2>&1) & rxpid=$$!; \
+	@rm -f $(BUILD)/monaco_rx_TxCheck_*.par $(BUILD)/monaco_rx_TxCheck_udp_state.bin; (cd $(BUILD) && ../../MonacoHostTools/monaco_rx --password check-password --battery 7.4,low TxCheck 9 > rx.log 2>&1) & rxpid=$$!; \
 	BBR_UDP_IF=127.0.0.1 ./$(APP) --headless --loopback --password check-password --pair TxCheck --config-test --seconds 4 > $(BUILD)/tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \
-	grep -hE "Paired|^  |config test|RX from|done|telemetry" $(BUILD)/tx.log $(BUILD)/rx.log | head -24; \
+	grep -hE "Paired|^  |config test|RX from|done|telemetry|battery|radio channels" $(BUILD)/tx.log $(BUILD)/rx.log | head -28; \
 	if [ $$tx -eq 0 ] && [ $$rx -eq 0 ]; then echo "check PASSED"; else echo "check FAILED (tx $$tx, rx $$rx)"; exit 1; fi
+	@# The status the main screen and the Channels window show: the droid's battery from its base telemetry, and
+	@# over UDP no channel measurement, with the reason
+	@grep -q "^battery: low, 7.4 V" $(BUILD)/tx.log && grep -q "^radio channels: no measurement -- Over Wi-Fi (UDP)" $(BUILD)/tx.log \
+	    && echo "status check PASSED (battery, radio channels)" || { echo "status check FAILED"; grep -hE "battery|radio channels" $(BUILD)/tx.log; exit 1; }
 	@# The droid's model with a stored pairing, the Deck started first (as on the handheld: the droid is switched on
 	@# later): the model query at start goes unanswered, the Deck must ask again once the droid's telemetry comes in.
 	@# The droid on a fixed port, so it comes back where the pairing says; it saves the pairing a moment after it.
