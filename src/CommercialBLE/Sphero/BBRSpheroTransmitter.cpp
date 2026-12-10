@@ -171,11 +171,14 @@ void SpheroTransmitter::ballSpeedHeading(const MixManager& mgr, float& speed, ui
 
 static const SpheroProtocol::CommandV1 CMD_V1_ROLL = {0x02, 0x30};   // 4 bytes: speed, heading (16 bit, big endian), state (1 = go)
 
-// BB-8: API v1 has no reverse, so reverse rolls towards the opposite heading.
+// BB-8: API v1 has no reverse, so reverse rolls towards the opposite heading. The speed is the other way round
+// from the R2s' and BB-9E's: with the same mix, stick forward turned BB-8 round and rolled it backwards (tested
+// 2026-12-10), so it's inverted here, and forward rolls it head first, back light behind.
 bool SpheroTransmitter::transmitBallV1(const MixManager& mgr) {
     float speed;
     uint16_t h;
     ballSpeedHeading(mgr, speed, h);
+    speed = -speed;
     if(speed < 0) h = (h + 180) % 360;
     uint8_t rollBuf[4] = {uint8_t(fabs(speed) * 255.0f), uint8_t(h >> 8), uint8_t(h & 0xff), 0x01};
     return protocol_->transmitCommandV1(CMD_V1_ROLL, rollBuf, 4);
