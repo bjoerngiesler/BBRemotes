@@ -51,6 +51,8 @@ protected:
     float heading_;          // ball class: the heading it rolls towards, degrees, [0, 360)
     unsigned long lastMs_;   // ball class: last transmit, to integrate the turn rate
     static constexpr float MAX_TURN_RATE = 180.0f;    // ball class: degrees per second at full Turn Rate
+    static constexpr float MAX_LOOK_ANGLE = 90.0f;    // ball class: Dome Angle 1 turns the standing droid this far
+    static constexpr float LOOK_MAX_SPEED = 0.05f;    // ball class: below this speed it counts as standing (looks)
 
     std::map<std::string, float> lastButtons_;   // button inputs last time, for pressed()
     bool stillSent_;                 // R2 class: "motors off" sent, nothing since

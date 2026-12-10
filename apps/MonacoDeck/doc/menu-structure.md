@@ -4,6 +4,8 @@ Monaco Deck's settings window (View/Back, or a click on the droid pill), the cou
 * Droids
     * <Setup in use>                      name (accent colour), transport, the link's state or error
         * USB port, Channel               satellite setups only (channel: a Monaco remote as the bridge); reconnects
+        * Channels...                     the channel meter, a window of its own (see below); greyed out, with the
+                                          reason, where the link can't measure
         * Paired with <droid> [Unpair]    or "Not paired." with Search for droids and the droids found [Pair]
         * Disconnect / Connect            disconnected, the Deck lets go of the radio (e.g. the USB port)
         * Rename...                       name dialog
@@ -25,6 +27,11 @@ Monaco Deck's settings window (View/Back, or a click on the droid pill), the cou
 * Actions                                 Monaco droids: fire / switch / hold, Pin (action bar), Paddle (L4 L5 R4 R5)
 * Telemetry
 * Display                                 full screen, main screen layout, droid model
+
+Channels window (Channels..., or `--channels`): one bar per channel of the link's radio, the current one in accent
+colour. Measure (pauses the link for about a second), click a bar, Switch to channel N (moves the paired droid along;
+if it doesn't arrive, both stay). Measures through a satellite transceiver on ESP-NOW or XBee in API mode, with
+SatBridge or Monaco Remotes firmware 1.1.1 or later. Stays open, in front of the settings, after they close.
 
 Notes
 * A setup is a stored protocol: transport (for a satellite transceiver also port, protocol and channel), paired droid,

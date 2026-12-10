@@ -54,6 +54,16 @@ bool SatBridge::handleKeyLine(const std::string& line) {
         serial_->write((const uint8_t*)reply, strlen(reply));
         return true;
     }
+    // "~spectrum": measure how busy each channel is (Protocol::measureSpectrum(); the radio leaves its channel for
+    // about a second, packets meanwhile are lost). Answer with serializeSpectrumLine(), or "~spectrum failed".
+    if(line == "~spectrum") {
+        SpectrumMeasurement m;
+        std::string reply = radio_->supportsSpectrumMeasurement() && radio_->measureSpectrum(m) ? serializeSpectrumLine(m)
+                                                                                                 : std::string("~spectrum failed");
+        reply += "\n";
+        serial_->write((const uint8_t*)reply.data(), reply.size());
+        return true;
+    }
     if(line.compare(0, 5, "~key ") != 0) return false;
     size_t sp = line.find(' ', 5);
     if(sp == std::string::npos) return true;
@@ -66,6 +76,8 @@ bool SatBridge::handleKeyLine(const std::string& line) {
             // and its channel, if it can change it (older bridges don't send one: no "~channel" then)
             std::string reply = "~addr " + own.toString() + " " + char(radio_->protocolType());
             if(radio_->supportsChannelChange()) reply += " " + std::to_string(radio_->currentChannel());
+            // and that it answers "~spectrum" (bridges before 1.1.1 don't say so, and don't)
+            if(radio_->supportsSpectrumMeasurement()) reply += " spectrum";
             reply += "\n";
             serial_->write((const uint8_t*)reply.data(), reply.size());
         }

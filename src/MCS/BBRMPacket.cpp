@@ -47,6 +47,49 @@ bool bb::rmt::deserializeSatLine(const std::string& line, NodeAddr& addr, MPacke
     return true;
 }
 
+std::string bb::rmt::serializeSpectrumLine(const SpectrumMeasurement& m) {
+    std::string s = std::string("~spectrum ") + (m.unit == SpectrumMeasurement::UNIT_DBM ? "dbm " : "pct ") +
+                    std::to_string(m.currentChannel);
+    for(auto& c: m.channels) {
+        long tenths = long(c.value * 10 + (c.value < 0 ? -0.5f : 0.5f));
+        s += " " + std::to_string(c.channel) + ":" + std::to_string(c.centerMHz) + ":" + std::to_string(tenths);
+    }
+    return s;
+}
+
+// A decimal integer at *p (optional '-'), up to a non-digit; advances p. False if there are no digits.
+static bool parseInt(const char*& p, long& v) {
+    bool neg = *p == '-';
+    if(neg) p++;
+    if(*p < '0' || *p > '9') return false;
+    v = 0;
+    while(*p >= '0' && *p <= '9') { v = v * 10 + (*p - '0'); if(v > 100000) return false; p++; }
+    if(neg) v = -v;
+    return true;
+}
+
+bool bb::rmt::parseSpectrumLine(const std::string& line, SpectrumMeasurement& m) {
+    SpectrumMeasurement r;
+    if(line.compare(0, 14, "~spectrum dbm ") == 0) r.unit = SpectrumMeasurement::UNIT_DBM;
+    else if(line.compare(0, 14, "~spectrum pct ") == 0) r.unit = SpectrumMeasurement::UNIT_PERCENT;
+    else return false;   // also "~spectrum failed"
+    const char* p = line.c_str() + 14;
+    long v, mhz, tenths;
+    if(!parseInt(p, v) || v < 0 || v > 255) return false;
+    r.currentChannel = uint8_t(v);
+    while(*p == ' ') {
+        p++;
+        if(*p == 0) break;   // trailing space
+        if(!parseInt(p, v) || v < 1 || v > 255 || *p++ != ':') return false;
+        if(!parseInt(p, mhz) || mhz < 0 || mhz > 65535 || *p++ != ':') return false;
+        if(!parseInt(p, tenths)) return false;
+        r.channels.push_back({uint8_t(v), uint16_t(mhz), tenths / 10.0f});
+    }
+    if(*p != 0 || r.channels.empty()) return false;
+    m = r;
+    return true;
+}
+
 bool SatLineReader::feed(char c) {
     if(complete_) { line_.clear(); complete_ = false; }
     outside_ = false;

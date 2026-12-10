@@ -149,7 +149,7 @@ Monaco Deck --USB--> bridge 1 --ESP-NOW--> bridge 2 --USB--> monaco_simbridge --
 
 ## Optional test 7: Droid Depot and Sphero droids (Linux only so far)
 
-Monaco Deck talks to these droids directly over the handheld's Bluetooth, in their own protocols. The mapping is fixed: left stick drives (up/down speed, left/right turn), right stick left/right turns the dome, A/B/X/Y play sounds (Droid Depot) or animations (Sphero R2-D2 and R2-Q5). Sphero's BB-8 and BB-9E have no dome and no animations: the left stick only; they turn on the spot when you steer without speed. Pulling back makes BB-8 turn round and roll the other way; BB-9E rolls backwards.
+Monaco Deck talks to these droids directly over the handheld's Bluetooth, in their own protocols. The mapping is fixed: left stick drives (up/down speed, left/right turn), right stick left/right turns the dome, A/B/X/Y play sounds (Droid Depot) or animations (Sphero R2-D2 and R2-Q5). Sphero's BB-8 and BB-9E have no animations, and their heads have no motor: they turn on the spot when you steer without speed, and standing still, the right stick left/right looks around (the droid turns up to 90 degrees, head and all, and back when you let go; while rolling it does nothing). Pulling back makes BB-8 turn round and roll the other way; BB-9E rolls backwards.
 
 1. Lift the droid off the ground (wheels free) for the first try.
 2. Settings (View button), Droids, New droid...: **Droid Depot** or **Sphero**. Sphero droids go to sleep after a while and don't show up asleep: wake one by putting it on its charger and taking it off again (or tapping it).

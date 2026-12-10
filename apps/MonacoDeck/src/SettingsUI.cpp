@@ -1,4 +1,5 @@
 #include "SettingsUI.h"
+#include "ChannelsUI.h"
 #include "DroidView.h"
 #include "ModelFiles.h"
 
@@ -388,6 +389,23 @@ bool channelInput(int& channel) {
 
 void defaultPassword(Link& link, AppPrefs& prefs);
 
+// Channels...: the channel meter (ChannelsUI), for links whose radio can measure; for the others greyed out, with why
+void channelsButton(const LinkStatus& st, const AppPrefs& prefs) {
+    bool usable = prefs.connected && st.ready && st.canMeasure;
+    ImGui::BeginDisabled(!usable);
+    if(ImGui::Button("Channels...")) ChannelsUI::open();
+    ImGui::EndDisabled();
+    if(usable && ImGui::IsItemHovered()) ImGui::SetTooltip("How busy each radio channel is, and switching to another one.");
+    ImGui::SameLine();
+    std::string note = !prefs.connected || !st.ready ? std::string("Not connected.")
+                     : !st.canMeasure ? st.noMeasureReason
+                     : st.channel != 0 ? "Channel " + std::to_string(st.channel) : std::string();
+    ImGui::PushStyleColor(ImGuiCol_Text, MUTED);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextWrapped("%s", note.c_str());
+    ImGui::PopStyleColor();
+}
+
 void droidsList(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     DroidSetup* cur = prefs.currentSetup();
     if(cur == nullptr) {
@@ -407,6 +425,7 @@ void droidsList(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) 
         if(portChoice(cur->satDevice, scale)) { Setups::save(prefs.setupsDir, *cur); useSetup(prefs, cur->id); }
         if(!cur->satRadio.empty() && channelInput(cur->satChannel)) { Setups::save(prefs.setupsDir, *cur); useSetup(prefs, cur->id); }
     }
+    channelsButton(st, prefs);
     if(prefs.connected) {
         if(st.paired) {
             ImGui::AlignTextToFramePadding();

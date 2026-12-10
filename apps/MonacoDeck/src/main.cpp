@@ -16,7 +16,7 @@
     --model <model.urdf|file.obj|file.stl>, --settings connection|mappings|parameters|model (open the settings window on
     that tab), --channel <group.name>=<value> (a fixed telemetry value for the model, e.g. legs.mode=1 shows R2-D2 in
     3-leg stance; repeatable), --camera <azimuth>[,<elevation>] (start view, degrees; 0 = from the right side, 90 =
-    from the front) and --about (open the info popup). --version prints the build.
+    from the front), --about (open the info popup) and --channels (open the Channels window). --version prints the build.
 
   Controls: left stick drives, right stick moves the head, A/B/X/Y, L1/R1, left stick click, Start and the
   triggers go to the Monaco button and pot axes. View/Back (or C, or clicking the droid name) opens the connect
@@ -30,6 +30,7 @@
 #include "ModelAnimator.h"
 #include "ModelFiles.h"
 #include "SettingsUI.h"
+#include "ChannelsUI.h"
 #include "CameraFeed.h"
 #include "AppIcon.h"
 #include "About.h"
@@ -67,6 +68,7 @@ struct AppOptions {
     float seconds = 0;
     bool demo = false;
     bool about = false;       // --about: open the info popup at start (screenshots)
+    bool channelsWindow = false;   // --channels: open the Channels window at start (screenshots)
     std::string script;       // headless: timed inputs from this file instead of the demo signal
     bool configTest = false;  // headless: change a mapping and parameters on the paired droid, check, restore
     std::string expectModel;  // headless: fail unless the droid's model (the model query's answer) is this, in time
@@ -112,6 +114,7 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--expect-model" && next(v)) o.expectModel = v;
         else if(a == "--script" && next(v)) o.script = v;
         else if(a == "--about") o.about = true;
+        else if(a == "--channels") o.channelsWindow = true;
         else if(a == "--version") { printf("Monaco Deck %s\n", about::version()); exit(0); }
         else if(a == "--settings" && next(v)) o.settingsTab = v;
         else { fprintf(stderr, "Unknown option %s\n", a.c_str()); return false; }
@@ -1006,6 +1009,7 @@ int main(int argc, char** argv) {
     SDL_Gamepad* pad = nullptr;
     bool panelOpen = !opt.settingsTab.empty(), done = false, aboutOpen = opt.about;
     if(panelOpen) SettingsUI::selectTab(opt.settingsTab);
+    if(opt.channelsWindow) ChannelsUI::open();
     unsigned long appStart = millis();
     // --script: scripted input instead of the gamepad, started once paired (the gamepad is ignored meanwhile)
     InputScript script;
@@ -1514,6 +1518,7 @@ int main(int argc, char** argv) {
 
         // Settings window (connection, mappings, parameters)
         if(panelOpen) SettingsUI::draw(&panelOpen, link, st, liveInput, font, s, prefs);
+        ChannelsUI::draw(link, st, font, s, prefs);   // after the settings: in front of them
         about::draw(&aboutOpen, renderer, font, s);
         if(prefs.openDialog) {
             prefs.openDialog = false;

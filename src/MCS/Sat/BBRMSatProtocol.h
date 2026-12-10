@@ -57,6 +57,10 @@ public:
     virtual uint8_t currentChannel() override { return bridgeChannel_; }
     virtual std::vector<uint8_t> availableChannels() override;
     virtual bool setChannel(uint8_t channel) override;
+    //! Through the bridge ("~spectrum"), if it said with its address that it can (bridges from 1.1.1 on, on ESP-NOW
+    //! or XBee in API mode). Blocks for one to a few seconds; packets arriving meanwhile are handled.
+    virtual bool supportsSpectrumMeasurement() override { return bridgeSpectrum_; }
+    virtual bool measureSpectrum(SpectrumMeasurement& result) override;
 
     /**
      * For a Monaco remote as the bridge (Monaco Remotes): sends `command` (e.g. "rss satbridge ble 3") until the remote
@@ -87,7 +91,10 @@ protected:
     uint8_t bridgeChannel_ = 0;      // the bridge's radio channel, 0 = unknown / can't change
     int channelReply_ = 0;           // 0: none yet, 1: ok, -1: failed (set by receiveOne() for setChannel())
     bool restoreChannel_ = false;    // the bridge reported in: switch it to the stored channel (in step())
-    std::string text_;               // text outside Sat lines, for "~addr"
+    bool bridgeSpectrum_ = false;    // the bridge answers "~spectrum" (it said so in "~addr")
+    int spectrumReply_ = 0;          // 0: none yet, 1: measured, -1: failed (set by receiveOne() for measureSpectrum())
+    SpectrumMeasurement spectrum_;   // the bridge's last answer
+    std::string text_;               // text outside Sat lines, for "~addr", "~channel", "~spectrum"
     void sendKeys(bool all);
     std::map<NodeAddr, PairingKey> sentKeys_;
     unsigned long lastKeysMs_ = 0;

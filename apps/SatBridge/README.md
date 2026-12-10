@@ -57,8 +57,9 @@ each direction, invalid lines and send failures. With the link on USB, these lin
 ## How it works
 
 The serial line carries one packet per text line: sender or receiver address, the 18-byte Monaco packet, and a
-few control lines: from the host `~key` (link keys) and `~channel` (move the radio), from the bridge `~addr`
-(its own radio address and channel). The format is in [doc/Protocol.md](../../doc/Protocol.md#transports) (Transports, "Sat"),
+few control lines: from the host `~key` (link keys), `~channel` (move the radio) and `~spectrum` (measure how
+busy each channel is, for Monaco Deck's Channels window), from the bridge `~addr` (its own radio address and
+channel) and the answers. The format is in [doc/Protocol.md](../../doc/Protocol.md#transports) (Transports, "Sat"),
 and in `serializeSatLine()` in [BBRMPacket.h](../../src/MCS/BBRMPacket.h). The host resends its keys every
 5 seconds, so a bridge that restarted gets them back.
 

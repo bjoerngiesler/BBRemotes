@@ -99,6 +99,18 @@ struct LinkStatus {
     uint8_t streamParts = 0;         // packets per frame
     float framesPerSec = 0, completePercent = 0, packetsPerSec = 0;
     unsigned long frameAgeMs = 0;    // since the last frame (0: none yet)
+
+    // Radio channels (the Channels window): what the link's radio can do, kept up by the link thread
+    bool canMeasure = false;         // the protocol measures how busy each channel is (Protocol::measureSpectrum())
+    std::string noMeasureReason;     // if it can't: why, for the UI
+    bool canChangeChannel = false;
+    uint8_t channel = 0;             // the radio's channel now (0: none / unknown)
+    std::vector<uint8_t> availableChannels;
+    bool measuring = false;          // a measurement or channel change is running
+    bool haveSpectrum = false;       // the last measurement (requestSpectrum())
+    bb::rmt::SpectrumMeasurement spectrum;
+    unsigned spectrumVersion = 0;    // bumped with every measurement, failed ones too
+    unsigned channelChanges = 0;     // bumped when a channel change (requestChannel()) is committed
 };
 
 class Link {
@@ -138,6 +150,11 @@ public:
     //! A hold action: call every frame while its button is held. The link thread starts it and renews it every
     //! 100 ms, and stops it once the calls stop.
     void holdAction(uint8_t group, uint8_t index);
+    //! Measure how busy each channel is (status().spectrum). The link is interrupted for about a second.
+    void requestSpectrum();
+    //! Move the link to `channel`, with the paired droids (Protocol::changeChannel(): if one doesn't arrive,
+    //! everyone stays on the old channel). The channel is stored with the pairing.
+    void requestChannel(uint8_t channel);
 
     static const int NUM_AXES = bb::rmt::NUM_DEFAULT_AXES;
     //! The axis values this input produces, as the droid sees them (UNIT_UNITY, 0..1): [0..18] the primary
@@ -176,7 +193,7 @@ private:
     ControlInput input_;
     unsigned long inputMs_ = 0;
     enum CommandType { DISCOVER, PAIR, SET_KEY, UNPAIR_ALL, GET_INPUTS, SET_MIX, GET_PARAMS, SET_PARAM, SET_STRING_PARAM, SAVE_PARAMS, GET_MODEL, RESET_ESTOP,
-                       GET_ACTIONS, DO_ACTION };
+                       GET_ACTIONS, DO_ACTION, MEASURE, SET_CHANNEL };
     struct Command {
         CommandType type;
         DiscoveredNode node;
@@ -214,6 +231,8 @@ private:
     TelemetryPlayback channelPlayback_, basePlayback_;
     void onTelemetryFrame(const bb::rmt::TelemetryFrame& f);
     void stepTelemetryStream();
+    void refreshChannelStatus();     // link thread: canMeasure, channel, ... from the protocol
+    unsigned long channelStatusMs_ = 0;   // when it last ran (link thread)
 
     // owned by the link thread. proto_: the protocol in use; protocol_: the same if it is a Monaco one (droid
     // configuration, telemetry, model), nullptr for a commercial droid

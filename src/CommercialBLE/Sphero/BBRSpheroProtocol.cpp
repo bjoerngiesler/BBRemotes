@@ -40,8 +40,10 @@ static const std::vector<std::string> inputNamesR2_ = {INPUT_NAME_SPEED, INPUT_N
                                                          SpheroProtocol::INPUT_NAME_STANCE,
                                                          SpheroProtocol::INPUT_NAME_LIGHT_COLOR, SpheroProtocol::INPUT_NAME_LIGHT_LOGIC,
                                                          SpheroProtocol::INPUT_NAME_LIGHT_HOLO};
+// DomeAngle last: stored mixes refer to inputs by position, so setups from before it keep their light buttons
 static const std::vector<std::string> inputNamesBall_ = {INPUT_NAME_SPEED, INPUT_NAME_TURN_ANGLE, INPUT_NAME_TURN_RATE,
-                                                         SpheroProtocol::INPUT_NAME_LIGHT_COLOR, SpheroProtocol::INPUT_NAME_LIGHT_BACK};
+                                                         SpheroProtocol::INPUT_NAME_LIGHT_COLOR, SpheroProtocol::INPUT_NAME_LIGHT_BACK,
+                                                         INPUT_NAME_DOME_ANGLE};
 
 SpheroProtocol::SpheroProtocol() {
     seqnum_ = 0;

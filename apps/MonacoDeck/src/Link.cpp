@@ -83,6 +83,35 @@ void Link::requestSetStringParameter(uint8_t group, uint8_t index, const std::st
 void Link::requestSaveParameters() { Command c; c.type = SAVE_PARAMS; push(c); }
 void Link::requestModelInfo() { Command c; c.type = GET_MODEL; push(c); }
 void Link::requestActions() { Command c; c.type = GET_ACTIONS; push(c); }
+void Link::requestSpectrum() { Command c; c.type = MEASURE; push(c); }
+void Link::requestChannel(uint8_t channel) { Command c; c.type = SET_CHANNEL; c.a = channel; push(c); }
+
+// What the radio can do with channels, and if it can't measure, why (for the Channels window)
+void Link::refreshChannelStatus() {
+    bool canMeasure = proto_->supportsSpectrumMeasurement(), canChange = proto_->supportsChannelChange();
+    uint8_t channel = proto_->currentChannel();
+    std::vector<uint8_t> available = canChange ? proto_->availableChannels() : std::vector<uint8_t>();
+    std::string why;
+    if(!canMeasure) {
+        if(protocol_ == nullptr || options_.ble) why = "Bluetooth LE hops between channels by itself: there is no channel to pick.";
+        else if(!options_.satDevice.empty()) {
+            ProtocolType radio = static_cast<MSatProtocol*>(protocol_)->bridgeRadio();
+            if(radio == INVALID_PROTOCOL) why = "The bridge hasn't reported in yet.";
+            else if(radio == MONACO_BLE) why = "The bridge's radio is Bluetooth LE, which hops between channels by itself.";
+            else if(radio == MONACO_UDP) why = "The bridge's radio is Wi-Fi (UDP): its network sets the channel.";
+            else if(radio == MONACO_ESPNOW && !canChange) why = "The bridge's ESP-NOW channel follows its Wi-Fi network.";
+            else if(radio == MONACO_XBEE && !canChange) why = "The bridge's XBee isn't in API mode: it can't measure.";
+            else why = "The bridge's firmware can't measure yet. Update it (SatBridge or Monaco Remotes 1.1.1 or later).";
+        } else why = "Over Wi-Fi (UDP) the computer's network sets the channel, and the Deck can't measure it. "
+                     "A satellite transceiver can.";
+    }
+    std::lock_guard<std::mutex> l(mutex_);
+    status_.canMeasure = canMeasure;
+    status_.noMeasureReason = why;
+    status_.canChangeChannel = canChange;
+    status_.channel = channel;
+    status_.availableChannels = available;
+}
 void Link::requestAction(uint8_t group, uint8_t index, ActionValue value) {
     Command c; c.type = DO_ACTION; c.a = group; c.b = index; c.value = value; push(c);
 }
@@ -420,6 +449,11 @@ bool Link::setupCommercial() {
                     if(in != INPUT_INVALID && !p->mixManager(n.addr).mixForInput(in).isValid())
                         p->mixManager(n.addr).setMix(in, AxisMix(b.second, INTERP_LIN_POSITIVE));
                 }
+                // and BB-8 / BB-9E setups from before looking around: the right stick, as R2's dome
+                SpheroProtocol* sp = static_cast<SpheroProtocol*>(p);
+                InputID look = p->inputWithName(n.addr, INPUT_NAME_DOME_ANGLE);
+                if(SpheroProtocol::isBall(sp->model(n.addr)) && look != INPUT_INVALID && !p->mixManager(n.addr).mixForInput(look).isValid())
+                    p->mixManager(n.addr).setMix(look, AxisMix(AxisID(NUM_AXES + AXIS_JOY_H), INTERP_LIN_CENTERED));
             }
         }
         refreshPairedStatus();
@@ -453,8 +487,9 @@ void Link::setCommercialMixes(const NodeAddr& addr) {
     set(INPUT_NAME_SPEED, AXIS_JOY_V, INTERP_LIN_CENTERED);
     // Droid Depot turns the other way round from the stick, Sphero doesn't (tested, as on Monaco Remotes)
     set(INPUT_NAME_TURN_RATE, AXIS_JOY_H, options_.commercial == DROIDDEPOT_BLE ? INTERP_LIN_CENTERED_INV : INTERP_LIN_CENTERED);
-    // Sphero's dome only takes positions: the right stick sets the angle (and it springs back to the front).
-    // Inputs a droid doesn't have (BB-8, BB-9E: dome, emotes) are skipped.
+    // Sphero's dome only takes positions: the right stick sets the angle (and it springs back to the front). On BB-8
+    // and BB-9E it looks around: standing, the droid turns up to 90 degrees, and back. Inputs a droid doesn't have
+    // (BB-8, BB-9E: emotes) are skipped.
     if(options_.commercial == SPHERO_BLE) set(INPUT_NAME_DOME_ANGLE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
     else set(INPUT_NAME_DOME_RATE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
     const char* fourth = options_.commercial == DROIDDEPOT_BLE ? "Accessory" : INPUT_NAME_EMOTE_3;
@@ -679,6 +714,35 @@ void Link::run() {
                     status_.busy = false;
                     status_.message = msg;
                 }
+            } else if(cmd.type == MEASURE) {
+                { std::lock_guard<std::mutex> l(mutex_); status_.busy = status_.measuring = true; status_.busyText = "Measuring the channels..."; }
+                SpectrumMeasurement m;
+                bool ok = proto_->supportsSpectrumMeasurement() && proto_->measureSpectrum(m);
+                std::lock_guard<std::mutex> l(mutex_);
+                status_.busy = status_.measuring = false;
+                if(ok) { status_.spectrum = m; status_.haveSpectrum = true; }
+                else status_.message = "Measuring the channels failed";
+                status_.spectrumVersion++;
+            } else if(cmd.type == SET_CHANNEL) {
+                uint8_t from = proto_->currentChannel();
+                size_t droids = proto_->pairedNodes().size();
+                {
+                    std::lock_guard<std::mutex> l(mutex_);
+                    status_.busy = status_.measuring = true;
+                    status_.busyText = "Moving " + std::string(droids ? "the droid " : "") + "to channel " + std::to_string(cmd.a) + "...";
+                }
+                bool ok = proto_->supportsChannelChange() && proto_->changeChannel(cmd.a);
+                uint8_t now = proto_->currentChannel();
+                std::lock_guard<std::mutex> l(mutex_);
+                status_.busy = status_.measuring = false;
+                if(ok) {
+                    status_.message = "On channel " + std::to_string(now) + (droids ? " with " + status_.pairedName : "");
+                    status_.channelChanges++;
+                } else {
+                    status_.message = "Channel " + std::to_string(cmd.a) + " failed" +
+                                      (droids ? std::string(" (the droid didn't follow)") : std::string()) +
+                                      " -- still on " + std::to_string(now ? now : from);
+                }
             } else if(cmd.type == UNPAIR_ALL) {
                 std::vector<NodeDescription> nodes = proto_->pairedNodes();
                 for(auto& n: nodes) proto_->unpairFrom(n);
@@ -701,9 +765,12 @@ void Link::run() {
                 modelRequested_ = false;
             }
             refreshPairedStatus();
+            refreshChannelStatus();
             std::lock_guard<std::mutex> l(mutex_);
             running_ = false;
         }
+        // the bridge may report in or change its channel at any time
+        if(millis() - channelStatusMs_ > 250) { refreshChannelStatus(); channelStatusMs_ = millis(); }
 
         // Current input, or neutral values if the UI stopped delivering it.
         ControlInput in;

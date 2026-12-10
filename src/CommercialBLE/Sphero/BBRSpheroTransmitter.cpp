@@ -143,6 +143,8 @@ bool SpheroTransmitter::transmit() {
 
 // A ball droid only rolls at a speed towards a heading (clockwise degrees from where it was when it woke up). It
 // turns on the spot at speed 0. Turn Angle sets the heading ([-1, 1] is +-180 degrees); Turn Rate turns it.
+// Dome Angle looks around while standing: the heading sent is off by up to MAX_LOOK_ANGLE, the droid's own heading
+// stays, so it turns back when the input returns to 0 -- or starts rolling, where looking does nothing.
 void SpheroTransmitter::ballSpeedHeading(const MixManager& mgr, float& speed, uint16_t& heading) {
     unsigned long now = millis();
     float dt = lastMs_ == 0 ? 0 : (now - lastMs_) / 1000.0f;
@@ -158,7 +160,13 @@ void SpheroTransmitter::ballSpeedHeading(const MixManager& mgr, float& speed, ui
     }
     heading_ = fmodf(heading_, 360.0f);
     if(heading_ < 0) heading_ += 360.0f;
-    heading = uint16_t(heading_) % 360;
+    float h = heading_;
+    InputID look = protocol_->inputWithName(protocol_->pairedNodes()[0].addr, INPUT_NAME_DOME_ANGLE);
+    if(look != INPUT_INVALID && fabsf(speed) < LOOK_MAX_SPEED) {
+        h += constrain(computeMix(mgr.mixForInput(look)), -1.0f, 1.0f) * MAX_LOOK_ANGLE;
+        if(h < 0) h += 360.0f;
+    }
+    heading = uint16_t(h) % 360;
 }
 
 static const SpheroProtocol::CommandV1 CMD_V1_ROLL = {0x02, 0x30};   // 4 bytes: speed, heading (16 bit, big endian), state (1 = go)

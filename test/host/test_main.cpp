@@ -250,6 +250,40 @@ static void testSatLine() {
     CHECK(valid == 2);
 }
 
+// A SatBridge's "~spectrum" answer: both units, the longest (XBee, 16 channels), and what must be refused
+static void testSpectrumLine() {
+    SpectrumMeasurement m, back;
+    m.unit = SpectrumMeasurement::UNIT_PERCENT;
+    m.currentChannel = 6;
+    for(uint8_t ch = 1; ch <= 13; ch++) m.channels.push_back({ch, uint16_t(2407 + 5 * ch), ch == 6 ? 100.0f : ch * 1.25f});
+    std::string line = serializeSpectrumLine(m);
+    CHECK(line.compare(0, 16, "~spectrum pct 6 ") == 0);
+    CHECK(parseSpectrumLine(line, back));
+    CHECK(back.unit == SpectrumMeasurement::UNIT_PERCENT && back.currentChannel == 6 && back.channels.size() == 13);
+    CHECK(back.channels[0].channel == 1 && back.channels[0].centerMHz == 2412);
+    CHECK(fabsf(back.channels[1].value - 2.5f) < 0.01f && fabsf(back.channels[5].value - 100.0f) < 0.01f);
+
+    SpectrumMeasurement x;
+    x.unit = SpectrumMeasurement::UNIT_DBM;
+    x.currentChannel = 12;
+    for(uint8_t ch = 11; ch <= 26; ch++) x.channels.push_back({ch, uint16_t(2405 + 5 * (ch - 11)), -float(100 - ch) - 0.04f});
+    line = serializeSpectrumLine(x);
+    CHECK(line.size() < 300);               // MSatProtocol keeps up to 320 characters of a text line
+    CHECK(parseSpectrumLine(line, back));
+    CHECK(back.unit == SpectrumMeasurement::UNIT_DBM && back.currentChannel == 12 && back.channels.size() == 16);
+    CHECK(back.channels[15].channel == 26 && back.channels[15].centerMHz == 2480);
+    CHECK(fabsf(back.channels[0].value - -89.0f) < 0.01f);   // -89.04 in tenths: -89.0
+
+    back = m;
+    CHECK(!parseSpectrumLine("~spectrum failed", back));
+    CHECK(back.channels.size() == 13);      // left alone on failure
+    CHECK(!parseSpectrumLine("~spectrum pct 6", back));            // no channels
+    CHECK(!parseSpectrumLine("~spectrum pct 6 1:2412", back));     // no value
+    CHECK(!parseSpectrumLine("~spectrum pct 6 1:2412:5x", back));  // garbage
+    CHECK(!parseSpectrumLine("~spectrum foo 6 1:2412:5", back));   // unknown unit
+    CHECK(parseSpectrumLine("~spectrum dbm 0 11:2405:-950", back) && back.channels[0].value < -94.9f);
+}
+
 // ---------------------------------------------------------------------------------------------------------
 static void testMixes() {
     AxisMix lin(AXIS_JOY_V);                                // INTERP_LIN_CENTERED
@@ -1474,6 +1508,7 @@ int main(int argc, char** argv) {
     testWireFormat();
     if(printGolden) return 0;
     testSatLine();
+    testSpectrumLine();
     testMixes();
     testRefuseWithoutFailsafe();
     testFailsafeAndArming();

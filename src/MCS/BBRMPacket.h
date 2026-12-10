@@ -626,6 +626,18 @@ std::string serializeSatLine(const NodeAddr& addr, const MPacket& packet);
 //! Parses one complete line (with brackets). Checks length, hex digits and the packet CRC.
 bool deserializeSatLine(const std::string& line, NodeAddr& addr, MPacket& packet);
 
+/**
+ * A SatBridge's spectrum measurement, the answer to "~spectrum" (see Protocol::measureSpectrum()):
+ *
+ *     ~spectrum <dbm|pct> <current channel> <channel>:<center MHz>:<value in tenths> ...
+ *
+ * e.g. "~spectrum pct 6 1:2412:0 2:2417:35 ... 13:2472:1000" -- tenths, so neither end depends on how floats
+ * are printed. "~spectrum failed" if the radio can't measure. Without the line end; at most about 230 characters.
+ */
+std::string serializeSpectrumLine(const SpectrumMeasurement& m);
+//! Parses such a line (without its line end). False for "~spectrum failed" and for anything malformed.
+bool parseSpectrumLine(const std::string& line, SpectrumMeasurement& m);
+
 //! Collects Sat lines from a byte stream. '[' always starts a new line (it can't occur inside one), bytes
 //! outside a line are ignored, and a line never grows beyond SAT_LINE_LENGTH -- so it resyncs after garbage.
 class SatLineReader {

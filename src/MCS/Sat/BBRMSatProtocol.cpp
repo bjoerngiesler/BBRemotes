@@ -45,16 +45,31 @@ bool MSatProtocol::receiveOne(NodeAddr& addr, MPacket& packet) {
                     if(ch > 0 && ch < 256) bridgeChannel_ = uint8_t(ch);
                     channelReply_ = ok ? 1 : -1;
                 }
+                if(text_.compare(0, 10, "~spectrum ") == 0) {
+                    // the answer to measureSpectrum(): the measurement, or "~spectrum failed"
+                    spectrumReply_ = parseSpectrumLine(text_, spectrum_) ? 1 : -1;
+                }
                 if(text_.compare(0, 6, "~addr ") == 0) {
-                    // "~addr <address> <type> [<channel>]"
+                    // "~addr <address> <type> [<channel>] [spectrum]"
                     NodeAddr a;
                     std::string rest = text_.substr(6);
                     size_t sp = rest.find(' ');
                     if(sp != std::string::npos) {
                         bridgeRadio_ = ProtocolType(rest[sp + 1]);
-                        size_t sp2 = rest.find(' ', sp + 1);
-                        int ch = sp2 != std::string::npos ? atoi(rest.c_str() + sp2 + 1) : 0;
-                        bridgeChannel_ = (ch > 0 && ch < 256) ? uint8_t(ch) : 0;
+                        bridgeChannel_ = 0;
+                        bridgeSpectrum_ = false;
+                        // the words after the type: a number is the channel, "spectrum" says it can measure
+                        size_t pos = rest.find(' ', sp + 1);
+                        while(pos != std::string::npos) {
+                            size_t end = rest.find(' ', pos + 1);
+                            std::string word = rest.substr(pos + 1, end == std::string::npos ? std::string::npos : end - pos - 1);
+                            if(word == "spectrum") bridgeSpectrum_ = true;
+                            else if(!word.empty() && word[0] >= '0' && word[0] <= '9') {
+                                int ch = atoi(word.c_str());
+                                if(ch > 0 && ch < 256) bridgeChannel_ = uint8_t(ch);
+                            }
+                            pos = end;
+                        }
                         if(bridgeChannel_ != 0 && storedChannel_ != 0 && storedChannel_ != bridgeChannel_) restoreChannel_ = true;
                         rest = rest.substr(0, sp);
                     }
@@ -65,7 +80,7 @@ bool MSatProtocol::receiveOne(NodeAddr& addr, MPacket& packet) {
                     }
                 }
                 text_.clear();
-            } else if(text_.size() < 64) text_ += c;
+            } else if(text_.size() < 320) text_ += c;   // a "~spectrum" answer is up to about 230 characters
         }
         if(complete) {
             if(deserializeSatLine(reader_.line(), addr, packet)) {
@@ -148,6 +163,26 @@ bool MSatProtocol::setChannel(uint8_t channel) {
     }
     if(channelReply_ == 0) bb::rmt::printf("Sat: the bridge didn't answer the channel change to %d\n", channel);
     return channelReply_ == 1 && bridgeChannel_ == channel;
+}
+
+bool MSatProtocol::measureSpectrum(SpectrumMeasurement& result) {
+    if(ser_ == nullptr || !bridgeSpectrum_) return false;
+    static const char cmd[] = "~spectrum\n";
+    spectrumReply_ = 0;
+    ser_->write((const uint8_t*)cmd, sizeof cmd - 1);
+    // ESP-NOW takes about 1.3 s, an XBee about 1 s (its own timeout is 3 s); packets meanwhile are handled
+    NodeAddr a;
+    MPacket p;
+    unsigned long start = millis();
+    while(spectrumReply_ == 0 && millis() - start < 5000) {
+        if(receiveOne(a, p)) incomingPacket(a, p);
+        else delay(5);
+    }
+    if(spectrumReply_ == 0) bb::rmt::printf("Sat: the bridge didn't answer the spectrum measurement\n");
+    if(spectrumReply_ != 1) return false;
+    result = spectrum_;
+    if(bridgeChannel_ != 0 && result.currentChannel != 0) bridgeChannel_ = result.currentChannel;   // (0: it can't change)
+    return true;
 }
 
 bool MSatProtocol::discoverNodes(float timeout) {

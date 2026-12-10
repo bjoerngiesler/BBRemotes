@@ -19,7 +19,9 @@ namespace rmt {
  *   R2 class (R2-D2, R2-Q5): speed, turn (absolute heading or raw motors), dome angle, animations, stance (two or
  *   three legs; R2-Q5 also lowers the third leg by itself before driving).
  *   Ball class (BB-8, BB-9E): speed and turn (absolute heading, or a turn rate integrated into one): a ball droid
- *   only rolls towards a heading. It turns on the spot at speed 0.
+ *   only rolls towards a heading. It turns on the spot at speed 0. Its head has no motor (magnets hold it on the
+ *   drive unit inside), so Dome Angle "looks around": standing still, the droid turns by up to +-90 degrees off its
+ *   heading, head and all, and back when the input returns to 0; while rolling it does nothing.
  * - The protocol on the wire: Sphero's newer API v2 (R2-D2, R2-Q5, BB-9E), or the original API v1 (BB-8, as on
  *   the Sphero ball).
  *
@@ -30,7 +32,8 @@ namespace rmt {
  * | "GB-xxxx" | BB-9E  | Ball  | v2  |
  * | "BB-xxxx" | BB-8   | Ball  | v1  |
  *
- * The input IDs are the same in both classes where both have the input.
+ * The input IDs are the same in both classes where both have the input, except Dome Angle (ball class: the last
+ * one; look it up by name).
  */
 class SpheroProtocol: public BLEProtocol {
 public:
