@@ -136,11 +136,11 @@ axes Btn1 ... BtnConf of the primary packet and the same plus 19 (`SECONDARY_ADD
   <img src="doc/images/simulator.png" alt="Monaco Simulator: a simulated D-O on the obstacle course" width="90%">
 </p>
 
-A simulated twin of your real droid: a Monaco receiver with the droid's inputs, mixes, parameters and telemetry. Behind it run a 1 ms physics simulation and a replica of the droid's firmware control loop. Drive it from the remotes or the Deck, try mixes and controller gains without risking hardware, or run the obstacle course: slalom, ramps and a seesaw. Droids currently supported by the simulator are D-O and BB-8, and more are coming.
+A simulated twin of your real droid: a Monaco receiver with the droid's inputs, mixes, parameters and telemetry. Behind it run a 1 ms physics simulation and a replica of the droid's firmware control loop. Drive it from the remotes or the Deck, try mixes and controller gains without risking hardware, or run the obstacle course: slalom, ramps and a seesaw. Droids currently supported by the simulator are D-O, BB-8 and BoxDroid, and more are coming.
 
 It is also the first building block of **sim2real**: driving the simulation and the real droid with the same
 inputs, so that the simulation can be fitted to the droid and controllers tuned in simulation.
-See [`apps/Simulator`](apps/Simulator).
+The Simulator lives in BBDroids, next to the droids it simulates: [BBDroids `Simulator`](https://github.com/bjoerngiesler/BBDroids/tree/main/Simulator) (it builds against this repository; packages there under Actions).
 
 ## Features
 
@@ -254,7 +254,6 @@ afford more.
 | [`host`](host) | Arduino compatibility layer for macOS, Linux and Windows, and the BLE backends for macOS and Linux |
 | [`apps/MonacoRemotes`](apps/MonacoRemotes) | Firmware of the Monaco remotes |
 | [`apps/MonacoDeck`](apps/MonacoDeck) | Monaco Deck, the handheld and PC transmitter |
-| [`apps/Simulator`](apps/Simulator) | Simulated droids (D-O, BB-8) as plugins, and a batch runner for tuning |
 | [`apps/MonacoHostTools`](apps/MonacoHostTools) | Command-line receiver, transmitter and simulation bridge for PCs |
 | [`apps/SatBridge`](apps/SatBridge), [`apps/SimBridge`](apps/SimBridge) | ESP32 firmware: radio bridge for PCs, receiver for the browser simulations |
 | [`apps/models`](apps/models) | Droid models (URDF) |

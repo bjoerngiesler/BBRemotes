@@ -24,12 +24,11 @@ cross-compiler works too: `make CXX=x86_64-w64-mingw32-g++`.
 | Host tests | `make -C test/host check` | a C++17 compiler |
 | Host tools (`monaco_rx`, `monaco_tx`, `monaco_simbridge`) | `make -C apps/MonacoHostTools` | a C++17 compiler |
 | Monaco Deck | `make -C apps/MonacoDeck` | SDL3 (`brew install sdl3`, or your distribution's SDL3 development package); libsystemd on Linux for BLE |
-| Simulator | `make -C apps/Simulator` | SDL3 |
 | Monaco Remotes firmware | `pio run -d apps/MonacoRemotes` | PlatformIO; the libraries go to `~/.platformio/libdeps/MonacoRemotes` |
 | SatBridge firmware | `pio run -d apps/SatBridge` | PlatformIO |
 
-Details per app: [Monaco Deck](apps/MonacoDeck/README.md), [Simulator](apps/Simulator/README.md),
-[host tools](apps/MonacoHostTools/README.md). The remotes compile in a default password from
+Details per app: [Monaco Deck](apps/MonacoDeck/README.md), [host tools](apps/MonacoHostTools/README.md). The
+Simulator is in BBDroids ([`Simulator`](https://github.com/bjoerngiesler/BBDroids/tree/main/Simulator)) and builds against a BBRemotes checkout next to it. The remotes compile in a default password from
 `apps/MonacoRemotes/bbr_password.txt` if it exists (git ignores it; see [`scripts/bbr_pairing_key.py`](scripts/bbr_pairing_key.py)).
 
 To try things without a droid: `monaco_rx` is a receiver that behaves like a small droid; pair Monaco Deck with it
@@ -44,7 +43,6 @@ checks locally before you open one:
 make -C test/host check                       # library core: wire format (golden bytes), mixes, failsafe, pairing, storage, ...
 make -C apps/MonacoHostTools check        # receiver and transmitter over UDP loopback
 make -C apps/MonacoDeck check                 # Monaco Deck (headless) pairs with, configures and drives monaco_rx
-make -C apps/Simulator check                  # simulator cores against the reference simulations; Deck drives the simulator
 ```
 
 The host tests run with AddressSanitizer and UBSan, on Linux/GCC x86_64 and macOS/Clang arm64 in CI. They use an
@@ -212,9 +210,10 @@ A droid shows up in three places, and you can do any of them on its own:
   [doc/Droid Models and Telemetry.md](doc/Droid%20Models%20and%20Telemetry.md). Preview it with
   `MonacoDeck --model apps/models/<name>/model.urdf`. **Simple shapes only:** the droids are other people's
   designs, so no CAD geometry goes into the repository (detailed models belong in your app's model folder).
-- **A simulated droid:** a plugin in `apps/Simulator/plugins/<name>` against the C interface in
-  [apps/Simulator/include/BBSimPlugin.h](apps/Simulator/include/BBSimPlugin.h); start from the D-O or BB-8
-  plugin. Add a check with scripted inputs and expected output to `make check`.
+- **A simulated droid:** a plugin in BBDroids' [Simulator](https://github.com/bjoerngiesler/BBDroids/tree/main/Simulator) (`plugins/<name>`, against the C interface
+  in `include/BBSimPlugin.h`); start from the D-O, BB-8 or BoxDroid plugin. Add a check with scripted inputs and
+  expected output to its `make check`. A change here that touches Monaco Deck's 3D view, the host layer or the
+  models: build and check the Simulator there too.
 
 ## Changes that need extra care
 
