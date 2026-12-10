@@ -1,5 +1,6 @@
 #!/bin/bash
-# setup_mac_runner.sh -- makes this Mac the macOS build machine for BBRemotes' CI (a GitHub self-hosted runner).
+# setup_mac_runner.sh -- makes this Mac the macOS build machine for BBRemotes' CI (a GitHub self-hosted runner), or
+# for another repository's: BBDroids' Simulator workflow uses one the same way (label "bbdroids-mac").
 #
 # The macOS job of .github/workflows/build.yml runs on a runner with the label "bbremotes-mac" for pushes to main,
 # version tags and manual runs; pull requests keep using GitHub's hosted macos-latest, so code from a fork never
@@ -8,17 +9,22 @@
 #
 #   scripts/setup_mac_runner.sh            install, register and start the runner
 #   scripts/setup_mac_runner.sh remove     stop it and unregister it from GitHub
+#   scripts/setup_mac_runner.sh BBDroids   the same for bjoerngiesler/BBDroids (its own runner, folder and label;
+#                                          "BBDroids remove" removes it). Both can run on the same Mac
 #
 # Needs Homebrew. Registering needs the repository's owner (or an admin): with gh logged in as one, the
 # registration token is fetched by itself; otherwise paste the token from GitHub: Settings > Actions > Runners >
 # New self-hosted runner (the --token value on that page; it is valid for an hour).
 set -euo pipefail
 
-REPO="bjoerngiesler/BBRemotes"
+NAME="BBRemotes"
+if [ -n "${1:-}" ] && [ "$1" != "remove" ]; then NAME="$1"; shift; fi
+REPO="bjoerngiesler/$NAME"
+LOWER=$(echo "$NAME" | tr '[:upper:]' '[:lower:]')
 VERSION="2.338.2"
 SHA256="25a065af409ffa317ab4d5a3b614dd15fc9c40f2172bc1b35a1b1258e919a388"   # actions-runner-osx-arm64, from the release page
-DIR="$HOME/actions-runner-bbremotes"
-LABEL="bbremotes-mac"
+DIR="$HOME/actions-runner-$LOWER"
+LABEL="$LOWER-mac"
 
 token() {   # $1: registration-token or remove-token
     local t=""
@@ -58,7 +64,7 @@ fi
 
 echo "== Registering with $REPO (label $LABEL)"
 ./config.sh --unattended --replace --url "https://github.com/$REPO" --token "$(token registration-token)" \
-            --name "$(scutil --get LocalHostName)-bbremotes" --labels "$LABEL"
+            --name "$(scutil --get LocalHostName)-$LOWER" --labels "$LABEL"
 
 echo "== Starting it as a launchd agent (also after a restart, once you are logged in)"
 ./svc.sh install
