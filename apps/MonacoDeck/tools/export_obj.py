@@ -4,7 +4,7 @@ an OBJ file with a .mtl next to it, for the transmitter's model picker. Each par
 simulation's colour; D-O's tyres (cylinders the simulation generates) are added.
 
   python3 tools/export_obj.py <model.js> <out.obj>
-  e.g. python3 tools/export_obj.py ../../../Code/Arduino/DODroid/sim/do-model.js ~/do.obj
+  e.g. python3 tools/export_obj.py ../../../BBDroids/DODroid/sim/do-model.js ~/do.obj
 """
 import base64, json, math, os, re, struct, sys
 

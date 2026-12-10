@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Writes the mock BB-8 model: model.urdf and its STLs, as in the BB-8 browser simulation (BBDroids
-Arduino/BB8Droid/sim): a ball with orange rings and a hemispherical dome with an orange band and the eye. The
+BB8Droid/sim): a ball with orange rings and a hemispherical dome with an orange band and the eye. The
 colours are regions of the surfaces (the renderer's depth sort can't draw decals on top of a surface).
 
     python3 make_model.py        (in this folder)
