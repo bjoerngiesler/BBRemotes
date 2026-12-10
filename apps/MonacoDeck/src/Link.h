@@ -111,6 +111,13 @@ struct LinkStatus {
     bb::rmt::SpectrumMeasurement spectrum;
     unsigned spectrumVersion = 0;    // bumped with every measurement, failed ones too
     unsigned channelChanges = 0;     // bumped when a channel change (requestChannel()) is committed
+
+    // The droid's battery, for the main screen: Monaco droids from their base telemetry, Sphero droids from their
+    // own answers (asked every 30 s). Droid Depot droids don't tell.
+    enum BatteryLevel { BATTERY_NONE, BATTERY_OK, BATTERY_LOW, BATTERY_CRITICAL, BATTERY_CHARGING };
+    BatteryLevel batteryLevel = BATTERY_NONE;   // NONE: nothing known (no reading, or a droid that doesn't say)
+    float batteryVolts = 0;          // 0: unknown
+    std::string batteryText;         // in words, e.g. Sphero BB-8's limits and charge count
 };
 
 class Link {
@@ -232,6 +239,7 @@ private:
     void onTelemetryFrame(const bb::rmt::TelemetryFrame& f);
     void stepTelemetryStream();
     void refreshChannelStatus();     // link thread: canMeasure, channel, ... from the protocol
+    void updateBattery();            // link thread: status_.battery* from telemetry or the Sphero droid
     unsigned long channelStatusMs_ = 0;   // when it last ran (link thread)
 
     // owned by the link thread. proto_: the protocol in use; protocol_: the same if it is a Monaco one (droid

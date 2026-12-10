@@ -51,10 +51,31 @@ SpheroProtocol::SpheroProtocol() {
     controlChar_ = -1;
     connectedModel_ = MODEL_R2D2;
     answerChar_ = -1;
+    resetBattery();
+}
+
+void SpheroProtocol::resetBattery() {
     batteryState_ = BATTERY_UNKNOWN;
     batteryVoltage_ = 0;
     asleep_ = false;
-    powerQuerySeq_ = -1;
+    powerQuerySeq_ = tripQuerySeq_ = -1;
+    chargeCount_ = -1;
+    secondsSinceCharge_ = -1;
+    lowLimit_ = criticalLimit_ = 0;
+    batteryAskedMs_ = 0;
+}
+
+std::string SpheroProtocol::batteryDescription() {
+    char b[160];
+    std::string s = batteryStateName(batteryState_);
+    if(batteryVoltage_ > 0) { snprintf(b, sizeof b, ", %.2f V", batteryVoltage_); s += b; }
+    if(lowLimit_ > 0 && criticalLimit_ > 0) {
+        snprintf(b, sizeof b, " (its limits: low %.2f V, critical %.2f V)", lowLimit_, criticalLimit_);
+        s += b;
+    }
+    if(chargeCount_ >= 0) { snprintf(b, sizeof b, ", %d charges", chargeCount_); s += b; }
+    if(secondsSinceCharge_ >= 0) { snprintf(b, sizeof b, ", last %.1f h ago", secondsSinceCharge_ / 3600.0f); s += b; }
+    return s;
 }
 
 const char* SpheroProtocol::batteryStateName(BatteryState s) {
@@ -134,6 +155,7 @@ static const SpheroProtocol::Command CMD_WAKEUP = {0x0a, 0x13, 0x0d}; // no args
 static const SpheroProtocol::Command CMD_SLEEP  = {0x0a, 0x13, 0x01}; // no args
 
 static const SpheroProtocol::CommandV1 CMD_V1_POWER_STATE = {0x00, 0x20};   // answer: version, state (1 charging, 2 OK, 3 low, 4 critical), voltage (1/100 V, 16 bit), ...
+static const SpheroProtocol::CommandV1 CMD_V1_TRIP_POINTS = {0x00, 0x23};   // answer: low, critical (1/100 V, 16 bit each)
 static const SpheroProtocol::CommandV1 CMD_V1_POWER_NOTIFY = {0x00, 0x21};   // 1 byte: 1 = tell power state changes
 static const SpheroProtocol::Command CMD_V2_VOLTAGE_STATE = {0x0a, 0x13, 0x17};   // answer: 1 OK, 2 low, 3 critical
 static const SpheroProtocol::Command CMD_V2_VOLTAGE = {0x0a, 0x13, 0x03};         // answer: 1/100 V, 16 bit
@@ -180,10 +202,7 @@ bool SpheroProtocol::pairWith(const NodeDescription& descr) {
 bool SpheroProtocol::connect(const NodeAddr& addr) {
     initialChar_ = controlChar_ = answerChar_ = -1;
     rxBuf_.clear();
-    batteryState_ = BATTERY_UNKNOWN;
-    batteryVoltage_ = 0;
-    asleep_ = false;
-    powerQuerySeq_ = -1;
+    resetBattery();
     connectedModel_ = model(addr);
     if(!connectDevice(addr)) return false;
     bool ok = isAPIv1(connectedModel_) ? connectAPIv1() : connectAPIv2(addr);
@@ -191,11 +210,8 @@ bool SpheroProtocol::connect(const NodeAddr& addr) {
 
     if(answerChar_ >= 0 && central_->subscribe(answerChar_)) {
         progress("Reading the battery state...");
-        if(queryBattery()) {
-            Serial.printf(" - Battery: %s", batteryStateName(batteryState_));
-            if(batteryVoltage_ > 0) Serial.printf(", %.2f V", batteryVoltage_);
-            Serial.printf("\n");
-        } else Serial.printf(" - No answer to the battery query\n");
+        if(queryBattery()) Serial.printf(" - Battery: %s\n", batteryDescription().c_str());
+        else Serial.printf(" - No answer to the battery query\n");
     } else Serial.printf(" - Can't receive the droid's answers (battery state unknown)\n");
     return true;
 }
@@ -279,9 +295,9 @@ bool SpheroProtocol::initialWrites() {
     return central_->write(initialChar_, (const uint8_t*)initial, strlen(initial), true);
 }
 
-bool SpheroProtocol::queryBattery(unsigned long timeoutMs) {
-    if(answerChar_ < 0) return false;
-    batteryState_ = BATTERY_UNKNOWN;
+void SpheroProtocol::requestBattery() {
+    if(answerChar_ < 0) return;
+    batteryAskedMs_ = millis() | 1;
     if(isAPIv1(connectedModel_)) {
         powerQuerySeq_ = seqnum_;
         transmitCommandV1(CMD_V1_POWER_STATE, nullptr, 0);
@@ -289,17 +305,35 @@ bool SpheroProtocol::queryBattery(unsigned long timeoutMs) {
         transmitCommand(CMD_V2_VOLTAGE, nullptr, 0);
         transmitCommand(CMD_V2_VOLTAGE_STATE, nullptr, 0);
     }
+}
+
+bool SpheroProtocol::queryBattery(unsigned long timeoutMs) {
+    if(answerChar_ < 0) return false;
+    batteryState_ = BATTERY_UNKNOWN;
+    batteryAskedMs_ = millis() | 1;
+    if(isAPIv1(connectedModel_)) {
+        // both at once: BB-8 with a critical battery may go to sleep right after the first answer
+        powerQuerySeq_ = seqnum_;
+        transmitCommandV1(CMD_V1_POWER_STATE, nullptr, 0);
+        tripQuerySeq_ = seqnum_;
+        transmitCommandV1(CMD_V1_TRIP_POINTS, nullptr, 0);
+    } else {
+        transmitCommand(CMD_V2_VOLTAGE, nullptr, 0);
+        transmitCommand(CMD_V2_VOLTAGE_STATE, nullptr, 0);
+    }
     unsigned long start = millis();
     while(millis() - start < timeoutMs) {
         pollAnswers();
-        if(batteryState_ != BATTERY_UNKNOWN) return true;
+        // BB-8: also wait for the limits (an older firmware may not know the command: then until the timeout)
+        if(batteryState_ != BATTERY_UNKNOWN && (tripQuerySeq_ < 0 || asleep_)) return true;
         delay(10);
     }
-    return false;
+    return batteryState_ != BATTERY_UNKNOWN;
 }
 
 void SpheroProtocol::pollAnswers() {
     if(answerChar_ < 0 || central_ == nullptr) return;
+    if(batteryAskedMs_ != 0 && millis() - batteryAskedMs_ > BATTERY_POLL_MS && !asleep_) requestBattery();
     std::vector<uint8_t> data;
     bool got = false;
     while(central_->receive(answerChar_, data)) {
@@ -341,7 +375,17 @@ void SpheroProtocol::parseAnswersV1() {
                 static const BatteryState STATES[] = {BATTERY_UNKNOWN, BATTERY_CHARGING, BATTERY_OK, BATTERY_LOW, BATTERY_CRITICAL};
                 batteryState_ = d[1] <= 4 ? STATES[d[1]] : BATTERY_UNKNOWN;
                 batteryVoltage_ = (uint16_t(d[2]) << 8 | d[3]) / 100.0f;
+                if(n >= 8) {   // then the number of charges and the seconds since the last one
+                    chargeCount_ = uint16_t(d[4]) << 8 | d[5];
+                    secondsSinceCharge_ = uint16_t(d[6]) << 8 | d[7];
+                }
                 powerQuerySeq_ = -1;
+            } else if(tripQuerySeq_ >= 0 && rxBuf_[i+3] == uint8_t(tripQuerySeq_)) {
+                if(rxBuf_[i+2] == 0x00 && n >= 4) {
+                    lowLimit_ = (uint16_t(d[0]) << 8 | d[1]) / 100.0f;
+                    criticalLimit_ = (uint16_t(d[2]) << 8 | d[3]) / 100.0f;
+                }
+                tripQuerySeq_ = -1;   // answered, also with an error (a firmware without the command)
             }
         }
         i += total;

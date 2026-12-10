@@ -100,6 +100,15 @@ public:
     static const char* batteryStateName(BatteryState s);
     //! Battery voltage as the droid reports it, 0 if unknown
     float batteryVoltage() { return batteryVoltage_; }
+    //! BB-8 (API v1) only, asked with the battery state; -1 / 0 if unknown. How often the battery was charged, the
+    //! time since the last charge, and the droid's own limits: below lowLimit it reports "low", below
+    //! criticalLimit "critical" (and BB-8 goes to sleep).
+    int chargeCount() { return chargeCount_; }
+    long secondsSinceCharge() { return secondsSinceCharge_; }
+    float lowLimit() { return lowLimit_; }
+    float criticalLimit() { return criticalLimit_; }
+    //! All of it in one line, e.g. "critical, 7.70 V (its limits: low 7.00 V, critical 6.50 V), 57 charges, last 1.2 h ago"
+    std::string batteryDescription();
     //! The droid said it is going to sleep (BB-8 does that right away with a critical battery) and hasn't
     //! answered since
     bool droidAsleep() { return asleep_; }
@@ -107,6 +116,10 @@ public:
     void pollAnswers();
     //! Asks the droid for its battery state and waits up to `timeoutMs` for the answer.
     bool queryBattery(unsigned long timeoutMs = 1000);
+    //! Asks again without waiting: the answer comes in through pollAnswers(). pollAnswers() does this by itself
+    //! every BATTERY_POLL_MS while connected, so the voltage stays current while driving.
+    void requestBattery();
+    static const unsigned long BATTERY_POLL_MS = 30000;
 
     //! Input IDs: the order of inputNames_ in BBRSpheroProtocol.cpp
     enum Inputs {
@@ -147,6 +160,12 @@ protected:
     float batteryVoltage_;
     bool asleep_;
     int powerQuerySeq_;               // API v1: the sequence number of the power state query, -1 = none
+    int tripQuerySeq_;                // API v1: the same for the voltage trip points
+    unsigned long batteryAskedMs_;    // when we last asked (queryBattery() or requestBattery())
+    int chargeCount_;
+    long secondsSinceCharge_;
+    float lowLimit_, criticalLimit_;
+    void resetBattery();
 };
 };
 };

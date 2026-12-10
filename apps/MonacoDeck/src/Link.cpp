@@ -83,6 +83,45 @@ void Link::requestSetStringParameter(uint8_t group, uint8_t index, const std::st
 void Link::requestSaveParameters() { Command c; c.type = SAVE_PARAMS; push(c); }
 void Link::requestModelInfo() { Command c; c.type = GET_MODEL; push(c); }
 void Link::requestActions() { Command c; c.type = GET_ACTIONS; push(c); }
+// The battery for the main screen (link thread). Monaco: base telemetry, if it is current; a droid without a
+// battery sensor sends status N/A, or OK with no voltage (3.0 V on the wire: the encoding's zero) -- shown as nothing.
+void Link::updateBattery() {
+    LinkStatus::BatteryLevel level = LinkStatus::BATTERY_NONE;
+    float volts = 0;
+    std::string text;
+    if(protocol_ == nullptr && options_.commercial == SPHERO_BLE && proto_->isConnected()) {
+        SpheroProtocol* sp = static_cast<SpheroProtocol*>(proto_);
+        switch(sp->batteryState()) {
+        case SpheroProtocol::BATTERY_OK: level = LinkStatus::BATTERY_OK; break;
+        case SpheroProtocol::BATTERY_LOW: level = LinkStatus::BATTERY_LOW; break;
+        case SpheroProtocol::BATTERY_CRITICAL: level = LinkStatus::BATTERY_CRITICAL; break;
+        case SpheroProtocol::BATTERY_CHARGING: level = LinkStatus::BATTERY_CHARGING; break;
+        default: break;
+        }
+        volts = sp->batteryVoltage();
+        if(level != LinkStatus::BATTERY_NONE || volts > 0) text = sp->batteryDescription();
+    }
+    std::lock_guard<std::mutex> l(mutex_);
+    if(protocol_ != nullptr && status_.haveTelemetry && millis() - telemetryMs_ < 3000) {
+        const Telemetry& t = status_.telemetry;
+        volts = t.batteryVoltage > 3.05f ? t.batteryVoltage : 0;
+        level = t.batteryStatus == Telemetry::STATUS_ERROR ? LinkStatus::BATTERY_CRITICAL :
+                t.batteryStatus == Telemetry::STATUS_DEGRADED ? LinkStatus::BATTERY_LOW :
+                t.batteryStatus == Telemetry::STATUS_OK && volts > 0 ? LinkStatus::BATTERY_OK : LinkStatus::BATTERY_NONE;
+        if(t.batteryStatus == Telemetry::STATUS_NA) volts = 0;
+        if(level != LinkStatus::BATTERY_NONE) {
+            char b[64];
+            const char* word = level == LinkStatus::BATTERY_CRITICAL ? "critical" : level == LinkStatus::BATTERY_LOW ? "low" : "OK";
+            if(volts > 0) snprintf(b, sizeof b, "%s, %.1f V, %.1f A", word, volts, t.batteryCurrent);
+            else snprintf(b, sizeof b, "%s", word);
+            text = b;
+        }
+    }
+    status_.batteryLevel = level;
+    status_.batteryVolts = volts;
+    status_.batteryText = text;
+}
+
 void Link::requestSpectrum() { Command c; c.type = MEASURE; push(c); }
 void Link::requestChannel(uint8_t channel) { Command c; c.type = SET_CHANNEL; c.a = channel; push(c); }
 
@@ -838,18 +877,16 @@ void Link::run() {
             }
         }
 
+        updateBattery();
+
         // a Sphero droid with a weak battery (BB-8 goes to sleep right away then): say so, once per change
         if(protocol_ == nullptr && options_.commercial == SPHERO_BLE) {
             SpheroProtocol* sp = static_cast<SpheroProtocol*>(proto_);
             int key = proto_->isConnected() ? int(sp->batteryState()) * 2 + (sp->droidAsleep() ? 1 : 0) : -1;
             if(key != spheroReported_) {
                 spheroReported_ = key;
-                std::string battery = SpheroProtocol::batteryStateName(sp->batteryState());
-                if(sp->batteryVoltage() > 0) {
-                    char v[16];
-                    snprintf(v, sizeof(v), " (%.1f V)", sp->batteryVoltage());
-                    battery += v;
-                }
+                // e.g. "critical, 7.70 V (its limits: low 7.00 V, critical 6.50 V), 57 charges, last 1.2 h ago" (BB-8)
+                std::string battery = sp->batteryDescription();
                 std::lock_guard<std::mutex> l(mutex_);
                 if(key >= 0 && sp->droidAsleep())
                     status_.message = "The droid went to sleep -- battery " + battery + ". Charge it.";

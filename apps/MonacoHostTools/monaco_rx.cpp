@@ -60,14 +60,25 @@ int main(int argc, char** argv) {
                "(parameter telemetry.rateHz, default 10 Hz), and has example parameters of every type for configurators.\n"
                "Pairing and mixes: monaco_rx_<name>_<transport>_state.bin, parameters: monaco_rx_<name>_<group>.par,\n"
                "in the working directory.\n\n"
+               "  --battery <volts>[,low|critical]   report this battery in its telemetry (default: none, status N/A)\n\n"
                "%s\n"
                "UDP stays on this computer unless --lan or --if is given.\n", transportHelp());
         return 0;
     }
     setvbuf(stdout, nullptr, _IOLBF, 0); // line by line, also into a file: logs survive a crash
     TransportOptions transport;
-    std::vector<std::string> args;
-    if(!parseTransportOptions(argc, argv, transport, args)) return 1;
+    std::vector<std::string> all, args;
+    if(!parseTransportOptions(argc, argv, transport, all)) return 1;
+    float batteryV = 0;
+    Telemetry::SubsysStatus batteryStatus = Telemetry::STATUS_NA;
+    for(size_t i = 0; i < all.size(); i++) {
+        if(all[i] == "--battery" && i + 1 < all.size()) {
+            std::string v = all[++i];
+            batteryV = atof(v.c_str());
+            batteryStatus = v.find(",critical") != std::string::npos ? Telemetry::STATUS_ERROR :
+                            v.find(",low") != std::string::npos ? Telemetry::STATUS_DEGRADED : Telemetry::STATUS_OK;
+        } else args.push_back(all[i]);
+    }
     std::string nameStr = args.size() > 0 ? args[0] : "HostRx";
     const char* name = nameStr.c_str();
     float seconds = args.size() > 1 ? atof(args[1].c_str()) : 0;
@@ -166,7 +177,9 @@ int main(int argc, char** argv) {
         if(millis() - lastTelemetry > 1000UL / telemetryRateHz) { // default 10 Hz, like a droid
             lastTelemetry = millis();
             Telemetry t = {};
-            t.batteryStatus = Telemetry::STATUS_NA;
+            t.batteryStatus = batteryStatus;
+            t.batteryVoltage = batteryV;
+            t.batteryCurrent = batteryV > 0 ? 0.8f : 0;
             t.driveStatus = t.servoStatus = t.overallStatus = Telemetry::STATUS_OK;
             t.driveMode = Telemetry::DRIVE_VEL;
             t.speed = vel;           // pretend the droid follows the command

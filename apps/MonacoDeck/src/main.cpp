@@ -1108,12 +1108,34 @@ int main(int argc, char** argv) {
             if(st.busy && !st.busyText.empty()) droidSub = st.busyText;
             else if(!st.message.empty() && millis() - messageMs < 8000) droidSub = st.message;
         }
-        float pillW = fmaxf(c.textWidth(26, droidLabel.c_str()), c.textWidth(20, droidSub.c_str())) + 110;
+        // the droid's battery after its name: a small battery, filled and coloured by its state, and the voltage
+        std::string battText;
+        ImU32 battColor = ui::MUTED;
+        float battFill = 0;
+        if(prefs.connected && st.batteryLevel != LinkStatus::BATTERY_NONE) {
+            char b[24];
+            static const char* WORDS[] = {"", "OK", "low", "critical", "charging"};
+            if(st.batteryVolts > 0) snprintf(b, sizeof b, "%.1f V", st.batteryVolts);
+            else snprintf(b, sizeof b, "%s", WORDS[st.batteryLevel]);
+            battText = b;
+            battColor = st.batteryLevel == LinkStatus::BATTERY_CRITICAL ? ui::WARN : st.batteryLevel == LinkStatus::BATTERY_LOW ? ui::ACCENT :
+                        st.batteryLevel == LinkStatus::BATTERY_CHARGING ? ui::BLUE : ui::OK;
+            battFill = st.batteryLevel == LinkStatus::BATTERY_CRITICAL ? 0.15f : st.batteryLevel == LinkStatus::BATTERY_LOW ? 0.4f : 0.85f;
+        }
+        const float battW = battText.empty() ? 0 : 16 + 30 + 6 + c.textWidth(20, battText.c_str());
+        float pillW = fmaxf(c.textWidth(26, droidLabel.c_str()) + battW, c.textWidth(20, droidSub.c_str())) + 110;
         c.rect(pillX, 12, pillW, 72, IM_COL32(22, 28, 37, 255), 36);
         c.frame(pillX, 12, pillW, 72, ui::TRACK, 36);
         c.circle(pillX + 36, 48, 26, IM_COL32(34, 42, 54, 255));
         c.circle(pillX + 36, 53, 10, ui::SHELL); c.circle(pillX + 36, 53, 3.5f, ui::ACCENT);
         c.text(pillX + 76, 17, 26, ui::TEXT, droidLabel.c_str());
+        if(!battText.empty()) {
+            float bx = pillX + 76 + c.textWidth(26, droidLabel.c_str()) + 16, by = 24;
+            c.frame(bx, by, 26, 14, battColor, 3, 1.5f);
+            c.rect(bx + 26, by + 4, 3, 6, battColor, 1);
+            c.rect(bx + 3, by + 3, 20 * battFill, 8, battColor, 1.5f);
+            c.text(bx + 36, 21, 20, battColor, battText.c_str());
+        }
         c.text(pillX + 76, 50, 20, ui::MUTED, droidSub.c_str());
         // the pill opens the connect panel when clicked or tapped
         ImGui::SetNextWindowPos(c.P(pillX, 12)); ImGui::SetNextWindowSize(ImVec2(pillW * s, 72 * s));
