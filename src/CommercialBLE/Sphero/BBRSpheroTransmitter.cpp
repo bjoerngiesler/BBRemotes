@@ -153,6 +153,9 @@ void SpheroTransmitter::ballSpeedHeading(const MixManager& mgr, float& speed, ui
 
     AxisMix mix;
     speed = constrain(computeMix(mgr.mixForInput(SpheroProtocol::INPUT_SPEED)), -1.0f, 1.0f);
+    // A centred stick isn't exactly 0 (8-bit axes: about -0.004). Negative means "turn round" on BB-8, so at rest it
+    // faced backwards, and stick forward turned it round (seen 2026-12-10): below 1 % it's 0.
+    if(fabsf(speed) < 0.01f) speed = 0;
     if((mix = mgr.mixForInput(SpheroProtocol::INPUT_TURN_ANGLE)).isValid()) {
         heading_ = computeMix(mix) * 180.0f;
     } else if((mix = mgr.mixForInput(SpheroProtocol::INPUT_TURN_RATE)).isValid()) {
@@ -166,19 +169,17 @@ void SpheroTransmitter::ballSpeedHeading(const MixManager& mgr, float& speed, ui
         h += constrain(computeMix(mgr.mixForInput(look)), -1.0f, 1.0f) * MAX_LOOK_ANGLE;
         if(h < 0) h += 360.0f;
     }
-    heading = uint16_t(h) % 360;
+    heading = uint16_t(lroundf(h)) % 360;   // rounded: a centred stick (a hair below 0) is 0, not 359
 }
 
 static const SpheroProtocol::CommandV1 CMD_V1_ROLL = {0x02, 0x30};   // 4 bytes: speed, heading (16 bit, big endian), state (1 = go)
 
-// BB-8: API v1 has no reverse, so reverse rolls towards the opposite heading. The speed is the other way round
-// from the R2s' and BB-9E's: with the same mix, stick forward turned BB-8 round and rolled it backwards (tested
-// 2026-12-10), so it's inverted here, and forward rolls it head first, back light behind.
+// BB-8: API v1 has no reverse, so reverse rolls towards the opposite heading. Heading 0 with a positive speed rolls
+// it forward, head first, back light behind (tested on BB-8, 2026-12-10).
 bool SpheroTransmitter::transmitBallV1(const MixManager& mgr) {
     float speed;
     uint16_t h;
     ballSpeedHeading(mgr, speed, h);
-    speed = -speed;
     if(speed < 0) h = (h + 180) % 360;
     uint8_t rollBuf[4] = {uint8_t(fabs(speed) * 255.0f), uint8_t(h >> 8), uint8_t(h & 0xff), 0x01};
     return protocol_->transmitCommandV1(CMD_V1_ROLL, rollBuf, 4);

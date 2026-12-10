@@ -250,6 +250,67 @@ static void testSatLine() {
     CHECK(valid == 2);
 }
 
+#if BBR_HAS_COMMERCIAL_BLE
+// Sphero BB-8 (API v1): what the transmitter sends with the Monaco Deck's mapping (Link::setCommercialMixes()).
+// On BB-8, Roll with heading 0 and a positive speed rolls it forward, head first (tested 2026-12-10): so stick
+// forward must send heading 0, stick back heading 180 (it turns round), and at rest speed 0, heading 0.
+namespace {
+struct RecordingCentral: BLECentral {
+    std::vector<std::vector<uint8_t>> writes;
+    bool begin(const std::string&) override { return true; }
+    void end() override {}
+    bool scan(float, std::vector<Device>&) override { return true; }
+    bool connect(const NodeAddr&, bool) override { return true; }
+    void disconnect() override {}
+    bool isConnected() override { return true; }
+    int characteristic(const char*, const char*) override { return 1; }
+    bool write(int, const uint8_t* d, size_t n, bool) override { writes.emplace_back(d, d + n); return true; }
+};
+struct FakeBB8: SpheroProtocol {
+    void connectTo(BLECentral* c, const NodeDescription& n) {
+        central_ = c; controlChar_ = 1; answerChar_ = -1; connectedModel_ = MODEL_BB8;
+        pairedNodes_.push_back(n);
+        syncInputs(n);
+    }
+};
+}
+
+static void testSpheroBB8Roll() {
+    RecordingCentral* central = new RecordingCentral;   // the protocol deletes it
+    FakeBB8 p;
+    NodeDescription n = {};
+    n.addr = addr(42);
+    n.name = "BB-91CC";
+    p.connectTo(central, n);
+    Transmitter* tx = p.createTransmitter();
+    for(AxisID i = 0; i < NUM_DEFAULT_AXES; i++) if(!tx->setAxisName(i, defaultAxisName(i))) tx->addAxis(defaultAxisName(i), 8);
+    for(AxisID i = 0; i < NUM_DEFAULT_AXES; i++) tx->addAxis(std::string("R") + defaultAxisName(i), 8);
+    MixManager& mm = p.mixManager(n.addr);
+    mm.setMix(p.inputWithName(n.addr, INPUT_NAME_SPEED), AxisMix(AXIS_JOY_V, INTERP_LIN_CENTERED));
+    mm.setMix(p.inputWithName(n.addr, INPUT_NAME_TURN_RATE), AxisMix(AXIS_JOY_H, INTERP_LIN_CENTERED));
+    mm.setMix(p.inputWithName(n.addr, INPUT_NAME_DOME_ANGLE), AxisMix(AxisID(NUM_DEFAULT_AXES + AXIS_JOY_H), INTERP_LIN_CENTERED));
+    // stick up/down (0..1, the Deck's axisValues()) -> the Roll packet's speed and heading
+    auto roll = [&](float joyV, float rightH, int& speed, int& heading) {
+        for(int i = 0; i < 2 * NUM_DEFAULT_AXES; i++) tx->setAxisValue(AxisID(i), 0.5f, UNIT_UNITY);
+        tx->setAxisValue(AXIS_JOY_V, joyV, UNIT_UNITY);
+        tx->setAxisValue(AxisID(NUM_DEFAULT_AXES + AXIS_JOY_H), rightH, UNIT_UNITY);
+        central->writes.clear();
+        tx->transmit();
+        speed = heading = -1;
+        for(auto& w: central->writes)
+            if(w.size() >= 11 && w[2] == 0x02 && w[3] == 0x30) { speed = w[6]; heading = (w[7] << 8) | w[8]; }
+    };
+    int s, h;
+    roll(0.5f, 0.5f, s, h);  CHECK(s == 0 && h == 0);          // at rest: stays as it is (a centred 8-bit axis is a
+                                                               // hair below 0: not "reverse", which turns it round)
+    roll(1.0f, 0.5f, s, h);  CHECK(s == 255 && h == 0);        // forward: head first, no turn
+    roll(0.0f, 0.5f, s, h);  CHECK(s == 255 && h == 180);      // back: turns round
+    roll(0.5f, 1.0f, s, h);  CHECK(s == 0 && h == 90);         // standing, right stick right: looks right
+    roll(0.5f, 0.0f, s, h);  CHECK(s == 0 && h == 270);        // and left
+    roll(1.0f, 1.0f, s, h);  CHECK(s == 255 && h == 0);        // rolling: looking does nothing
+}
+#endif
+
 // A SatBridge's "~spectrum" answer: both units, the longest (XBee, 16 channels), and what must be refused
 static void testSpectrumLine() {
     SpectrumMeasurement m, back;
@@ -1509,6 +1570,9 @@ int main(int argc, char** argv) {
     if(printGolden) return 0;
     testSatLine();
     testSpectrumLine();
+#if BBR_HAS_COMMERCIAL_BLE
+    testSpheroBB8Roll();
+#endif
     testMixes();
     testRefuseWithoutFailsafe();
     testFailsafeAndArming();
