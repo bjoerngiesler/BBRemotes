@@ -22,7 +22,9 @@ public:
     virtual void setMaxLen(unsigned int maxlen);
     //! Text: all printable ASCII characters (passwords) instead of space, digits and letters
     void setPrintable(bool printable) { printable_ = printable; }
-    static const unsigned int MAX_VISIBLE = 11;   // 13 characters fit the display, with the brackets
+    // 10 characters and the brackets: 12 x 6 px plus the label's 4 px margin and the dialog's frame fit the 80 px
+    // display (11 made the dialog wider than the display: it wrapped off-screen, and with it its background)
+    static const unsigned int MAX_VISIBLE = 10;
     
     virtual void setValue(int value);
     virtual void setRange(int max, int min);

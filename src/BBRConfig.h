@@ -15,10 +15,10 @@
 //! The library's version. Keep in step with library.json and library.properties (the host tests check).
 #define BBR_VERSION_MAJOR 1
 #define BBR_VERSION_MINOR 1
-#define BBR_VERSION_PATCH 0
+#define BBR_VERSION_PATCH 1
 //! Pre-release suffix without the dash ("pre", "rc1"), empty for a release. Not sent over the air:
 //! retrieveVersion() reports major.minor.patch only.
-#define BBR_VERSION_PRERELEASE ""
+#define BBR_VERSION_PRERELEASE "beta"
 
 // ---------------------------------------------------------------------------
 // Feature switches

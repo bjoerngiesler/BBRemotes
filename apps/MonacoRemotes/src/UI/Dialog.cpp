@@ -114,7 +114,16 @@ void Dialog::takeInputFocus() {
     focusedWidget_->setHighlighted(true);
     cursorLabel_->setHighlighted(true);
     cursor_ = 0;
-    Input::inst.setConfirmShortPressCallback([this](){focusedWidget_->triggerAction();});
+    // Confirm in the value: on to OK (a long text would otherwise need the cursor stepped through all of it);
+    // on OK or Cancel: press it
+    Input::inst.setConfirmShortPressCallback([this](){
+        if(focusedWidget_ == valueLabel_.get()) {
+            focusedWidget_->setHighlighted(false);
+            cursorLabel_->setHighlighted(false);
+            focusedWidget_ = okLabel_.get();
+            focusedWidget_->setHighlighted(true);
+        } else focusedWidget_->triggerAction();
+    });
     Input::inst.setLeftPressCallback([this](){focusPrev();});
     Input::inst.setRightPressCallback([this](){focusNext();});
     Input::inst.setEncTurnCallback([this](float enc){encInput(enc);});
@@ -179,10 +188,11 @@ void Dialog::setCancelCallback(std::function<void(Dialog*)> cb) {
 }
 
 void Dialog::reposition() {
-    uint8_t w = okLabel_->width() + cancelLabel_->width() + 2;
+    unsigned int w = okLabel_->width() + cancelLabel_->width() + 2;
     if(w < titleLabel_->width()+6) w = titleLabel_->width() + 2;
     if(w < valueLabel_->width()+6) w = valueLabel_->width() + 2;
-    if(w < cursorLabel_->width()+6) w = valueLabel_->width() + 2;
+    if(w < cursorLabel_->width()+6) w = cursorLabel_->width() + 2;
+    if(w > Display::MAIN_WIDTH) w = Display::MAIN_WIDTH;   // wider would wrap the position off-screen
 
     uint8_t h = titleLabel_->height() + valueLabel_->height() + cursorLabel_->height() + okLabel_->height() + 10;
 

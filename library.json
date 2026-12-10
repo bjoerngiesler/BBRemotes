@@ -1,6 +1,6 @@
 {
   "name": "BBRemotes",
-  "version": "1.1.0",
+  "version": "1.1.1-beta",
   "keywords": "remote control, droid, robot, ESP-NOW, XBee, BLE, telemetry, failsafe",
   "description": "Remote control for droids and robots: the Monaco protocol over ESP-NOW, XBee, UDP and BLE, with pairing, mixes, failsafe, remote parameters and telemetry. From the Bavarian R2 Builders.",
   "license": "Apache-2.0",

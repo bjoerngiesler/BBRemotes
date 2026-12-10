@@ -135,6 +135,16 @@ static bool isMonaco(ProtocolType t) {
     return t == MONACO_XBEE || t == MONACO_ESPNOW || t == MONACO_UDP || t == MONACO_BLE;
 }
 
+// Why a link can't change its channel (the Channel entry says so instead of disappearing)
+static const char* noChannelReason(Protocol* p) {
+    switch(p->protocolType()) {
+    case MONACO_ESPNOW: return "Channel follows\nthe Wi-Fi\nnetwork";
+    case MONACO_UDP: return "No channels\non Wi-Fi (UDP)";
+    case MONACO_XBEE: return "XBee not in\nAPI mode";
+    default: return "No channel\nchange on\nthis link";
+    }
+}
+
 static const char* transportName(ProtocolType t) {
     switch(t) {
     case MONACO_XBEE: return "XBee";
@@ -363,6 +373,8 @@ void UI::populateDroidMenu(Menu* menu) {
         // A droid on the remotes' own link moves with them.
         String link = (cur == inter) ? "All" : "Droid";
         menu->addEntry("Channel...", [this, cur, link](Widget*) { showChannelDialog(cur, link); }, false, &Icons::CHANNEL);
+    } else {
+        menu->addEntry("Channel...", [this, cur](Widget*) { showMessage(noChannelReason(cur), 2500); }, false, &Icons::CHANNEL);
     }
     menu->addEntry("Info...", [this](Widget*) { showSetupInfo(); }, false, &Icons::INFO);
     if(cur != inter) {
@@ -646,6 +658,8 @@ void UI::populateRemotesMenu(Menu* menu) {
     if(inter != nullptr && inter->supportsChannelChange()) {
         String link = (inter == RemoteSubsys::inst.currentProtocol()) ? "All" : "Remotes";
         menu->addEntry("Channel...", [this, inter, link](Widget*) { showChannelDialog(inter, link); }, false, &Icons::CHANNEL);
+    } else if(inter != nullptr) {
+        menu->addEntry("Channel...", [this, inter](Widget*) { showMessage(noChannelReason(inter), 2500); }, false, &Icons::CHANNEL);
     }
     NodeDescription partner;
     if(partnerRemote(partner)) {
