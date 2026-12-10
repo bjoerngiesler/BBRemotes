@@ -1,0 +1,64 @@
+<?xml version="1.0"?>
+<!-- BoxDroid (BBDroids BoxDroid) for Monaco Deck and the Simulator: a cube with rounded edges that tumbles on flywheels. Written by make_model.py.
+     bbr:source says where a joint's value comes from, tried in order until one has data:
+       telemetry="<group>.<channel>"      an extended telemetry channel
+       state="speed|pitch|roll|heading"   base telemetry (the state packet; degrees and m/s as sent)
+       integrate="state.speed"            the integral of a source over time
+       odometry="x|y"                     position from speed over ground and base_yaw
+     scale and offset map the source's value to the joint (value * scale + offset).
+     Colours: by material name; colors.txt in this folder, or <folder>-colors.txt in the app's model folder,
+     overrides them ("name = r g b" or "name = #rrggbb"). -->
+<robot name="BoxDroid" xmlns:bbr="https://github.com/bjoerngiesler/BBRemotes">
+  <material name="shell"><color rgba="0.20 0.22 0.25 1"/></material>
+  <material name="panel"><color rgba="0.90 0.45 0.12 1"/></material>
+  <link name="base_footprint">
+  </link>
+  <link name="base_x_link">
+  </link>
+  <link name="base_y_link">
+  </link>
+  <link name="yaw_link">
+  </link>
+  <joint name="base_x" type="prismatic">
+    <parent link="base_footprint"/><child link="base_x_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="1 0 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
+    <bbr:source telemetry="base.x"/>
+    <bbr:source odometry="x"/>
+  </joint>
+  <joint name="base_y" type="prismatic">
+    <parent link="base_x_link"/><child link="base_y_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/><limit lower="-1000" upper="1000" effort="10" velocity="10"/>
+    <bbr:source telemetry="base.y"/>
+    <bbr:source odometry="y"/>
+  </joint>
+  <joint name="base_yaw" type="continuous">
+    <parent link="base_y_link"/><child link="yaw_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 0 1"/>
+    <bbr:source telemetry="pose.yaw"/>
+    <bbr:source state="heading" scale="-0.01745329"/>
+  </joint>
+  <link name="lift_link">
+  </link>
+  <joint name="base_z" type="prismatic">
+    <parent link="yaw_link"/><child link="lift_link"/>
+    <origin xyz="0.00000 0.00000 0.27500" rpy="0 0 0"/><axis xyz="0 0 1"/><limit lower="-1" upper="2" effort="10" velocity="10"/>
+    <bbr:source telemetry="pose.z"/>
+  </joint>
+  <link name="roll_link">
+  </link>
+  <joint name="base_roll" type="continuous">
+    <parent link="lift_link"/><child link="roll_link"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="1 0 0"/>
+    <bbr:source telemetry="pose.roll"/>
+  </joint>
+  <link name="box">
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="shell.stl"/></geometry><material name="shell"/></visual>
+    <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="panels.stl"/></geometry><material name="panel"/></visual>
+    <inertial><origin xyz="0 0 0"/><mass value="21.0"/><inertia ixx="1.05875" iyy="1.05875" izz="1.05875" ixy="0" ixz="0" iyz="0"/></inertial>
+  </link>
+  <joint name="base_pitch" type="continuous">
+    <parent link="roll_link"/><child link="box"/>
+    <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/><axis xyz="0 1 0"/>
+    <bbr:source telemetry="pose.pitch"/>
+  </joint>
+</robot>
