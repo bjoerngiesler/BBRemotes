@@ -45,6 +45,6 @@ Notes
   right away, so there is no Save.
 * A droid on the remotes' own transport joins their link ("default"): only one such droid at a time. It is listed
   under its droid's name; deleting it isn't possible (unpair it instead), and the partner remote is never shown as
-  its droid. See [doc/ideas/Networks.md](../../../doc/ideas/Networks.md) for the clean solution, parked.
+  its droid. See [doc/future/Networks.md](../../../doc/future/Networks.md) for the clean solution, parked.
 * Backing out of the droid search before pairing goes back to the setup that was current before.
 * Long data lists (parameter values, mix inputs) have no icons: an icon makes a row twice as high.
