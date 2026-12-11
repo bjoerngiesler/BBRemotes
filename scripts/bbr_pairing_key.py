@@ -51,7 +51,25 @@ def read_password(path):
     return line.strip()
 
 
+def _check_s2(env):
+    """The ESP32-S2 has no Bluetooth, and NimBLE-Arduino (the library's dependency on ESP32s) doesn't compile
+    there. PlatformIO can't leave a dependency out per board, so the project has to: say how, instead of a page
+    of NimBLE errors."""
+    if env.BoardConfig().get("build.mcu", "") != "esp32s2":
+        return
+    ignored = env.GetProjectOption("lib_ignore", [])
+    if isinstance(ignored, str):
+        ignored = [ignored]
+    if "NimBLE-Arduino" not in [i.strip() for i in ignored]:
+        sys.stderr.write(
+            "\nBBRemotes: the ESP32-S2 has no Bluetooth, and NimBLE-Arduino doesn't compile for it.\n"
+            "Add this line to the [env] of this board in platformio.ini:\n"
+            "    lib_ignore = NimBLE-Arduino\n\n")
+        env.Exit(1)
+
+
 def _platformio(env):
+    _check_s2(env)
     project_dir = env.subst("$PROJECT_DIR")
     path = os.path.join(project_dir, PASSWORD_FILE)
     try:

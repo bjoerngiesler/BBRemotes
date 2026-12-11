@@ -177,7 +177,11 @@ The Simulator lives in BBDroids, next to the droids it simulates: [BBDroids `Sim
 - **Model query**: the droid names its type and URDF model, so tools can show and animate the right droid
 
 **Platforms**
-- **ESP32** (Arduino core 3, NimBLE), Arduino **SAMD** and **mbed Nano** boards
+- **ESP32** (Arduino core 3; S3, C3 and classic with Bluetooth LE through NimBLE; the S2, which has no
+  Bluetooth, needs `lib_ignore = NimBLE-Arduino` in its `platformio.ini`)
+- **SAMD**: the Arduino MKR WiFi 1010 (XBee); **mbed Nano** boards (Nano 33 BLE, Nano RP2040 Connect): the
+  library compiles (XBee), but hasn't run on one yet
+- Not AVR (Uno, Mega, LilyPad): no C++ standard library there, and too little RAM
 - **macOS, Linux and Windows** (Windows: built with MinGW-w64, as MSVC can't lay out the packets; no Bluetooth LE
   there yet)
 
@@ -185,7 +189,8 @@ The Simulator lives in BBDroids, next to the droids it simulates: [BBDroids `Sim
 - [`apps/MonacoHostTools`](apps/MonacoHostTools): command-line receiver, transmitter and a bridge to
   the browser simulation and remote viewer
 - [`examples/MCSReceiver`](examples/MCSReceiver), [`examples/MCSTransmitter`](examples/MCSTransmitter):
-  minimal Arduino starting points
+  minimal Arduino starting points (ESP32, ESP-NOW); [`examples/XBeeReceiver`](examples/XBeeReceiver): the
+  receiver over XBee, for boards without ESP-NOW (MKR WiFi 1010)
 - [`apps/SatBridge`](apps/SatBridge): firmware for an ESP32 board as a USB radio bridge
 - [`apps/SimBridge`](apps/SimBridge): firmware for an ESP32 board as a receiver for the browser simulations,
   on USB serial (`monaco_simbridge` does the same without a board)

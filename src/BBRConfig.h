@@ -15,10 +15,10 @@
 //! The library's version. Keep in step with library.json and library.properties (the host tests check).
 #define BBR_VERSION_MAJOR 1
 #define BBR_VERSION_MINOR 1
-#define BBR_VERSION_PATCH 1
+#define BBR_VERSION_PATCH 2
 //! Pre-release suffix without the dash ("pre", "rc1"), empty for a release. Not sent over the air:
 //! retrieveVersion() reports major.minor.patch only.
-#define BBR_VERSION_PRERELEASE ""
+#define BBR_VERSION_PRERELEASE "beta"
 
 // ---------------------------------------------------------------------------
 // Feature switches
@@ -88,10 +88,6 @@
 #  define BBR_DEFAULT_MAX_NUM_NODES      8
 #  define BBR_DEFAULT_MAX_NUM_MAPPINGS   254
 #  define BBR_DEFAULT_MAX_NUM_PROTOCOLS  2
-#elif defined(ARDUINO_AVR_LILYPAD) || defined(ARDUINO_AVR_LILYPAD_USB)
-#  define BBR_DEFAULT_MAX_NUM_NODES      2
-#  define BBR_DEFAULT_MAX_NUM_MAPPINGS   16
-#  define BBR_DEFAULT_MAX_NUM_PROTOCOLS  1
 #else
 #  define BBR_DEFAULT_MAX_NUM_NODES      4
 #  define BBR_DEFAULT_MAX_NUM_MAPPINGS   48

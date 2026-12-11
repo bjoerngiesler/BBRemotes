@@ -389,10 +389,9 @@ struct Telemetry {
  *  - The ESP32 can go much higher, typically megabytes in size. Check.
  *    These are also used in the remotes, where we want to store several different configurations,
  *    so we allow for 16 of those, netting roughly 57kb of Flash.
- *  - The ATMEGA Arduinos are much worse, at 4096 bytes for the Mega 2560, 1024 bytes for 
- *    the 328P Uno, and even down to 512 bytes for the Lilypad. For those, we limit the
- *    max node count to 4 and the max number of mappings to 32, netting 597 bytes. Lilypad
- *    is unsupported at the moment. These also only get one stored protocol.
+ *  - Other boards (mbed Nanos, ...) get a small default: 4 nodes, 48 mappings, one protocol.
+ *    AVR boards (Uno, Mega, LilyPad) are not supported: their compiler has no C++ standard
+ *    library (std::string, std::vector, std::function), and they lack the RAM anyway.
  *
  * The actual limits per board live in BBRConfig.h and can be overridden with build flags.
  */

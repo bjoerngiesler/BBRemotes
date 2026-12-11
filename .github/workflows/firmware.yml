@@ -1,0 +1,72 @@
+# Compiles the library for the microcontrollers it supports, through the examples: the ESP-NOW examples on the
+# ESP32s, the XBee receiver everywhere. Compile only: nothing runs on a board. Each build is a fresh PlatformIO project
+# that uses the library the way a builder's project does (lib_deps = symlink to the checkout), so the library's
+# manifest (dependencies, LDF mode, build script) is tested as well. (Not "pio ci --lib": it installs the library's
+# dependencies on every platform, NimBLE on SAMD too.)
+name: Firmware
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  compile:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { board: seeed_xiao_esp32s3, platform: espressif32, examples: MCSReceiver MCSTransmitter XBeeReceiver }
+          - { board: seeed_xiao_esp32c3, platform: espressif32, examples: MCSReceiver MCSTransmitter XBeeReceiver }
+          - { board: esp32dev, platform: espressif32, examples: MCSReceiver MCSTransmitter XBeeReceiver }
+          # no Bluetooth on the S2: NimBLE left out, as its README says
+          - { board: adafruit_qtpy_esp32s2, platform: espressif32, examples: MCSReceiver MCSTransmitter XBeeReceiver, extra: 'lib_ignore = NimBLE-Arduino' }
+          - { board: mkrwifi1010, platform: atmelsam, examples: XBeeReceiver }
+          - { board: nano33ble, platform: nordicnrf52, examples: XBeeReceiver }
+          - { board: nanorp2040connect, platform: raspberrypi, examples: XBeeReceiver }
+    name: ${{ matrix.board }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: PlatformIO from the cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-${{ matrix.platform }}-${{ hashFiles('library.json') }}
+          restore-keys: pio-${{ matrix.platform }}-
+
+      - name: PlatformIO
+        run: pip install --upgrade platformio
+
+      - name: Compile
+        env:
+          BOARD: ${{ matrix.board }}
+          PLATFORM: ${{ matrix.platform }}
+          EXAMPLES: ${{ matrix.examples }}
+          EXTRA: ${{ matrix.extra }}
+        run: |
+          failed=""
+          for ex in $EXAMPLES; do
+            dir="$RUNNER_TEMP/$ex-$BOARD"
+            mkdir -p "$dir" && cp -R "examples/$ex/src" "$dir/"
+            {
+              echo "[env:$BOARD]"
+              echo "platform = $PLATFORM"
+              echo "board = $BOARD"
+              echo "framework = arduino"
+              echo "lib_deps = symlink://$GITHUB_WORKSPACE"
+              echo "custom_bbr_password = optional"   # no bbr_password.txt here: build without a key
+              if [ -n "$EXTRA" ]; then echo "$EXTRA"; fi
+            } > "$dir/platformio.ini"
+            echo "::group::$ex on $BOARD"
+            if pio run -d "$dir"; then echo "$ex: OK"; else failed="$failed $ex"; fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "::error::$BOARD: failed:$failed"; exit 1; fi

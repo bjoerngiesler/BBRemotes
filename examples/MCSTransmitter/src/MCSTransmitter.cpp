@@ -8,8 +8,14 @@
 
 using namespace bb::rmt;
 
-static const uint8_t JOY_HOR_PIN = A1;   // the joystick's pins
+// The joystick's pins. The classic ESP32 has no A1/A2 on most boards: GPIO 32 and 33 (ADC1) instead.
+#if defined(CONFIG_IDF_TARGET_ESP32)
+static const uint8_t JOY_HOR_PIN = 32;
+static const uint8_t JOY_VER_PIN = 33;
+#else
+static const uint8_t JOY_HOR_PIN = A1;
 static const uint8_t JOY_VER_PIN = A2;
+#endif
 
 MESPProtocol protocol;
 Transmitter *tx;
