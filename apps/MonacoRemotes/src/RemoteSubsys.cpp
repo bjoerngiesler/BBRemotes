@@ -81,7 +81,13 @@ static const char *HELP =
 "\tparams rset {current|inter} {<name>|<addr>} <group> <param> <value>\n"\
 "\t                                     Set a parameter on a paired node (not saved there until rsave)\n"\
 "\tparams rsave {current|inter} {<name>|<addr>}\n"\
-"\t                                     Ask a paired node to save its parameters\n";
+"\t                                     Ask a paired node to save its parameters\n"\
+"\ttelem channels                       List the droid's extended telemetry channels (current protocol)\n"\
+"\ttelem dump <Hz> [<chan>|<group> ...]  Print the droid's telemetry as lines, until \"telem stop\": a header\n"\
+"\t                                     $TH,<names...>, then per frame $TF,<remote ms>,<droid ms>,<frame>,\n"\
+"\t                                     <complete>,<values...> (SI units; empty = packet lost). All channels\n"\
+"\t                                     if none are given. On XBee keep it to 10-20 Hz.\n"\
+"\ttelem stop                           Stop the telemetry dump\n";
 
 
 // One NVS key per storage item: "proto_dir" for the directory, "proto_<n>" for the block in slot n.
@@ -566,7 +572,135 @@ Result RemoteSubsys::step() {
     if(current_ != nullptr && current_ != interremote_) {
         current_->step();
     }
+    if(telemStream_ != nullptr) {
+        if(telemProto_ != current_) {   // protocol replaced or reloaded: the callback went with the old one
+            telemStream_->printf("Telemetry dump stopped: the protocol changed.\n");
+            stopTelemDump();
+        } else if(millis() - telemLastRenewMs_ > 2000) {   // the droid ends the stream after 5 s without renewal
+            telemLastRenewMs_ = millis();
+            telemProto_->sendTelemetryStreamRequest(telemNode_, telemRateHz_);
+            if(telemLastFrameMs_ != 0 && millis() - telemLastFrameMs_ > 3000) {
+                telemStream_->printf("$TW,no telemetry for %lu ms\n", millis() - telemLastFrameMs_);
+            }
+        }
+    }
     return RES_OK;
+}
+
+// Lines for a host program (e.g. a logger or an EKF on a laptop): "$TH," header with the channel names, "$TF,"
+// one per frame. The remote's clock comes first so a host can match frames with its own sensors; the droid's
+// clock (16 bit, wraps every 65.5 s) and frame counter show gaps.
+Result RemoteSubsys::handleTelemCommand(const std::vector<String>& words, ConsoleStream* stream) {
+    if(words.size() < 2) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    if(words[1] == "stop") {
+        if(telemStream_ == nullptr) { stream->printf("No telemetry dump running.\n"); return RES_OK; }
+        stopTelemDump();
+        stream->printf("Telemetry dump stopped.\n");
+        return RES_OK;
+    }
+    if(words[1] != "channels" && words[1] != "dump") return RES_CMD_INVALID_ARGUMENT;
+
+    Protocol* proto = current_;
+    if(proto == nullptr || proto == interremote_) { stream->printf("No droid protocol loaded.\n"); return RES_CMD_FAILURE; }
+    const NodeDescription* droid = nullptr;
+    for(auto& n: proto->pairedNodes()) if(n.isReceiver) { droid = &n; break; }
+    if(droid == nullptr) { stream->printf("No droid paired on the current protocol.\n"); return RES_CMD_FAILURE; }
+    NodeDescription node = *droid;
+
+    if(telemStream_ != nullptr) stopTelemDump();   // the channel requests below would compete with the stream
+
+    // Reading the channel list takes a few dozen requests (a second or two, the droid gets no control packets
+    // meanwhile): "telem channels" always reads it, "telem dump" reuses it for the same droid.
+    std::vector<RemoteTelemetryChannel> channels;
+    bool cached = words[1] == "dump" && !telemChannels_.empty() && telemNode_.addr == node.addr;
+    if(cached) channels = telemChannels_;
+    bb::Runloop::runloop.excuseOverrun();
+    if(!cached && !proto->retrieveTelemetryChannels(node, channels)) {
+        stream->printf("Could not read the telemetry channels from \"%s\".\n", std::string(node.name).c_str());
+        return RES_SUBSYS_COMM_ERROR;
+    }
+
+    if(words[1] == "channels") {
+        telemChannels_ = channels;
+        telemNode_ = node;
+        stream->printf("%d channels on \"%s\":\n", channels.size(), std::string(node.name).c_str());
+        for(auto& c: channels) {
+            stream->printf("\t%2u %s.%s [%s] x %g\n", c.streamIndex, c.group.c_str(), c.name.c_str(), telemetryUnitName(c.unit), c.scale);
+        }
+        return RES_OK;
+    }
+
+    // dump <Hz> [selection...]
+    if(words.size() < 3) return RES_CMD_INVALID_ARGUMENT_COUNT;
+    int rate = words[2].toInt();
+    if(rate < 1 || rate > 100) { stream->printf("Rate must be 1..100 Hz.\n"); return RES_CMD_INVALID_ARGUMENT; }
+
+    std::vector<int> selected;
+    if(words.size() == 3) {
+        for(size_t i=0; i<channels.size(); i++) selected.push_back(i);
+    } else {
+        for(size_t w=3; w<words.size(); w++) {
+            std::string sel = words[w].c_str();
+            bool found = false;
+            for(size_t i=0; i<channels.size(); i++) {
+                if(sel == channels[i].group || sel == channels[i].group + "." + channels[i].name) { selected.push_back(i); found = true; }
+            }
+            if(!found) { stream->printf("No channel or group \"%s\" (see \"telem channels\").\n", sel.c_str()); return RES_CMD_INVALID_ARGUMENT; }
+        }
+    }
+
+    uint8_t nch = 0, parts = 0;
+    if(!proto->requestTelemetryStream(node, uint8_t(rate), &nch, &parts)) {
+        stream->printf("\"%s\" refused the telemetry stream.\n", std::string(node.name).c_str());
+        return RES_SUBSYS_COMM_ERROR;
+    }
+
+    telemProto_ = proto;
+    telemNode_ = node;
+    telemChannels_ = channels;
+    telemSelected_ = selected;
+    telemRateHz_ = uint8_t(rate);
+    telemLastRenewMs_ = millis();
+    telemLastFrameMs_ = 0;
+    telemStream_ = stream;
+
+    std::string header = "$TH";
+    for(int i: telemSelected_) header += "," + telemChannels_[i].group + "." + telemChannels_[i].name;
+    header += "\n";
+    stream->printf("Telemetry dump: %d of %d channels in %d packets per frame at %d Hz. \"telem stop\" ends it.\n",
+                   telemSelected_.size(), nch, parts, rate);
+    stream->printfFinal(header.c_str());
+
+    proto->setTelemetryFrameCallback([this](const NodeAddr& addr, const TelemetryFrame& f) {
+        if(telemStream_ != nullptr && addr == telemNode_.addr) printTelemFrame(f);
+    });
+    return RES_OK;
+}
+
+void RemoteSubsys::stopTelemDump() {
+    if(telemProto_ != nullptr && telemProto_ == current_) {
+        telemProto_->setTelemetryFrameCallback(nullptr);
+        telemProto_->sendTelemetryStreamRequest(telemNode_, 0);
+    }
+    telemStream_ = nullptr;
+    telemProto_ = nullptr;
+}
+
+void RemoteSubsys::printTelemFrame(const TelemetryFrame& f) {
+    telemLastFrameMs_ = millis();
+    char buf[48];
+    snprintf(buf, sizeof(buf), "$TF,%lu,%u,%u,%d", millis(), f.timestamp, f.frame, f.complete() ? 1 : 0);
+    std::string line = buf;
+    for(int i: telemSelected_) {
+        const RemoteTelemetryChannel& c = telemChannels_[i];
+        unsigned si = c.streamIndex;
+        line += ",";
+        if(si >= f.raw.size() || (f.receivedParts & (1u << (si / 6))) == 0) continue;   // its packet was lost
+        snprintf(buf, sizeof(buf), "%g", f.raw[si] * c.scale);
+        line += buf;
+    }
+    line += "\n";
+    telemStream_->printfFinal(line.c_str());
 }
 
 Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, ConsoleStream* stream) {
@@ -921,6 +1055,8 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         stream->printf("%s -- now on channel %d.\n", ok ? "Success" : "Failed", proto->currentChannel());
         return ok ? RES_OK : RES_CMD_FAILURE;
     }
+
+    if(words[0] == "telem") return handleTelemCommand(words, stream);
 
     if(words[0] == "info") {
         if(words.size() != 2) return RES_CMD_INVALID_ARGUMENT_COUNT;

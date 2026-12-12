@@ -298,6 +298,9 @@ public:
     //! Start (rate > 0, frames per second) or stop (0) a node's stream. The stream stops after 5 s unless this is
     //! repeated -- renew it every second or two. `channels` / `parts`: what the node will send per frame.
     virtual bool requestTelemetryStream(const NodeDescription& node, uint8_t rateHz, uint8_t* channels = nullptr, uint8_t* parts = nullptr) { return false; }
+    //! The same without waiting for the answer, to renew a stream from a control loop (requestTelemetryStream()
+    //! blocks for up to a second when packets get lost). Returns whether the request went out.
+    virtual bool sendTelemetryStreamRequest(const NodeDescription& node, uint8_t rateHz) { return false; }
     //! Called for each frame received (also incomplete ones, when the next frame starts; see TelemetryFrame).
     void setTelemetryFrameCallback(std::function<void(const NodeAddr&, const TelemetryFrame&)> cb) { telemFrameCB_ = cb; }
     /** @} */

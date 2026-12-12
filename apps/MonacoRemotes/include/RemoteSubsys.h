@@ -142,6 +142,18 @@ protected:
     int appliedTxDbm_ = -1;         // wifiTxPowerDbm_ at that time
 
     Protocol *current_, *interremote_;
+
+    // "telem dump": the droid's extended telemetry as lines on the console (see handleTelemCommand())
+    Result handleTelemCommand(const std::vector<String>& words, ConsoleStream* stream);
+    void stopTelemDump();
+    void printTelemFrame(const TelemetryFrame& f);
+    ConsoleStream* telemStream_ = nullptr;          // where the lines go; nullptr = no dump running
+    Protocol* telemProto_ = nullptr;                // the protocol the stream was requested on
+    NodeDescription telemNode_;
+    std::vector<RemoteTelemetryChannel> telemChannels_;
+    std::vector<int> telemSelected_;                // indices into telemChannels_, in output order
+    uint8_t telemRateHz_ = 0;
+    unsigned long telemLastRenewMs_ = 0, telemLastFrameMs_ = 0;
     MaxlenString currentName_;
     static bool memoryRead(uint8_t index, void* data, size_t size);
     static bool memoryWrite(uint8_t index, const void* data, size_t size);

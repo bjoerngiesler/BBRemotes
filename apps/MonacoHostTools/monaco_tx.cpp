@@ -139,8 +139,12 @@ int main(int argc, char** argv) {
         if(telem && millis() - lastRenew > 2000) {
             lastRenew = millis();
             uint8_t ch = 0, parts = 0;
-            bool ok = protocol.requestTelemetryStream(protocol.pairedNodes()[0], 25, &ch, &parts);
-            if(frames == 0) Serial.printf("TX telemetry stream requested: %s, %d channels in %d packets\n", ok ? "ok" : "failed", ch, parts);
+            if(frames == 0) {
+                bool ok = protocol.requestTelemetryStream(protocol.pairedNodes()[0], 25, &ch, &parts);
+                Serial.printf("TX telemetry stream requested: %s, %d channels in %d packets\n", ok ? "ok" : "failed", ch, parts);
+            } else {
+                protocol.sendTelemetryStreamRequest(protocol.pairedNodes()[0], 25);   // renew without waiting
+            }
         }
         float t = (millis() - sendStart) / 1000.0f;
         if(deflect && t < 1.5f) tx->setAxisValue(verAxis, 0.8f, UNIT_UNITY_CENTERED);      // stick held: must not drive

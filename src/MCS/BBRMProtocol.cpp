@@ -2015,6 +2015,18 @@ bool MProtocol::requestTelemetryStream(const NodeDescription& node, uint8_t rate
 	return true;
 }
 
+bool MProtocol::sendTelemetryStreamRequest(const NodeDescription& node, uint8_t rateHz) {
+	MPacket packet;
+	packet.source = source_;
+	packet.type = MPacket::PACKET_TYPE_CONFIG;
+	MConfigPacket& req = packet.payload.config;
+	req = {};
+	req.type = MConfigPacket::CONFIG_TELEM_STREAM;
+	req.reply = MConfigPacket::CONFIG_TRANSMIT_REPLY;   // the node answers as always; the answer is dropped here
+	req.cfgPayload.telemStream.rateHz = rateHz;
+	return sendPacket(node.addr, packet);
+}
+
 bool MProtocol::retrieveTelemetryChannels(const NodeDescription& node, std::vector<RemoteTelemetryChannel>& channels) {
 	const NodeAddr& addr = node.addr;
 	MConfigPacket req = {}, rep = {};
