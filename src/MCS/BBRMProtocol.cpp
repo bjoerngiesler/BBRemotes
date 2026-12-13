@@ -1606,7 +1606,8 @@ bool MProtocol::sendTelemetry(const NodeAddr& configuratorAddr, const Telemetry&
 	s.servoStatus = telem.servoStatus;
 	s.droidStatus = telem.overallStatus;
 	s.driveMode = telem.driveMode;
-	s.estopLatched = telem.estopLatched || (receiver_ != nullptr && receiver_->estopLatched());
+	// From the receiver only: the droid's own telem.estopLatched isn't meant to be set (and was stack garbage in D-O)
+	s.estopLatched = receiver_ != nullptr && receiver_->estopLatched();
 	s.activeTransmitter = hasActiveTx_ && activeTx_ == configuratorAddr;
 
 	s.speed = int16_t(clampRound(telem.speed*1000.0f, -2048, 2047));      // 12 bit signed, mm/s

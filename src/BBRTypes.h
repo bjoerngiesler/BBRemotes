@@ -338,15 +338,16 @@ struct Telemetry {
         DRIVE_CUSTOM3    = 7
 	};
 
-    SubsysStatus batteryStatus, driveStatus, servoStatus, overallStatus;
-    DriveMode driveMode;
-    float speed;                         // Unit: m/s
-    float imuPitch, imuRoll, imuHeading; // Unit: degrees -- leave 0 if not applicable
-    float batteryCurrent;                // Unit: amps
-    float batteryVoltage;                // Unit: volts
-    float posX, posY;                    // Unit: meters -- leave 0 if not applicable
-    bool estopLatched;                   // the droid's E-stop is latched (the library fills this in when sending)
-    bool activeTransmitter;              // the receiving node is the droid's active transmitter (filled in when sending)
+    // All fields start at 0/OK/false, so a droid that only fills in some of them sends no garbage.
+    SubsysStatus batteryStatus = STATUS_OK, driveStatus = STATUS_OK, servoStatus = STATUS_OK, overallStatus = STATUS_OK;
+    DriveMode driveMode = DRIVE_OFF;
+    float speed = 0;                             // Unit: m/s
+    float imuPitch = 0, imuRoll = 0, imuHeading = 0; // Unit: degrees -- leave 0 if not applicable
+    float batteryCurrent = 0;                    // Unit: amps
+    float batteryVoltage = 0;                    // Unit: volts
+    float posX = 0, posY = 0;                    // Unit: meters -- leave 0 if not applicable
+    bool estopLatched = false;                   // the droid's E-stop is latched (the library fills this in when sending)
+    bool activeTransmitter = false;              // the receiving node is the droid's active transmitter (filled in when sending)
 };
 
 /**
