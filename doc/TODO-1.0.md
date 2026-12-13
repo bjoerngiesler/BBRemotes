@@ -261,6 +261,12 @@ transmitter through a satellite.
 
 ## P2. Protocols from outside the library (after 1.0)
 
+**Done:** `ProtocolFactory::registerProtocol()` (type, name, create, optional describe-stored), refusing taken
+and invalid types; `unregisterProtocol()`, `isProtocolTypeRegistered()`, `availableProtocolTypes()`; unknown
+stored types stay in storage; host test `testProtocolRegistration()`; CONTRIBUTING.md "Outside the library".
+The library's own protocols keep their `switch` in the factory instead of registering: that way a firmware that
+never creates protocols through the factory doesn't link them all. **Open:** the apps (below) and API stability.
+
 Today every protocol is wired into the library: a `ProtocolType` value in [BBRTypes.h](../src/BBRTypes.h), a `case` in
 `ProtocolFactory::getOrCreateProtocol()` and `describeStoredProtocol()`, and type switches in the apps. So someone
 who implements a protocol for their own radio has to change BBRemotes or fork it. An abstract factory that

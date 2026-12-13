@@ -1,6 +1,8 @@
 #include "BBRProtocolFactory.h"
 #include "BBRConfig.h"
+#include "BBRProtocolRegistry.h"
 #include <new>
+#include <map>
 #include "MCS/XBee/BBRMXBProtocol.h"
 #include "MCS/Sat/BBRMSatProtocol.h"
 #include "MCS/UDP/BBRMUDPProtocol.h"
@@ -25,6 +27,89 @@ static std::vector<std::function<bool(Protocol*)>> newProtoCBs_;
 static StorageDirectory directory_;   // the only storage structure kept in RAM permanently
 static bool needsRead_ = true;
 static std::map<ProtocolType, Protocol*> protocols_;
+
+// Creates one of the library's own protocols; nullptr (with a message) if this target can't.
+static Protocol* createBuiltIn(ProtocolType type) {
+    switch(type) {
+    case MONACO_SAT: return new MSatProtocol;
+    case MONACO_XBEE: return new MXBProtocol;
+#if BBR_HAS_ESPNOW
+    case MONACO_ESPNOW: return new MESPProtocol;
+#endif
+#if BBR_HAS_UDP
+    case MONACO_UDP: return new MUDPProtocol;
+#endif
+#if BBR_HAS_MONACO_BLE
+    case MONACO_BLE: return new MBLEProtocol;
+#endif
+#if BBR_HAS_COMMERCIAL_BLE
+    case SPHERO_BLE: return new SpheroProtocol;
+    case DROIDDEPOT_BLE: return new DroidDepotProtocol;
+#endif
+    default:
+        bb::rmt::printf("Error creating Protocol: %s is not available on this target\n", builtInProtocolName(type));
+        return nullptr;
+    }
+}
+
+static bool builtInAvailable(ProtocolType type) {
+    switch(type) {
+    case MONACO_SAT: case MONACO_XBEE: return true;
+    case MONACO_ESPNOW: return BBR_HAS_ESPNOW;
+    case MONACO_UDP: return BBR_HAS_UDP;
+    case MONACO_BLE: return BBR_HAS_MONACO_BLE;
+    case SPHERO_BLE: case DROIDDEPOT_BLE: return BBR_HAS_COMMERCIAL_BLE;
+    default: return false;
+    }
+}
+
+bool ProtocolFactory::registerProtocol(ProtocolType type, const std::string& name, CreateFunction create,
+                                       DescribeStoredFunction describeStored) {
+    int t = int(type);
+    if(t < 0x21 || t > 0x7e || type == INVALID_PROTOCOL) {
+        printf("Can't register protocol \"%s\": type 0x%02x is not a printable character other than '%c'\n",
+               name.c_str(), t & 0xff, INVALID_PROTOCOL);
+        return false;
+    }
+    if(name.empty() || !create) {
+        printf("Can't register protocol type %c: it needs a name and a create function\n", type);
+        return false;
+    }
+    if(isProtocolTypeRegistered(type)) {
+        printf("Can't register protocol \"%s\": type %c is taken by \"%s\"\n", name.c_str(), type,
+               protocolTypeName(type));
+        return false;
+    }
+    protocolRegistry().push_back({type, name, create, describeStored});
+    return true;
+}
+
+bool ProtocolFactory::unregisterProtocol(ProtocolType type) {
+    if(builtInProtocolName(type) != nullptr) {
+        printf("Can't unregister %s: it is one of the library's own protocols\n", builtInProtocolName(type));
+        return false;
+    }
+    const ProtocolEntry* e = findRegisteredProtocol(type);
+    if(e == nullptr) return false;
+    auto live = protocols_.find(type);
+    if(live != protocols_.end() && live->second != nullptr) {
+        printf("Can't unregister %s while an instance exists\n", e->name.c_str());
+        return false;
+    }
+    protocolRegistry().erase(protocolRegistry().begin() + (e - protocolRegistry().data()));
+    return true;
+}
+
+bool ProtocolFactory::isProtocolTypeRegistered(ProtocolType type) {
+    return builtInProtocolName(type) != nullptr || findRegisteredProtocol(type) != nullptr;
+}
+
+std::vector<ProtocolType> ProtocolFactory::availableProtocolTypes() {
+    std::vector<ProtocolType> types;
+    for(ProtocolType t: BUILT_IN_PROTOCOL_TYPES) if(builtInAvailable(t)) types.push_back(t);
+    for(auto& e: protocolRegistry()) types.push_back(e.type);
+    return types;
+}
 
 // Reads the directory through the user-supplied read function on first access, and validates it.
 // An invalid or unreadable directory is replaced by an empty one, so we never interpret garbage.
@@ -91,71 +176,33 @@ Protocol* ProtocolFactory::getOrCreateProtocol(ProtocolType type) {
     Protocol *proto = protocols_[type];
     if(proto != nullptr) return proto;
 
-    switch(type) {
-    case MONACO_SAT:
-        proto = new MSatProtocol;
-        break;
-
-    case MONACO_XBEE:
-        proto = new MXBProtocol;
-        break;
-    
-    case MONACO_ESPNOW:
-#if BBR_HAS_ESPNOW
-        proto =  new MESPProtocol;
-        break;
-#else
-        printf("Error creating Protocol: Target does not support ESPNow\n");
+    std::string name;
+    if(builtInProtocolName(type) != nullptr) {
+        name = builtInProtocolName(type);
+        proto = createBuiltIn(type);
+        if(proto == nullptr) return nullptr;
+    } else {
+        const ProtocolEntry* e = findRegisteredProtocol(type);
+        if(e == nullptr) {
+            printf("Error creating Protocol: Unknown protocol type %c\n", type);
+            return nullptr;
+        }
+        name = e->name;
+        proto = e->create();
+        if(proto == nullptr) {
+            printf("Error creating Protocol: could not create %s\n", name.c_str());
+            return nullptr;
+        }
+    }
+    if(proto->protocolType() != type) {
+        // destroyProtocol() and storage go by protocolType(): an instance under the wrong type would get lost
+        printf("Error creating Protocol: %s was registered as type %c but says it is %c\n", name.c_str(),
+               type, proto->protocolType());
+        delete proto;
         return nullptr;
-#endif
-
-    case MONACO_UDP:
-#if BBR_HAS_UDP
-        proto = new MUDPProtocol;
-        break;
-#else
-        printf("Error creating Protocol: Target does not support UDP\n");
-        return nullptr;
-#endif
-
-    case MONACO_BLE:
-#if BBR_HAS_MONACO_BLE
-        proto = new MBLEProtocol;
-        break;
-#else
-        printf("Error creating Protocol: Target does not support BLE\n");
-        return nullptr;
-#endif
-        
-    case SPEKTRUM_DSSS:
-        printf("Error creating Protocol: SPEKTRUM_DSSS protocol not yet implemented\n");
-        return nullptr;
-        break;
-
-    case SPHERO_BLE:
-#if BBR_HAS_COMMERCIAL_BLE
-        proto =  new SpheroProtocol;
-        break;
-#else
-        printf("Error creating Protocol: Target does not support BLE\n");
-        return nullptr;
-#endif
-
-    case DROIDDEPOT_BLE:
-#if BBR_HAS_COMMERCIAL_BLE
-        proto =  new DroidDepotProtocol;
-        break;
-#else
-        printf("Error creating Protocol: Target does not support BLE\n");
-        return nullptr;
-#endif
-
-    default:
-        printf("Error creating Protocol: Unknown protocol %c\n", type);
     }
 
-    if(proto != nullptr) protocols_[type] = proto;
-
+    protocols_[type] = proto;
     return proto;
 }
 
@@ -208,7 +255,8 @@ bool ProtocolFactory::describeStoredProtocol(const std::string& name, ProtocolDe
     unsigned int numMappings = block->numMappings < StorageBlock::MAX_NUM_MAPPINGS ? block->numMappings : StorageBlock::MAX_NUM_MAPPINGS;
     for(unsigned int i=0; i<numMappings; i++) desc.mappings.push_back(block->mapping[i]);
 
-    // Protocol-specific settings, decoded by the class that defines their format (static, no instance).
+    // Protocol-specific settings, decoded by the class that defines their format (static, no instance), or
+    // by the function a protocol from outside the library registered.
     switch(block->type) {
     case MONACO_XBEE:
     case MONACO_ESPNOW:
@@ -217,8 +265,11 @@ bool ProtocolFactory::describeStoredProtocol(const std::string& name, ProtocolDe
     case MONACO_BLE:
         MProtocol::describeStored(block->protocolSpecific, desc.details);
         break;
-    default: // Sphero, DroidDepot, Spektrum: nothing stored
+    default: {
+        const ProtocolEntry* e = findRegisteredProtocol(block->type);
+        if(e != nullptr && e->describeStored) e->describeStored(block->protocolSpecific, desc.details);
         break;
+    }
     }
 
     delete block;

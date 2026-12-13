@@ -5,6 +5,7 @@
 //   make -C test/host check
 //   ./test/host/build/bbr_tests --print-golden     prints the current packet bytes (to update the golden values)
 #include <LibBBRemotes.h>
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -1564,6 +1565,88 @@ static void testStorage(const std::string& dir) {
     }
 }
 
+// A protocol from outside the library: registered with the factory, stored, loaded, described, and left alone
+// in storage once this build no longer knows its type.
+class ExternalProtocol: public TestProtocol {
+public:
+    ProtocolType type;
+    ExternalProtocol(ProtocolType t): type(t) {}
+    virtual ProtocolType protocolType() override { return type; }
+};
+
+static void testProtocolRegistration() {
+    typedef ProtocolFactory PF;
+    const ProtocolType EXT = ProtocolType('7');
+    std::map<uint8_t, std::vector<uint8_t>> nvm;
+    PF::setMemoryReadFunction([&nvm](uint8_t i, void* d, size_t n) {
+        auto it = nvm.find(i); if(it == nvm.end() || it->second.size() != n) return false;
+        memcpy(d, it->second.data(), n); return true;
+    });
+    PF::setMemoryWriteFunction([&nvm](uint8_t i, const void* d, size_t n) {
+        nvm[i].assign((const uint8_t*)d, (const uint8_t*)d + n); return true;
+    });
+    PF::eraseAll();
+
+    auto create = [EXT]() -> Protocol* { return new ExternalProtocol(EXT); };
+    auto describe = [](const uint8_t*, std::vector<std::pair<std::string, std::string>>& d) { d.push_back({"Radio", "test"}); };
+    // Taken or invalid types are refused
+    CHECK(!PF::registerProtocol(MONACO_ESPNOW, "Fake ESP-NOW", create));      // the library's, even where not built
+    CHECK(!PF::registerProtocol(SPEKTRUM_DSSS, "Spektrum", create));          // reserved
+    CHECK(!PF::registerProtocol(INVALID_PROTOCOL, "Invalid", create));
+    CHECK(!PF::registerProtocol(ProtocolType(0), "Zero", create));
+    CHECK(!PF::registerProtocol(ProtocolType(' '), "Space", create));
+    CHECK(!PF::registerProtocol(EXT, "", create));
+    CHECK(!PF::registerProtocol(EXT, "No create", nullptr));
+    CHECK(!PF::isProtocolTypeRegistered(EXT));
+    CHECK(std::string(protocolTypeName(EXT)) == "Unknown");
+    // Registered once; a second registration of the same type is refused
+    CHECK(PF::registerProtocol(EXT, "External radio", create, describe));
+    CHECK(!PF::registerProtocol(EXT, "Another radio", create));
+    CHECK(PF::isProtocolTypeRegistered(EXT));
+    CHECK(std::string(protocolTypeName(EXT)) == "External radio");
+    CHECK(std::string(protocolTypeName(MONACO_XBEE)) == "Monaco over XBee");
+    auto avail = PF::availableProtocolTypes();
+    CHECK(std::find(avail.begin(), avail.end(), EXT) != avail.end());
+    CHECK(std::find(avail.begin(), avail.end(), SPEKTRUM_DSSS) == avail.end());
+
+    // Created, stored, loaded and described like the library's own
+    Protocol* p = PF::getOrCreateProtocol(EXT);
+    CHECK(p != nullptr && p->protocolType() == EXT);
+    CHECK(PF::getOrCreateProtocol(EXT) == p);                                  // one instance per type
+    if(p == nullptr) return;
+    p->init("Ext");
+    static_cast<ExternalProtocol*>(p)->addPaired(addr(0x51), true, false, true);
+    CHECK(PF::storeProtocol("ext", p));
+    CHECK(PF::commit());
+    CHECK(!PF::unregisterProtocol(EXT));                                       // an instance exists
+    CHECK(PF::destroyProtocol(&p));
+    p = PF::loadProtocol("ext");
+    CHECK(p != nullptr && p->protocolType() == EXT && p->isPaired(addr(0x51)));
+    ProtocolDescription d;
+    CHECK(PF::describeStoredProtocol("ext", d) && d.type == EXT);
+    CHECK(d.details.size() == 1 && d.details[0].first == "Radio" && d.details[0].second == "test");
+    if(p) PF::destroyProtocol(&p);
+
+    // A build without the registration: the stored protocol stays, can't be loaded, is listed as unknown
+    CHECK(!PF::unregisterProtocol(MONACO_XBEE));                               // the library's own stay
+    CHECK(PF::unregisterProtocol(EXT));
+    CHECK(PF::loadProtocol("ext") == nullptr);
+    auto names = PF::storedProtocolNames();
+    CHECK(std::find(names.begin(), names.end(), "ext") != names.end());
+    ProtocolDescription d2;
+    CHECK(PF::describeStoredProtocol("ext", d2) && d2.type == EXT && d2.details.empty());
+    CHECK(std::string(protocolTypeName(d2.type)) == "Unknown");
+
+    // An instance that says it is of another type is refused (it would get lost in destroy and storage)
+    CHECK(PF::registerProtocol(ProtocolType('8'), "Liar", create));
+    CHECK(PF::getOrCreateProtocol(ProtocolType('8')) == nullptr);
+    CHECK(PF::unregisterProtocol(ProtocolType('8')));
+
+    PF::eraseAll();
+    PF::setMemoryReadFunction([](uint8_t, void*, size_t) { return false; });
+    PF::setMemoryWriteFunction([](uint8_t, const void*, size_t) { return false; });
+}
+
 int main(int argc, char** argv) {
     printGolden = argc > 1 && std::string(argv[1]) == "--print-golden";
     testWireFormat();
@@ -1595,6 +1678,7 @@ int main(int argc, char** argv) {
     testVersions(dir);
     testActions();
     testStorage(dir);
+    testProtocolRegistration();
     ::printf("%d checks, %d failed\n", checks, failures);
     if(failures == 0) ::printf("host tests PASSED\n");
     return failures == 0 ? 0 : 1;

@@ -105,8 +105,10 @@ does for the receiver: that code is inside the droid).
 
 **The protocol class** implements:
 
-- `protocolType()`: a new value in `ProtocolType` and `protocolTypeName()` ([src/BBRTypes.h](src/BBRTypes.h)).
-  The value is stored on the boards, so never reuse or change one. `SPEKTRUM_DSSS` is reserved already.
+- `protocolType()`: for a protocol in the library, a new letter in `ProtocolType` ([src/BBRTypes.h](src/BBRTypes.h))
+  and its name in `builtInProtocolName()` ([src/BBRProtocolRegistry.cpp](src/BBRProtocolRegistry.cpp)); for one
+  outside it, the value it registers with (see "Outside the library" below). The value is stored on the boards,
+  so never reuse or change one. `SPEKTRUM_DSSS` is reserved already.
 - `init()` / `deinit()` (call `Protocol::deinit()`): bring the radio up and down.
 - `numTransmitterTypes()`, `numChannels()`, `createTransmitter()`, `createReceiver()`.
 - `discoverNodes()`: fill `discoveredNodes_`. A protocol without discovery (bind by button, fixed ID) can offer
@@ -150,11 +152,28 @@ behaviour that [doc/Safety.md](doc/Safety.md) promises:
 - `MReceiver::incomingControlPacket()` ([src/MCS/BBRMReceiver.cpp](src/MCS/BBRMReceiver.cpp)) does all this
   for Monaco.
 
-**Factory and apps.** Create the protocol in `ProtocolFactory::getOrCreateProtocol()`; if it stores settings,
-decode them in `describeStoredProtocol()` ([src/BBRProtocolFactory.cpp](src/BBRProtocolFactory.cpp)). Monaco
+**Factory and apps.** In the library, create the protocol in `createBuiltIn()` and list it in
+`builtInAvailable()`; if it stores settings, decode them in `describeStoredProtocol()`
+([src/BBRProtocolFactory.cpp](src/BBRProtocolFactory.cpp)). Monaco
 Remotes and Monaco Deck list their transports by type: grep [`apps/MonacoRemotes/src`](apps/MonacoRemotes/src/) and
 [`apps/MonacoDeck/src`](apps/MonacoDeck/src/) for `DROIDDEPOT_BLE` to find the menus, setup dialogs and status icons to extend. For a
 first pull request, the library side plus an example in [`examples/`](examples/) is fine; the apps can follow.
+
+**Outside the library.** A protocol can also live in your own code or library, without changing BBRemotes:
+register it once at startup, before anything is loaded from storage.
+
+```cpp
+ProtocolFactory::registerProtocol(ProtocolType('7'), "My radio", []() -> Protocol* { return new MyProtocol; },
+                                  MyProtocol::describeStored);   // optional: decodes your protocolSpecific bytes
+```
+
+Pick a digit '0'..'9' or punctuation for the type: the library's own types are letters. The factory refuses a
+type that is taken (the library's own, also those your target can't build, or another registered protocol), and
+an instance whose `protocolType()` differs from the type it was registered under. A stored protocol whose type
+the running firmware hasn't registered stays in storage untouched: it can't be loaded, and it is listed as
+"Unknown". Monaco Remotes and Monaco Deck don't offer registered protocols in their menus yet, so this route is
+for droids and your own transmitters for now. The test `testProtocolRegistration()` in
+[test/host/test_main.cpp](test/host/test_main.cpp) shows the whole round trip.
 
 **Tests.** Golden bytes for your frame encoding and decoding in the host tests, like `testWireFormat()`. For a
 receiver also the safety behaviour: no failsafe watchdog means refusal, timeout means failsafe values, arming

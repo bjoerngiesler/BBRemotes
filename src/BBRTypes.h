@@ -39,7 +39,12 @@ struct BBR_PACKED NodeAddr {
 };
 bool operator<(const NodeAddr& a1, const NodeAddr& a2);
 
-//! Central registry for protocol types.  
+/**
+ * Protocol types. The value is stored on the boards with each protocol, so it never changes once used.
+ * The letters are the library's; protocols from outside the library pick a value of their own and register
+ * it with `ProtocolFactory::registerProtocol()` (use the digits '0'..'9' and punctuation, which the library
+ * leaves free), e.g. `ProtocolType('7')`.
+ */
 enum ProtocolType {
     MONACO_XBEE       = 'X',
     MONACO_ESPNOW     = 'E',
@@ -52,20 +57,9 @@ enum ProtocolType {
     INVALID_PROTOCOL  = '-'
 };
 
-//! Human-readable name of a protocol type, e.g. "Monaco over UDP".
-inline const char* protocolTypeName(ProtocolType type) {
-    switch(type) {
-    case MONACO_XBEE: return "Monaco over XBee";
-    case MONACO_ESPNOW: return "Monaco over ESPNow";
-    case MONACO_BLE: return "Monaco over BLE";
-    case MONACO_UDP: return "Monaco over UDP";
-    case MONACO_SAT: return "Monaco Satellite";
-    case SPHERO_BLE: return "Sphero over BLE";
-    case DROIDDEPOT_BLE: return "DroidDepot over BLE";
-    case SPEKTRUM_DSSS: return "Spektrum DSSS";
-    default: return "Unknown";
-    }
-}
+//! Human-readable name of a protocol type, e.g. "Monaco over UDP"; for a protocol registered with
+//! `ProtocolFactory::registerProtocol()` the name it registered with, "Unknown" for types this build doesn't know.
+const char* protocolTypeName(ProtocolType type);
 
 //! Typedef for input IDs. Valid input IDs go from 0 to 254.
 typedef uint8_t InputID;
