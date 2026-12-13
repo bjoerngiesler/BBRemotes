@@ -76,7 +76,10 @@ public:
     Parameter& max(double v);
     Parameter& range(double lo, double hi) { return min(lo).max(hi); }
     Parameter& step(double v);            //!< increment for editing, e.g. on a remote's encoder
-    Parameter& help(const std::string& h);
+    //! A literal (or any string that lives as long as the parameter) is kept as a pointer -- on a droid with 32 KB
+    //! of RAM, 40 help texts copied to the heap took 2 KB. Never pass a temporary's c_str().
+    Parameter& help(const char* h);
+    Parameter& help(const std::string& h);  //!< copied
     Parameter& readOnly(bool ro = true);  //!< can't be set through set*() (code may still change the variable)
     //! Value is never sent over the network or shown on the console ("****"), but can be set -- for passwords.
     Parameter& secret(bool s = true);
@@ -89,7 +92,8 @@ public:
     bool isReadOnly() const { return readOnly_; }
     bool isSecret() const { return secret_; }
     uint8_t maxLength() const { return type_ == TYPE_STRING ? uint8_t(max_.i) : 0; } //!< strings only
-    const std::string& helpText() const { return help_; }
+    std::string helpText() const { return helpOwned_ ? *helpOwned_ : std::string(helpLiteral_ ? helpLiteral_ : ""); }
+    bool hasHelp() const { return helpOwned_ ? !helpOwned_->empty() : (helpLiteral_ != nullptr && *helpLiteral_ != 0); }
     ParameterValue minValue() const { return min_; }
     ParameterValue maxValue() const { return max_; }
     ParameterValue stepValue() const { return step_; }
@@ -120,19 +124,22 @@ public:
 
     // For the registry: assign without checks and callbacks (loading), and the registry-wide callback.
     void assignSilently(ParameterValue v) { if(setter_) setter_(v); }
-    void assignStringSilently(const std::string& s) { if(stringSetter_) stringSetter_(s); }
+    void assignStringSilently(const std::string& s) { if(str_ && str_->set) str_->set(s); }
     void setRegistryCallback(std::function<void(Parameter&, Source)> cb) { registryCB_ = cb; }
 
     static ParameterValue fromDouble(Type type, double v);
     static double toDouble(Type type, ParameterValue v);
 
 protected:
-    std::string name_, help_;
+    // Kept small: a droid has dozens of these on a 32 KB heap.
+    std::string name_;
+    const char* helpLiteral_ = nullptr;
+    std::unique_ptr<std::string> helpOwned_;
     Type type_;
     std::function<ParameterValue()> getter_;
     std::function<void(ParameterValue)> setter_;
-    std::function<std::string()> stringGetter_;
-    std::function<void(const std::string&)> stringSetter_;
+    struct StringAccess { std::function<std::string()> get; std::function<void(const std::string&)> set; };
+    std::unique_ptr<StringAccess> str_;     //!< string parameters only
     bool hasMin_ = false, hasMax_ = false, readOnly_ = false, secret_ = false;
     ParameterValue min_, max_, step_;
     std::function<void(Parameter&, Source)> changeCB_, registryCB_;

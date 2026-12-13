@@ -1034,13 +1034,24 @@ bool MProtocol::incomingPairingPacket(const NodeAddr& addr, MPacket::PacketSourc
 				return refuse(MPairingPacket::PAIRING_REPLY_NO_KEY);
 			}
 			// The challenge: our key ID and a fresh random number. The requester answers with a proof.
-			if(challenges_.size() >= 4 && challenges_.find(addr) == challenges_.end()) challenges_.erase(challenges_.begin());
+			// The same request again shortly after (a radio that delivers a frame twice -- seen on XBee): the same
+			// challenge again. A new nonce would make the proof for the first one look like a wrong password.
+			uint8_t rolesByte;
+			memcpy(&rolesByte, ((const uint8_t*)&r) + 4, 1);   // request byte 5 (roles and version)
+			auto old = challenges_.find(addr);
+			bool repeat = old != challenges_.end() && WRAPPEDDIFF(millis(), old->second.sinceMS, ULONG_MAX) < 500 &&
+			              old->second.rolesByte == rolesByte && old->second.name == std::string(r.name);
+			if(challenges_.size() >= 4 && old == challenges_.end()) challenges_.erase(challenges_.begin());
 			PendingChallenge& c = challenges_[addr];
-			randomBytes(c.nonce, sizeof c.nonce);
-			memcpy(&c.rolesByte, ((const uint8_t*)&r) + 4, 1);   // request byte 5 (roles and version)
-			c.name = r.name;
-			c.asConfigurator = r.pairAsConfigurator; c.asTransmitter = r.pairAsTransmitter; c.asReceiver = r.pairAsReceiver;
-			c.sinceMS = millis();
+			if(repeat) {
+				printf("Same pairing request from %s again: same challenge\n", addr.toString().c_str());
+			} else {
+				randomBytes(c.nonce, sizeof c.nonce);
+				c.rolesByte = rolesByte;
+				c.name = r.name;
+				c.asConfigurator = r.pairAsConfigurator; c.asTransmitter = r.pairAsTransmitter; c.asReceiver = r.pairAsReceiver;
+				c.sinceMS = millis();
+			}
 			MPacket ch;
 			ch.source = source_;
 			ch.type = MPacket::PACKET_TYPE_PAIRING;

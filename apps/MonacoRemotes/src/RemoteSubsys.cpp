@@ -600,8 +600,12 @@ Result RemoteSubsys::handleTelemCommand(const std::vector<String>& words, Consol
     }
     if(words[1] != "channels" && words[1] != "dump") return RES_CMD_INVALID_ARGUMENT;
 
+    // An XBee droid is paired on the remotes' own link ("default", the interremote protocol), so that one counts
+    // too. On the left remote its receivers are droids (the right remote pairs as a transmitter); on the right
+    // remote the left one is a receiver, so only the left remote asks.
+    if(!isLeftRemote) { stream->printf("Only on the left remote.\n"); return RES_CMD_FAILURE; }
     Protocol* proto = current_;
-    if(proto == nullptr || proto == interremote_) { stream->printf("No droid protocol loaded.\n"); return RES_CMD_FAILURE; }
+    if(proto == nullptr) { stream->printf("No droid protocol loaded.\n"); return RES_CMD_FAILURE; }
     const NodeDescription* droid = nullptr;
     for(auto& n: proto->pairedNodes()) if(n.isReceiver) { droid = &n; break; }
     if(droid == nullptr) { stream->printf("No droid paired on the current protocol.\n"); return RES_CMD_FAILURE; }

@@ -18,7 +18,7 @@ Parameter::Parameter(const std::string& name, Type type,
 
 Parameter::Parameter(const std::string& name, std::function<std::string()> getter,
                      std::function<void(const std::string&)> setter, uint8_t maxLen):
-    name_(name), type_(TYPE_STRING), stringGetter_(getter), stringSetter_(setter) {
+    name_(name), type_(TYPE_STRING), str_(new StringAccess{getter, setter}) {
     if(maxLen > MAX_STRING_PARAM_LEN) maxLen = MAX_STRING_PARAM_LEN;
     min_.raw = 0;
     max_.i = maxLen;
@@ -61,7 +61,8 @@ Parameter& Parameter::min(double v) { if(type_ != TYPE_STRING) { min_ = fromDoub
 Parameter& Parameter::max(double v) { if(type_ != TYPE_STRING) { max_ = fromDouble(type_, v); hasMax_ = (type_ != TYPE_BOOL); } return *this; }
 Parameter& Parameter::step(double v) { if(type_ != TYPE_STRING) step_ = fromDouble(type_, v); return *this; }
 Parameter& Parameter::secret(bool s) { secret_ = s; return *this; }
-Parameter& Parameter::help(const std::string& h) { help_ = h; return *this; }
+Parameter& Parameter::help(const char* h) { helpLiteral_ = h; helpOwned_.reset(); return *this; }
+Parameter& Parameter::help(const std::string& h) { helpOwned_.reset(new std::string(h)); helpLiteral_ = nullptr; return *this; }
 Parameter& Parameter::readOnly(bool ro) { readOnly_ = ro; return *this; }
 Parameter& Parameter::onChange(std::function<void(Parameter&, Source)> cb) { changeCB_ = cb; return *this; }
 
@@ -96,12 +97,12 @@ bool Parameter::set(double v, Source source) {
 }
 
 std::string Parameter::stringValue() const {
-    return (type_ == TYPE_STRING && stringGetter_) ? stringGetter_() : valueString();
+    return (type_ == TYPE_STRING && str_ && str_->get) ? str_->get() : valueString();
 }
 
 bool Parameter::setString(const std::string& str, Source source) {
     if(type_ != TYPE_STRING || readOnly_ || str.size() > maxLength()) return false;
-    stringSetter_(str);
+    if(str_ && str_->set) str_->set(str);
     if(changeCB_) changeCB_(*this, source);
     if(registryCB_) registryCB_(*this, source);
     return true;
@@ -132,7 +133,7 @@ static std::string formatValue(Parameter::Type type, ParameterValue v) {
 }
 
 std::string Parameter::valueString() const {
-    if(type_ == TYPE_STRING) return stringGetter_ ? stringGetter_() : "";
+    if(type_ == TYPE_STRING) return (str_ && str_->get) ? str_->get() : "";
     return formatValue(type_, value());
 }
 
@@ -143,7 +144,7 @@ std::string Parameter::description() const {
         snprintf(buf, sizeof(buf), " (max %d chars)", maxLength());
         s += buf;
         if(readOnly_) s += " (read-only)";
-        if(!help_.empty()) s += ": " + help_;
+        if(hasHelp()) s += ": " + helpText();
         return s;
     }
     if(hasMin_ || hasMax_) {
@@ -154,7 +155,7 @@ std::string Parameter::description() const {
         s += "]";
     }
     if(readOnly_) s += " (read-only)";
-    if(!help_.empty()) s += ": " + help_;
+    if(hasHelp()) s += ": " + helpText();
     return s;
 }
 
