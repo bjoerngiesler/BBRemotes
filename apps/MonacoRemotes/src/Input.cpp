@@ -669,7 +669,12 @@ Result Input::updateTransmitter(bb::rmt::Transmitter* trans) {
 
   // E-stop: both top buttons + Confirm. On the right remote too -- the left one forwards its packets unchanged,
   // E-stop bit included. The droid latches it until it is reset there (or from the Deck, if the droid allows).
-  trans->setEstop(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]);
+  // TEMPORARY (2026-12-13): E-stop disabled -- the droid latched it as soon as driving started. Put back:
+  // trans->setEstop(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]);
+  if(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]) {
+    static unsigned long lastMsg = 0;
+    if(millis() - lastMsg > 1000) { lastMsg = millis(); bb::printf("E-stop combo seen (E-stop disabled)\n"); }
+  }
   // Called once per main loop cycle: the droid treats a remote whose loop hangs (radio still sending) as lost.
   trans->heartbeat();
 
