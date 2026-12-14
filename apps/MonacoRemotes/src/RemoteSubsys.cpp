@@ -73,6 +73,10 @@ static const char *HELP =
 "\tspectrum {current|inter}             Measure how busy each radio channel is (interrupts the link briefly)\n"\
 "\tsyncright                            Left remote: bring the right remote's settings in line now\n"\
 "\tsatbridge {xbee|espnow|ble|udp} [<ch>]  Sat Bridge mode: radio <-> this USB port, until power cycle\n"\
+"\ttestdrive {drive|turn} <speed> <s> [<n>]\n"\
+"\t                                     Controller tuning: stick to +speed (max 0.4) for <s> (max 3) s, pause\n"\
+"\t                                     2.5 s, -speed, pause; <n> times (max 5). Any stick or button input\n"\
+"\t                                     ends it. \"testdrive stop\" ends it, \"testdrive\" shows it.\n"\
 "\tincpos [reset|begin|end]             Incremental translation: position and last gesture, reset to 0, or a\n"\
 "\t                                     gesture without the button (for tests)\n"\
 "\tchannel {current|inter} [<ch>]       Show the channel, or move this node and all paired nodes to <ch>\n"\
@@ -1005,6 +1009,26 @@ Result RemoteSubsys::handleConsoleCommand(const std::vector<String>& words, Cons
         rightSyncPending_ = !syncRightRemote(stream);
         if(rightSyncPending_) rightSyncAtMs_ = millis() + RIGHT_SYNC_RETRY_MS;
         return rightSyncPending_ ? RES_CMD_FAILURE : RES_OK;
+    }
+
+    if(words[0] == "testdrive") {
+        if(words.size() == 1) { Input::inst.printTestDrive(stream); return RES_OK; }
+        if(words.size() == 2 && words[1] == "stop") { Input::inst.stopTestDrive("stopped from the console"); return RES_OK; }
+        if(words.size() < 4 || words.size() > 5) return RES_CMD_INVALID_ARGUMENT_COUNT;
+        Input::TestDriveAxis axis;
+        if(words[1] == "drive") axis = Input::TESTDRIVE_DRIVE;
+        else if(words[1] == "turn") axis = Input::TESTDRIVE_TURN;
+        else return RES_CMD_INVALID_ARGUMENT;
+        if(Input::inst.testDriveActive()) { stream->printf("A test drive is running -- \"testdrive stop\" first.\n"); return RES_CMD_FAILURE; }
+        float speed = words[2].toFloat(), secs = words[3].toFloat();
+        int n = words.size() == 5 ? words[4].toInt() : 1;
+        if(n < 1) return RES_CMD_INVALID_ARGUMENT;
+        if(!Input::inst.startTestDrive(axis, speed, secs, unsigned(n))) {
+            stream->printf("Not started: speed 0..%.1f, legs 0..%.0f s, 1..%u repeats, and stick and buttons at rest.\n",
+                           Input::TESTDRIVE_MAX_SPEED, Input::TESTDRIVE_MAX_LEG_S, Input::TESTDRIVE_MAX_REPEATS);
+            return RES_CMD_INVALID_ARGUMENT;
+        }
+        return RES_OK;
     }
 
     if(words[0] == "incpos") {

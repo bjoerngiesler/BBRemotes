@@ -468,9 +468,76 @@ void Input::update() {
       rotP = 0; rotR = 0; rotH = 0;
     }
   }
+
+  applyTestDrive();
 }
 
 // (end of update)
+
+bool Input::startTestDrive(TestDriveAxis axis, float speed, float legSeconds, unsigned repeats) {
+  if(speed <= 0 || speed > TESTDRIVE_MAX_SPEED || legSeconds <= 0 || legSeconds > TESTDRIVE_MAX_LEG_S ||
+     repeats < 1 || repeats > TESTDRIVE_MAX_REPEATS) return false;
+  // someone is driving: don't take over (joyH/V are the real stick here, no test is running)
+  if(fabs(joyH) > TESTDRIVE_STICK_REST || fabs(joyV) > TESTDRIVE_STICK_REST || anyButtonPressed()) return false;
+  testDrive_.axis = axis;
+  testDrive_.speed = speed;
+  testDrive_.legS = legSeconds;
+  testDrive_.repeats = repeats;
+  testDrive_.startMs = millis();
+  testDrive_.phase = -1;
+  testDrive_.active = true;
+  // remote ms: the same clock as the first column of "telem dump" ($TF,<remote ms>,...)
+  bb::printf("testdrive start %lu ms: %s speed %.2f, legs %.1f s, %u repeats\n", testDrive_.startMs,
+             axis == TESTDRIVE_DRIVE ? "drive" : "turn", speed, legSeconds, repeats);
+  return true;
+}
+
+void Input::stopTestDrive(const char* why) {
+  if(!testDrive_.active) return;
+  testDrive_.active = false;
+  bb::printf("testdrive end %lu ms: %s\n", millis(), why);
+}
+
+void Input::printTestDrive(ConsoleStream* stream) {
+  if(!testDrive_.active) { stream->printf("No test drive running.\n"); return; }
+  stream->printf("Test drive: %s speed %.2f, legs %.1f s, %u repeats, phase %d, %.1f s in\n",
+                 testDrive_.axis == TESTDRIVE_DRIVE ? "drive" : "turn", testDrive_.speed, testDrive_.legS,
+                 testDrive_.repeats, testDrive_.phase, (millis() - testDrive_.startMs) / 1e3f);
+}
+
+void Input::applyTestDrive() {
+  if(!testDrive_.active) return;
+  // joyH/V and the buttons are the real stick and buttons here, read above: the person wins
+  if(fabs(joyH) > TESTDRIVE_STICK_ABORT || fabs(joyV) > TESTDRIVE_STICK_ABORT || anyButtonPressed()) {
+    joyH = joyV = 0;
+    stopTestDrive("manual input");
+    return;
+  }
+
+  float t = (millis() - testDrive_.startMs) / 1e3f;
+  float value = 0;
+  int phase;
+  if(t < TESTDRIVE_LEAD_S) {
+    phase = -1;
+  } else {
+    float cycle = 2 * (testDrive_.legS + TESTDRIVE_PAUSE_S);
+    float tc = t - TESTDRIVE_LEAD_S;
+    unsigned rep = unsigned(tc / cycle);
+    if(rep >= testDrive_.repeats) { joyH = joyV = 0; stopTestDrive("done"); return; }
+    float tr = tc - rep * cycle;
+    int p = tr < testDrive_.legS ? 0 : tr < testDrive_.legS + TESTDRIVE_PAUSE_S ? 1 :
+            tr < 2 * testDrive_.legS + TESTDRIVE_PAUSE_S ? 2 : 3;
+    phase = int(rep) * 4 + p;
+    if(p == 0) value = testDrive_.speed;
+    else if(p == 2) value = -testDrive_.speed;
+  }
+  if(phase != testDrive_.phase) {
+    testDrive_.phase = phase;
+    if(phase >= 0) bb::printf("testdrive phase %d at %lu ms: stick %+.2f\n", phase, millis(), value);
+  }
+  joyH = testDrive_.axis == TESTDRIVE_TURN ? value : 0;
+  joyV = testDrive_.axis == TESTDRIVE_DRIVE ? value : 0;
+}
 float Input::secondsSinceLastMotion() {
   return WRAPPEDDIFF(millis(), lastMotionMS_, ULONG_MAX) / 1e3;
 }

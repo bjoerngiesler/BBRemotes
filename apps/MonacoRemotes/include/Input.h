@@ -76,6 +76,22 @@ public:
   void setIncrementalRot(Button btn);
   Button incrementalRot() { return incrementalRot_; }
 
+  //! Scripted stick for controller tuning (console "testdrive"): per repeat a step to +speed for legSeconds,
+  //! a pause at 0, the same to -speed, a pause. Axis: the stick's vertical (drive) or horizontal (turn) axis.
+  //! Moving the real stick (TESTDRIVE_STICK_ABORT) or any button ends it at once; it always ends with the stick at 0.
+  enum TestDriveAxis { TESTDRIVE_DRIVE = 0, TESTDRIVE_TURN = 1 };
+  static constexpr float TESTDRIVE_MAX_SPEED = 0.4f;     // stick deflection
+  static constexpr float TESTDRIVE_MAX_LEG_S = 3.0f;
+  static constexpr unsigned TESTDRIVE_MAX_REPEATS = 5;
+  static constexpr float TESTDRIVE_PAUSE_S = 2.5f;       // at 0 after each leg: time to settle, and to measure it
+  static constexpr float TESTDRIVE_LEAD_S = 1.0f;        // at 0 before the first leg: the baseline
+  static constexpr float TESTDRIVE_STICK_REST = 0.05f;   // a resting stick may drift this far off centre...
+  static constexpr float TESTDRIVE_STICK_ABORT = 0.1f;   // ...and moving it this far ends the test
+  bool startTestDrive(TestDriveAxis axis, float speed, float legSeconds, unsigned repeats);
+  void stopTestDrive(const char* why);
+  bool testDriveActive() { return testDrive_.active; }
+  void printTestDrive(ConsoleStream* stream);
+
   //! How a function button (1..4, Joy) behaves. Immediate: state follows the button. Toggle: each push flips it.
   enum ButtonMode { BUTTON_MODE_IMMEDIATE = 0, BUTTON_MODE_TOGGLE = 1 };
   void setButtonMode(Button btn, ButtonMode mode);
@@ -194,6 +210,16 @@ protected:
   bb::IMU imu_;
   unsigned long lastMotionMS_;
   bool joyAtZero_;
+
+  struct TestDrive {
+    bool active = false;
+    TestDriveAxis axis = TESTDRIVE_DRIVE;
+    float speed = 0, legS = 0;
+    unsigned repeats = 0;
+    unsigned long startMs = 0;
+    int phase = -1;               // -1 lead; then 4 per repeat: +leg, pause, -leg, pause
+  } testDrive_;
+  void applyTestDrive();
 
   float lastEncDeg_;
   bb::LowPassFilter encTurnFilter_;
