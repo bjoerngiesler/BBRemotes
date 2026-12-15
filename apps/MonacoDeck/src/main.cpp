@@ -1473,8 +1473,11 @@ int main(int argc, char** argv) {
             c.rect(bx, by, bw, bh, bg, 14);
             c.frame(bx, by, bw, bh, IM_COL32(255, 220, 210, 255), 14);
             const char* btext = latched ? "Reset E-stop" : st.estopSending ? "E-STOP sent" : "E-STOP";
-            c.textCentered(640, by + 14, 30, ui::TEXT, btext);
-            c.textCentered(640, by + bh + 2, 14, ui::MUTED, "or L1 + R1 + Start");
+            if(latched) c.textCentered(640, by + 14, 30, ui::TEXT, btext);
+            else {   // the combo inside the button, where the stage can't cover it (it triggers, it doesn't reset)
+                c.textCentered(640, by + 6, 26, ui::TEXT, btext);
+                c.textCentered(640, by + 35, 14, ui::TEXT, "or L1 + R1 + Start");
+            }
             ImGui::SetNextWindowPos(c.P(bx, by)); ImGui::SetNextWindowSize(ImVec2(bw * s, bh * s));
             ImGui::Begin("##estop", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
             ImGui::SetCursorPos(ImVec2(0, 0));
