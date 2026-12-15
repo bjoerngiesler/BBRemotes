@@ -240,7 +240,9 @@ All of these keep the plugin outside the send path.
    Monaco transmitter's primary/secondary packet, the SatBridge's channel reasons and the remote E-stop reset (a
    Monaco request the droid must allow); the protocol type only for Sphero and Droid Depot extras. Protocols by
    type come from `ProtocolFactory` (the commercial ones too now), with `configure` before `init()`.
-5. An example plugin in `examples/DeckPlugin`, from `udptwo`.
+5. Done: an example plugin in `examples/DeckPlugin`, from `udptwo` (Monaco over UDP as type `'1'`, transport
+   `example/udp`). Built with Deck, shipped in the app's plugins folder on all three platforms, and CI checks it
+   loads from each package.
 
 **Verify:** `make check` with the example plugin: a setup on its transport reaches `monaco_rx` over loopback,
 with mappings, parameters and telemetry, as the built-in UDP does today. (Done for `--transport`: "plugin load

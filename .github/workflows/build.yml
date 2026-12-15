@@ -4,9 +4,10 @@
 #  - on every push and pull request: downloadable from the run's page (Actions -> the run -> Artifacts),
 #  - for a version tag (v0.1, v1.0.2, ...): also attached to a GitHub Release, once all three builds have passed.
 #
-# Linux: built on Ubuntu 22.04 (glibc 2.35), with SDL3 and the C++ runtime linked in, so the binaries run on any newer
-# distribution; at run time they only need glibc, libsystemd (Bluetooth LE through BlueZ) and the desktop's own
-# graphics, sound and input libraries, which SDL loads when it starts.
+# Linux: built on Ubuntu 22.04 (glibc 2.35), with SDL3 linked in, so the binaries run on any newer distribution; at
+# run time they only need glibc, the C++ runtime (libstdc++, shared with plugins), libsystemd (Bluetooth LE through
+# BlueZ) and the desktop's own graphics, sound and input libraries, which SDL loads when it starts.
+# All three: the example plugin (examples/DeckPlugin) in the app's plugins folder, checked to load from the package.
 # macOS: SDL3 linked in, for macOS 11 and newer; the app bundles are signed ad hoc only (no Apple Developer ID), so
 # macOS asks once before opening them (README-macOS.txt in the zip).
 # Windows: built with MinGW-w64 (MSYS2, UCRT), SDL3 and the C++ runtime linked in: single .exe files for Windows 10 and
@@ -108,6 +109,8 @@ jobs:
             echo "$b: $(lipo -archs "$b")"; otool -L "$b" | tail -n +2
           done
           codesign -v --deep $d/*.app
+          echo "--- plugins in the app:"
+          MONACO_PREF_DIR=$RUNNER_TEMP/plugpref $d/"Monaco Deck.app"/Contents/MacOS/MonacoDeck --plugin-list
           ditto -c -k --norsrc --keepParent $d $d.zip
 
       - uses: actions/upload-artifact@v4
@@ -172,8 +175,12 @@ jobs:
           cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
           mkdir -p $d/models && for m in apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py   # droid models (URDF), found next to the programs
           cp -r apps/MonacoDeck/skins $d/skins   # the skins that come with Monaco Deck, also next to it
+          mkdir -p $d/plugins && cp apps/MonacoDeck/build/plugins/example.so $d/plugins/   # the example plugin
+          strip --strip-unneeded $d/MonacoDeck $d/libbbremotes.so $d/monaco_simbridge $d/monaco_rx $d/monaco_tx $d/plugins/*.so   # no debug symbols: a fraction of the size
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
           $d/MonacoDeck --version >> $d/VERSION.txt
+          echo "--- plugins next to the program:"
+          MONACO_PREF_DIR=$RUNNER_TEMP/plugpref $d/MonacoDeck --plugin-list
           echo "--- what the binaries need at run time:"
           for b in $d/MonacoDeck $d/libbbremotes.so $d/monaco_simbridge; do echo "$b:"; ldd $b; done
           echo "--- newest glibc symbol used:"
@@ -261,7 +268,8 @@ jobs:
              apps/MonacoHostTools/monaco_rx.exe apps/MonacoHostTools/monaco_tx.exe apps/MonacoHostTools/viewer.html $d/
           # Monaco Deck, its BBRemotes DLL and plugins share one C++ runtime (apps/MonacoDeck/doc/plugins.md)
           cp /ucrt64/bin/libstdc++-6.dll /ucrt64/bin/libgcc_s_seh-1.dll /ucrt64/bin/libwinpthread-1.dll $d/
-          strip $d/*.exe $d/bbremotes.dll   # without the debug symbols: a fraction of the size
+          mkdir -p $d/plugins && cp apps/MonacoDeck/build/plugins/example.dll $d/plugins/   # the example plugin
+          strip $d/*.exe $d/bbremotes.dll $d/plugins/*.dll   # without the debug symbols: a fraction of the size
           for m in apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py
           cp -r apps/MonacoDeck/skins $d/skins
           cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
@@ -280,10 +288,14 @@ jobs:
 
           Your own models go in %APPDATA%\Bavarian Builders\MonacoDeck\models, your own skins in ...\MonacoDeck\skins
           (see Settings > Display).
+
+          plugins: the example plugin, which adds the transport "Example: Monaco over UDP" (Settings > Display, Plugins).
           EOF
           sed -i 's/$/\r/' $d/README-Windows.txt   # Notepad-friendly line ends
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
           $d/MonacoDeck.exe --version >> $d/VERSION.txt
+          echo "--- plugins next to the program:"
+          MONACO_PREF_DIR=$RUNNER_TEMP/plugpref $d/MonacoDeck.exe --plugin-list
           echo "--- DLLs the programs need (Windows' own; Monaco Deck also bbremotes.dll and the C++ runtime next to it):"
           for b in $d/*.exe $d/bbremotes.dll; do echo "$b: $(objdump -p "$b" | awk '/DLL Name/ {printf "%s ", $3}')"; done
           echo "--- UTF-8 manifest embedded:"

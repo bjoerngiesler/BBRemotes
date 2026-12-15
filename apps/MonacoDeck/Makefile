@@ -78,6 +78,12 @@ endif
 PLUGDIR  := $(BUILD)/testplugins
 TESTPLUGINS := $(PLUGDIR)/hello.$(PLUGEXT) $(PLUGDIR)/udptwo.$(PLUGEXT) $(PLUGDIR)/mismatch.$(PLUGEXT)
 PLUGCXX  := -std=gnu++17 -O2 -g -Wall -Wno-unused -DBBR_HOST=1 -fvisibility=hidden $(LIBPIC) -I$(HOST)/include -I$(LIB) -Iplugin $(PLATFORM_CXXFLAGS)
+# The example plugin (examples/DeckPlugin), built with Deck: it ships in the app's plugins folder (macOS: in the
+# bundle's PlugIns, next to the library in Frameworks), so a package shows that plugins load
+EXAMPLEPLUG := $(BUILD)/plugins/example.$(PLUGEXT)
+ifeq ($(PLATFORM),macos)
+EXAMPLE_RPATH := -Wl,-rpath,@loader_path/../Frameworks
+endif
 # Windows: a window program (no console window opening with it; output still goes to a file or pipe it is
 # redirected to), with the logo as its icon and a manifest (host/windows.manifest: UTF-8 paths)
 ifeq ($(PLATFORM),windows)
@@ -85,7 +91,7 @@ OBJ      += $(BUILD)/icon.o
 LDFLAGS  += -mwindows
 endif
 
-all: $(APP)$(EXE)
+all: $(APP)$(EXE) $(EXAMPLEPLUG)
 
 # Objects depend on this Makefile: changed flags (e.g. ImDrawIdx) must rebuild everything
 $(BUILD)/bbr/%.o: ../../%.cpp Makefile
@@ -133,6 +139,9 @@ plugins: $(TESTPLUGINS)
 $(PLUGDIR)/%.$(PLUGEXT): test/plugins/%.cpp plugin/MonacoDeckPlugin.h $(SHLIB) Makefile
 	@mkdir -p $(PLUGDIR)
 	$(CXX) $(PLUGCXX) -shared $< $(LINKLIB) $(PLATFORM_LDFLAGS) -o $@
+$(EXAMPLEPLUG): ../../examples/DeckPlugin/ExamplePlugin.cpp plugin/MonacoDeckPlugin.h $(SHLIB) Makefile
+	@mkdir -p $(dir $@)
+	$(CXX) $(filter-out -g,$(PLUGCXX)) -shared $< $(LINKLIB) $(EXAMPLE_RPATH) $(PLATFORM_LDFLAGS) -o $@   # no -g: no .dSYM in the bundle
 
 $(BUILD)/icon.o: assets/bavarian_builders_logo.ico $(HOST)/windows.manifest
 	@mkdir -p $(BUILD)
@@ -147,16 +156,16 @@ ifeq ($(PLATFORM),macos)
 all: $(BUILD)/bundle.stamp
 endif
 app: $(BUILD)/bundle.stamp
-$(BUILD)/bundle.stamp: $(APP) $(SHLIB) ../tools/make_app_bundle.sh assets/bavarian_builders_logo.png $(wildcard ../models/*/*) $(wildcard skins/*/*)
+$(BUILD)/bundle.stamp: $(APP) $(SHLIB) $(EXAMPLEPLUG) ../tools/make_app_bundle.sh assets/bavarian_builders_logo.png $(wildcard ../models/*/*) $(wildcard skins/*/*)
 	@rm -rf $(BUILD)/models && mkdir -p $(BUILD)/models
 	@for d in ../models/*; do if [ -f $$d/model.urdf ]; then cp -R $$d $(BUILD)/models/; fi; done   # (no trailing / : macOS cp would copy the contents)
 	@rm -f $(BUILD)/models/*/*.py
 	@rm -rf $(BUILD)/skins && cp -R skins $(BUILD)/skins   # the skins that come with the app (doc/skins.md)
 	@../tools/make_app_bundle.sh . "$(BUNDLE)" $(APP) org.bavarianbuilders.MonacoDeck $(BBR_VERSION) assets/bavarian_builders_logo.png \
-	    $(SHLIB)=Frameworks/$(SHLIB) $(BUILD)/models=Resources/models $(BUILD)/skins=Resources/skins
+	    $(SHLIB)=Frameworks/$(SHLIB) $(BUILD)/plugins=PlugIns $(BUILD)/models=Resources/models $(BUILD)/skins=Resources/skins
 	@touch $@
 
-check: $(APP)$(EXE) $(TESTPLUGINS)
+check: $(APP)$(EXE) $(TESTPLUGINS) $(EXAMPLEPLUG)
 	@# the skins that come with the app: read without a warning
 	@for d in skins/*/; do ./$(APP) --skin-check $$d || exit 1; done
 	@$(MAKE) -s -C ../MonacoHostTools monaco_rx
@@ -187,7 +196,8 @@ check: $(APP)$(EXE) $(TESTPLUGINS)
 	grep -q "^plugin hello (Hello): loaded" $(BUILD)/plugins.log && grep -q "^plugin mismatch (-): refused: built against another" $(BUILD)/plugins.log \
 	    && grep -q "^  transport udptwo/loopback" $(BUILD)/plugins.log && grep -q "goodbye" $(BUILD)/plugins.log \
 	    && MONACO_PREF_DIR=$(BUILD)/plugpref ./$(APP) --plugins $(PLUGDIR) --plugin-list 2>&1 | grep -q "start 2" \
-	    && echo "plugin load check PASSED (loaded, refused, transport, own settings)" || { echo "plugin load check FAILED"; cat $(BUILD)/plugins.log; exit 1; }
+	    && MONACO_PREF_DIR=$(BUILD)/plugpref ./$(APP) --plugins $(BUILD)/plugins --plugin-list 2>&1 | grep -q "^  transport example/udp" \
+	    && echo "plugin load check PASSED (loaded, refused, transport, own settings, example)" || { echo "plugin load check FAILED"; cat $(BUILD)/plugins.log; exit 1; }
 	@rm -f $(BUILD)/monaco_rx_PlugCheck_*; (cd $(BUILD) && ../../MonacoHostTools/monaco_rx --password check-password --battery 7.4,low PlugCheck 9 > plug_rx.log 2>&1) & rxpid=$$!; \
 	MONACO_PREF_DIR=$(BUILD)/plugpref BBR_UDP_IF=127.0.0.1 ./$(APP) --plugins $(PLUGDIR) --transport udptwo/loopback --headless --password check-password \
 	    --pair PlugCheck --config-test --seconds 4 > $(BUILD)/plug_tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \

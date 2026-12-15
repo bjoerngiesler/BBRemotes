@@ -15,12 +15,17 @@ A plugin never changes what Deck sends, or how: see "Safety".
 
 ## Quick start
 
-The test plugins in [`test/plugins`](../test/plugins) are complete examples:
+The example plugin, [`examples/DeckPlugin`](../../../examples/DeckPlugin), is where to start: Monaco over UDP under
+a protocol type of its own, with two settings, commented. Deck's build makes it, and it ships in the app's plugins
+folder, so every package shows that plugins load.
+
+The test plugins in [`test/plugins`](../test/plugins) cover the rest:
 
 - [`hello.cpp`](../test/plugins/hello.cpp): loads, logs, keeps a setting of its own.
 - [`udptwo.cpp`](../test/plugins/udptwo.cpp): a protocol and a transport. Monaco over UDP under its own protocol
   type `'0'`, with two settings. `make check` drives `monaco_rx` through it, with mappings, parameters and
-  telemetry. Start from this one for a real protocol.
+  telemetry.
+- [`mismatch.cpp`](../test/plugins/mismatch.cpp): built against "another" library, so Deck refuses it.
 
 Build Deck, then the test plugins, and see what Deck makes of them:
 
