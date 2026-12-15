@@ -15,6 +15,7 @@
 #include "BBRParameters.h"
 #include "BBRTelemetry.h"
 #include "BBRActions.h"
+#include "BBRCrypto.h"
 
 namespace bb {
 namespace rmt {
@@ -191,6 +192,38 @@ public:
 
     const std::vector<NodeDescription>& pairedNodes() { return pairedNodes_; }
 
+    /**
+     * @}
+     */
+
+    /**
+     * \defgroup pairing_keys Pairing keys and encryption
+     * @{
+     *
+     * Protocols that authenticate pairings and encrypt their links (Monaco, see BBRCrypto.h and doc/Security.md)
+     * take a pairing key -- a password's -- and say why a pairing failed. `supportsPairingKeys()` tells whether a
+     * protocol does; the others ignore the keys, and their pairings fail without a reason (PAIRING_ERROR_NONE).
+     */
+    virtual bool supportsPairingKeys() { return false; }
+    //! This node's key: pairings prove it, the links' encryption comes from it.
+    virtual void setPairingKey(const PairingKey& key) {}
+    virtual const PairingKey& pairingKey() const;
+    void setPairingPassword(const std::string& password) { setPairingKey(PairingKey::fromPassword(password)); }
+    //! The key for the next pairWith() only: another builder's droid.
+    virtual void setNextPairingKey(const PairingKey& key) {}
+    void setNextPairingPassword(const std::string& password) { setNextPairingKey(PairingKey::fromPassword(password)); }
+
+    //! Why the last pairWith() failed (PAIRING_ERROR_NONE if it succeeded, or the protocol doesn't say).
+    enum PairingError { PAIRING_ERROR_NONE, PAIRING_ERROR_TIMEOUT, PAIRING_ERROR_REFUSED, PAIRING_ERROR_PEER_TOO_OLD, PAIRING_ERROR_PEER_TOO_NEW,
+                        PAIRING_ERROR_WRONG_PASSWORD, PAIRING_ERROR_NO_KEY, PAIRING_ERROR_PEER_NO_KEY, PAIRING_ERROR_NOT_AUTHENTIC,
+                        PAIRING_ERROR_TOO_MANY };
+    virtual PairingError lastPairingError() const { return PAIRING_ERROR_NONE; }
+    static const char* pairingErrorText(PairingError e);
+    /**
+     * A paired node that announced another protocol version: its packets are ignored until the versions match
+     * again. PAIRING_ERROR_PEER_TOO_OLD / _TOO_NEW, or PAIRING_ERROR_NONE if it matches or isn't known.
+     */
+    virtual PairingError versionError(const NodeAddr& addr) const { return PAIRING_ERROR_NONE; }
     /**
      * @}
      */

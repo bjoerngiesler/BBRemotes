@@ -227,8 +227,8 @@ private:
     //! The droid we talk to when there are several paired nodes: the one whose telemetry came last, else the
     //! one paired last. Returns false if nothing is paired.
     bool currentDroid(bb::rmt::NodeDescription& node);
-    //! The current droid, if it is a Monaco one (configuration, actions): else false, and the message says why
-    bool currentMonacoDroid(bb::rmt::NodeDescription& node, const char* notPaired, const char* commercial);
+    //! The current droid; else false, and the message says so
+    bool currentDroidOr(bb::rmt::NodeDescription& node, const char* notPaired);
 
     // ---- link thread: setting up the protocol, one function per transport ----
     bool setupProtocol();
@@ -236,7 +236,7 @@ private:
     bb::rmt::MProtocol* setupBLE();
     bb::rmt::MProtocol* setupUDP();
     bb::rmt::Protocol* setupFactory();   // options_.protocol, through ProtocolFactory
-    void adoptMonaco();              // the Monaco parts: password, primary / secondary axes, telemetry frames
+    void adoptDroidMixing();         // mixes on the droid: one half's axes (Monaco: both, as primary and secondary), telemetry frames
     void adoptTransmitterMixing();   // mixes on our side: both halves' axes on one transmitter, default mixes
     bool connectDroid();             // a protocol with connections, droid paired before: (re)connect, with status
     void setCommercialMixes(const bb::rmt::NodeAddr& addr);
@@ -310,11 +310,11 @@ private:
     unsigned long connectTryMs_ = 0;      // when connectDroid() last ran
     std::string bridgeLine_;         // the bridge's own text, collected into lines for the log
 
-    // proto_: the protocol in use; protocol_: the same if it is a Monaco one (droid configuration, telemetry,
-    // model), else nullptr. fromFactory_: proto_ belongs to ProtocolFactory (destroyed through it).
+    // proto_: the protocol in use. Link goes by what it says it does (receiverSideMixing(), requiresConnection(),
+    // the configuration calls' results), not by its class; fromFactory_: it belongs to ProtocolFactory.
     bb::rmt::Protocol* proto_ = nullptr;
-    bb::rmt::MProtocol* protocol_ = nullptr;
     bb::rmt::Transmitter* tx_ = nullptr;
     bool fromFactory_ = false;
+    bool droidMixes_ = false;        // proto_->receiverSideMixing(): mixes on the droid, else here
     HardwareSerial satLink_;
 };

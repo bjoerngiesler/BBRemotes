@@ -223,8 +223,8 @@ bool Link::setupProtocol() {
     if(options_.protocol != INVALID_PROTOCOL) proto_ = setupFactory();
     else proto_ = !options_.satDevice.empty() ? setupSat() : options_.ble ? setupBLE() : setupUDP();
     if(proto_ == nullptr) return false;
-    protocol_ = dynamic_cast<MProtocol*>(proto_);
-    if(protocol_ != nullptr) protocol_->setPairingKey(options_.pairingKey);
+    droidMixes_ = proto_->receiverSideMixing();
+    proto_->setPairingKey(options_.pairingKey);   // protocols without keys ignore it
 
     // what connecting is doing, for the status line (Bluetooth connects can take long)
     if(BLEProtocol* ble = dynamic_cast<BLEProtocol*>(proto_)) ble->setProgressCallback([this](const std::string& what) {
@@ -233,7 +233,7 @@ bool Link::setupProtocol() {
     });
     tx_ = proto_->createTransmitter();
     if(tx_ == nullptr) { fail("The protocol has no transmitter"); return false; }
-    if(protocol_ != nullptr) adoptMonaco();
+    if(droidMixes_) adoptDroidMixing();
     else adoptTransmitterMixing();
     proto_->setTelemetryReceivedCB([this](Protocol*, const NodeAddr& from, uint8_t, const Telemetry& t) {
         std::lock_guard<std::mutex> l(mutex_);
@@ -251,14 +251,16 @@ bool Link::setupProtocol() {
     return true;
 }
 
-void Link::adoptMonaco() {
+// Mixes live on the droid: our axes are one half's, named as the Monaco remotes' (a Monaco transmitter also sends
+// the other half, as the secondary remote: applyInput())
+void Link::adoptDroidMixing() {
     for(AxisID i = 0; i < NUM_AXES; i++) tx_->setAxisName(i, defaultAxisName(i));
     if(!options_.stateFile.empty()) {
         // The pairing (and our copies of the droid's mixes) survive a restart; the protocol saves them on changes.
-        useFileStorage(*protocol_, options_.stateFile);
-        protocol_->restore();
+        useFileStorage(*proto_, options_.stateFile);
+        proto_->restore();
     }
-    protocol_->setTelemetryFrameCallback([this](const NodeAddr&, const TelemetryFrame& f) { onTelemetryFrame(f); });
+    proto_->setTelemetryFrameCallback([this](const NodeAddr&, const TelemetryFrame& f) { onTelemetryFrame(f); });
 }
 
 // Mixes live here, on our side (the commercial droids): the transmitter has both halves' axes, 0..18 the left half
@@ -485,7 +487,6 @@ void Link::run() {
     if(fromFactory_) ProtocolFactory::destroyProtocol(&proto_);
     else delete proto_;
     proto_ = nullptr;
-    protocol_ = nullptr;
     tx_ = nullptr;
     satLink_.end();
 }
@@ -494,7 +495,7 @@ void Link::runCommand(const Command& c) {
     switch(c.type) {
     case DISCOVER:    cmdDiscover(); break;
     case PAIR:        cmdPair(c); break;
-    case SET_KEY:     if(protocol_ != nullptr) protocol_->setPairingKey(c.key); break;
+    case SET_KEY:     proto_->setPairingKey(c.key); break;
     case UNPAIR_ALL:  cmdUnpairAll(); break;
     case RESET_ESTOP: cmdResetEstop(); break;
     case GET_MODEL:   cmdGetModel(); break;
@@ -537,27 +538,29 @@ void Link::applyInput(const ControlInput& in) {
     // A remote pair: the primary packet from one half, the secondary one from the other (axisValues())
     float v[2 * NUM_AXES];
     axisValues(in, v);
-    if(protocol_ == nullptr) {   // mixes on our side: both halves on one transmitter
+    if(!droidMixes_) {   // mixes on our side: both halves on one transmitter
         for(int i = 0; i < 2 * NUM_AXES; i++) tx_->setAxisValue(AxisID(i), v[i], UNIT_UNITY);
         return;
     }
     for(int i = 0; i < NUM_AXES; i++) tx_->setAxisValue(AxisID(i), v[i], UNIT_UNITY);
-    MTransmitter* mtx = (MTransmitter*)tx_;
-    mtx->setSendsSecondary(true);
-    for(int i = 0; i < NUM_AXES; i++) mtx->setSecondaryAxisValue(AxisID(i), v[NUM_AXES + i]);
+    // A Monaco transmitter carries the other half too, as the secondary remote (one packet)
+    if(MTransmitter* mtx = dynamic_cast<MTransmitter*>(tx_)) {
+        mtx->setSendsSecondary(true);
+        for(int i = 0; i < NUM_AXES; i++) mtx->setSecondaryAxisValue(AxisID(i), v[NUM_AXES + i]);
+    }
 }
 
 // Link quality, for the status line (from the droid's telemetry and replies)
 void Link::stepLinkStats() {
-    if(protocol_ == nullptr || protocol_->pairedNodes().empty()) return;
+    if(proto_->pairedNodes().empty()) return;
     NodeAddr from;
     { std::lock_guard<std::mutex> l(mutex_); from = telemetryFrom_; }
-    if(from.isZero()) from = protocol_->pairedNodes()[0].addr;
-    LinkStats ls = protocol_->linkStats(from);
-    MProtocol::PairingError ve = protocol_->versionError(from);
+    if(from.isZero()) from = proto_->pairedNodes()[0].addr;
+    LinkStats ls = proto_->linkStats(from);
+    Protocol::PairingError ve = proto_->versionError(from);
     std::lock_guard<std::mutex> l(mutex_);
     status_.link = ls;
-    status_.versionError = MProtocol::pairingErrorText(ve);
+    status_.versionError = Protocol::pairingErrorText(ve);
 }
 
 // Once paired (also from storage): ask for the model and the telemetry channels, then keep the stream up
@@ -572,7 +575,7 @@ void Link::stepModelQuery() {
         askRetry = waiting && telemetryFrom_ == modelFrom_ && modelFailedMs_ != 0 && telemetryMs_ > modelFailedMs_ &&
                    modelRetries_ < MODEL_RETRIES;
     }
-    if(protocol_ == nullptr || protocol_->pairedNodes().empty() || !(!modelRequested_ || askOther || askRetry)) return;
+    if(proto_->pairedNodes().empty() || !(!modelRequested_ || askOther || askRetry)) return;
     if(!modelRequested_ || askOther) modelRetries_ = 0;
     else modelRetries_++;
     modelRequested_ = true;
@@ -599,10 +602,10 @@ void Link::stepTelemetryStream() {
         status_.frameAgeMs = frameMs_ ? now - frameMs_ : 0;
     }
     NodeDescription droid;
-    if(protocol_ == nullptr || !currentDroid(droid) || !channels) return;
+    if(!currentDroid(droid) || !channels) return;
     if(rate == sent && (rate == 0 || now - telemRenewMs_ < 2000)) return;
     uint8_t ch = 0, parts = 0;
-    bool ok = protocol_->requestTelemetryStream(droid, uint8_t(rate > 255 ? 255 : rate), &ch, &parts);
+    bool ok = proto_->requestTelemetryStream(droid, uint8_t(rate > 255 ? 255 : rate), &ch, &parts);
     std::lock_guard<std::mutex> l(mutex_);
     telemRenewMs_ = now;
     if(ok) telemRateSent_ = rate;
@@ -636,13 +639,13 @@ void Link::stepHold() {
     { std::lock_guard<std::mutex> l(mutex_); g = holdGroup_; i = holdIndex_; ms = holdMs_; }
     bool wanted = g >= 0 && millis() - ms < 150;
     NodeDescription node;
-    if(protocol_ == nullptr || !currentDroid(node)) { heldGroup_ = heldIndex_ = -1; return; }
+    if(!currentDroid(node)) { heldGroup_ = heldIndex_ = -1; return; }
     if(heldGroup_ >= 0 && (!wanted || g != heldGroup_ || i != heldIndex_)) {
-        protocol_->performAction(node, heldGroup_, heldIndex_, ACTION_OFF);
+        proto_->performAction(node, heldGroup_, heldIndex_, ACTION_OFF);
         heldGroup_ = heldIndex_ = -1;
     }
     if(wanted && (heldGroup_ < 0 || millis() - heldRenewMs_ >= 100)) {
-        bool ok = protocol_->performAction(node, g, i, ACTION_ON);
+        bool ok = proto_->performAction(node, g, i, ACTION_ON);
         heldGroup_ = g; heldIndex_ = i; heldRenewMs_ = millis();
         if(!ok) setMessage("The droid refused the action (another remote drives, no link, or E-stop)");
     }
@@ -716,7 +719,7 @@ void Link::updateBattery() {
         if(level != LinkStatus::BATTERY_NONE || volts > 0) text = sp->batteryDescription();
     }
     std::lock_guard<std::mutex> l(mutex_);
-    if(protocol_ != nullptr && status_.haveTelemetry && millis() - telemetryMs_ < 3000) {
+    if(status_.haveTelemetry && millis() - telemetryMs_ < 3000) {
         const Telemetry& t = status_.telemetry;
         volts = t.batteryVoltage > 3.05f ? t.batteryVoltage : 0;
         level = t.batteryStatus == Telemetry::STATUS_ERROR ? LinkStatus::BATTERY_CRITICAL :
@@ -746,8 +749,7 @@ bool Link::currentDroid(NodeDescription& node) {
     return true;
 }
 
-bool Link::currentMonacoDroid(NodeDescription& node, const char* notPaired, const char* commercial) {
-    if(protocol_ == nullptr) { setMessage(commercial); return false; }
+bool Link::currentDroidOr(NodeDescription& node, const char* notPaired) {
     if(!currentDroid(node)) { setMessage(notPaired); return false; }
     return true;
 }
@@ -807,49 +809,62 @@ void Link::cmdDiscover() {
 
 void Link::cmdPair(const Command& c) {
     beginBusy("Pairing with " + c.node.name + "...");
-    if(protocol_ != nullptr && c.key.valid) protocol_->setNextPairingKey(c.key);
+    if(c.key.valid) proto_->setNextPairingKey(c.key);
     bool ok = proto_->pairWith(c.node.descr);
     if(ok) modelRequested_ = false;   // ask the new droid for its model and channels
-    if(ok && protocol_ == nullptr) setCommercialMixes(c.node.descr.addr);   // the handheld's mapping
-    MProtocol::PairingError pe = protocol_ != nullptr ? protocol_->lastPairingError() : MProtocol::PAIRING_ERROR_NONE;
+    if(ok && !droidMixes_) setCommercialMixes(c.node.descr.addr);   // the handheld's mapping
+    Protocol::PairingError pe = proto_->lastPairingError();
     std::string msg = ok ? "Paired with " + c.node.name : "Pairing with " + c.node.name + " failed";
     // e.g. "Droid firmware too old" -- a droid with another Monaco protocol version
-    if(!ok && pe != MProtocol::PAIRING_ERROR_NONE) msg += std::string(": ") + MProtocol::pairingErrorText(pe);
+    if(!ok && pe != Protocol::PAIRING_ERROR_NONE) msg += std::string(": ") + Protocol::pairingErrorText(pe);
     std::lock_guard<std::mutex> l(mutex_);
     endBusyLocked(msg);
-    status_.passwordFor = !ok && (pe == MProtocol::PAIRING_ERROR_WRONG_PASSWORD || pe == MProtocol::PAIRING_ERROR_NO_KEY) ? c.node.name : "";
+    status_.passwordFor = !ok && (pe == Protocol::PAIRING_ERROR_WRONG_PASSWORD || pe == Protocol::PAIRING_ERROR_NO_KEY) ? c.node.name : "";
     status_.pairedKey = ok && c.key.valid ? c.key.toHex() : "";
 }
 
 void Link::cmdResetEstop() {
     NodeDescription droid;
-    bool ok = protocol_ != nullptr && currentDroid(droid) && protocol_->resetRemoteEstop(droid);
+    // a Monaco request, which the droid grants only if it allows remote reset (Receiver::setRemoteEstopReset())
+    MProtocol* monaco = dynamic_cast<MProtocol*>(proto_);
+    bool ok = monaco != nullptr && currentDroid(droid) && monaco->resetRemoteEstop(droid);
     setMessage(ok ? "E-stop reset -- center the sticks to drive" : "E-stop reset refused (the droid must allow remote reset)");
 }
 
-// The droid's model, version, actions and telemetry channels (Monaco droids; commercial ones get theirs from
-// refreshPairedStatus())
+// The droid's model, version, actions and telemetry channels, if the protocol can ask for them. One that can't
+// (the commercial droids) answers none of the questions: the droid info stays as refreshPairedStatus() set it.
 void Link::cmdGetModel() {
     NodeDescription droid;
-    if(protocol_ == nullptr || !currentDroid(droid)) return;
+    if(!currentDroid(droid)) return;
     modelFrom_ = droid.addr;
     beginBusy("Reading the droid's model and telemetry...");
     uint8_t type = 0;
     std::string model;
-    bool okModel = protocol_->retrieveModel(droid, type, model);
+    bool okModel = proto_->retrieveModel(droid, type, model);
     NodeVersion version;
-    bool okVersion = protocol_->retrieveVersion(droid, version);
-    loadActions(droid);
+    bool okVersion = proto_->retrieveVersion(droid, version);
+    std::vector<RemoteActionGroup> groups;
+    bool okActions = proto_->retrieveActions(droid, groups);
     std::vector<RemoteTelemetryChannel> channels;
-    bool okChannels = protocol_->retrieveTelemetryChannels(droid, channels);
+    bool okChannels = proto_->retrieveTelemetryChannels(droid, channels);
+    if(!okModel && !okVersion && !okActions && !okChannels && !droidMixes_) {
+        modelRetries_ = MODEL_RETRIES;   // no use asking again
+        endBusy("");
+        return;
+    }
     modelFailedMs_ = okModel ? 0 : millis();
     std::lock_guard<std::mutex> l(mutex_);
+    {
+        DroidInfo& d = editDroid();
+        d.actionsLoaded = okActions;
+        d.actions = okActions ? groups : std::vector<RemoteActionGroup>();
+    }
     endBusyLocked(okModel ? "Droid model: " + (model.empty() ? std::string("none") : model) + ", " +
                             std::to_string(channels.size()) + " telemetry channels"
                           : "The droid doesn't tell its model (older firmware?)");
     DroidInfo& d = editDroid();
     d.modelKnown = okModel;
-    d.droidType = okModel ? type : protocol_->discoveredDroidType(droid.addr);
+    d.droidType = okModel ? type : proto_->discoveredDroidType(droid.addr);
     d.modelName = okModel ? model : "";
     d.droidVersion = okVersion ? version.toString() : "";
     d.modelColors.clear();
@@ -865,11 +880,10 @@ void Link::cmdGetModel() {
 
 void Link::cmdActions(const Command& c) {
     NodeDescription node;
-    const char* none = "Not paired with a droid that has actions";
-    if(!currentMonacoDroid(node, none, none)) return;
+    if(!currentDroidOr(node, "Not paired with a droid")) return;
     if(c.type == GET_ACTIONS) { loadActions(node); return; }
     bool state = false;
-    bool ok = protocol_->performAction(node, c.a, c.b, ActionValue(int(c.value)), &state);
+    bool ok = proto_->performAction(node, c.a, c.b, ActionValue(int(c.value)), &state);
     if(!ok) { setMessage("The droid refused the action (another remote drives, no link, or E-stop)"); return; }
     std::lock_guard<std::mutex> l(mutex_);
     if(c.a < droid_.actions.size() && c.b < droid_.actions[c.a].actions.size()) editDroid().actions[c.a].actions[c.b].state = state;
@@ -878,40 +892,41 @@ void Link::cmdActions(const Command& c) {
 // The droid's mappings and parameters: read, change, save
 void Link::cmdConfig(const Command& c) {
     NodeDescription node;
-    if(!currentMonacoDroid(node, "Not paired with a droid", "Droid Depot and Sphero droids have fixed mappings and no parameters")) return;
+    if(!currentDroidOr(node, "Not paired with a droid")) return;
+    if(!droidMixes_ && (c.type == GET_INPUTS || c.type == SET_MIX)) { setMessage("This droid's mappings are fixed (kept on the Deck)"); return; }
     static const char* busyTexts[] = {"Reading mappings...", "Sending mapping...", "Reading parameters...", "Setting parameter...", "Setting parameter...", "Saving on the droid..."};
     static_assert(SAVE_PARAMS - GET_INPUTS + 1 == sizeof busyTexts / sizeof busyTexts[0], "busyTexts: one per command");
     beginBusy(busyTexts[c.type - GET_INPUTS]);
     std::string msg;
     if(c.type == GET_INPUTS) {
-        bool ok = protocol_->retrieveInputs(node);
+        bool ok = proto_->retrieveInputs(node);
         if(ok) loadInputs(node);
         msg = ok ? "Mappings read" : "Could not read the mappings";
     } else if(c.type == SET_MIX) {
         // MProtocol::sendMixes() sends every mix without waiting for replies: read back to confirm.
-        protocol_->mixManager(node.addr).setMix(c.a, c.mix);
-        protocol_->sendMixes(node);
-        for(int i = 0; i < 20; i++) { protocol_->step(); delay(5); }
-        bool ok = protocol_->retrieveInputs(node);
-        bool confirmed = ok && protocol_->mixManager(node.addr).hasMixForInput(c.a);
+        proto_->mixManager(node.addr).setMix(c.a, c.mix);
+        proto_->sendMixes(node);
+        for(int i = 0; i < 20; i++) { proto_->step(); delay(5); }
+        bool ok = proto_->retrieveInputs(node);
+        bool confirmed = ok && proto_->mixManager(node.addr).hasMixForInput(c.a);
         if(confirmed) {
-            const AxisMix& m = protocol_->mixManager(node.addr).mixForInput(c.a);
+            const AxisMix& m = proto_->mixManager(node.addr).mixForInput(c.a);
             confirmed = m.axis1 == c.mix.axis1 && m.axis2 == c.mix.axis2 && m.mixType == c.mix.mixType &&
                         m.interp1 == c.mix.interp1 && m.interp2 == c.mix.interp2;
         }
         if(ok) loadInputs(node);
         msg = confirmed ? "Mapping applied" : "The droid did not confirm the mapping";
     } else if(c.type == GET_PARAMS) {
-        bool ok = protocol_->retrieveParameters(node);
+        bool ok = proto_->retrieveParameters(node);
         if(ok) copyParams(node);
-        msg = ok ? "Parameters read" : "Could not read the parameters";
+        msg = ok ? "Parameters read" : "Could not read the parameters (the droid may have none)";
     } else if(c.type == SET_PARAM || c.type == SET_STRING_PARAM) {
-        bool ok = c.type == SET_PARAM ? protocol_->setRemoteParameter(node, c.a, c.b, c.value)
-                                      : protocol_->setRemoteStringParameter(node, c.a, c.b, c.text);
+        bool ok = c.type == SET_PARAM ? proto_->setRemoteParameter(node, c.a, c.b, c.value)
+                                      : proto_->setRemoteStringParameter(node, c.a, c.b, c.text);
         copyParams(node); // the cache holds the droid's actual value either way
         msg = ok ? "Parameter set" : "The droid rejected the value (out of range or read-only?)";
     } else if(c.type == SAVE_PARAMS) {
-        msg = protocol_->saveRemoteParameters(node) ? "Saved on the droid" : "Saving on the droid failed";
+        msg = proto_->saveRemoteParameters(node) ? "Saved on the droid" : "Saving on the droid failed";
     }
     endBusy(msg);
 }
@@ -956,10 +971,10 @@ void Link::cmdUnpairAll() {
 // Our copy of the droid's inputs and their mixes
 void Link::loadInputs(const NodeDescription& node) {
     std::vector<DroidInput> list;
-    MixManager& mm = protocol_->mixManager(node.addr);
-    for(unsigned i = 0; i < protocol_->numInputs(node.addr); i++) {
+    MixManager& mm = proto_->mixManager(node.addr);
+    for(unsigned i = 0; i < proto_->numInputs(node.addr); i++) {
         DroidInput di;
-        di.name = protocol_->inputName(node.addr, i);
+        di.name = proto_->inputName(node.addr, i);
         di.hasMix = mm.hasMixForInput(i);
         if(di.hasMix) di.mix = mm.mixForInput(i);
         list.push_back(di);
@@ -972,7 +987,7 @@ void Link::loadInputs(const NodeDescription& node) {
 }
 
 void Link::copyParams(const NodeDescription& node) {
-    std::vector<RemoteParameterGroup> groups = protocol_->remoteParameters(node.addr);
+    std::vector<RemoteParameterGroup> groups = proto_->remoteParameters(node.addr);
     std::lock_guard<std::mutex> l(mutex_);
     DroidInfo& d = editDroid();
     d.params = groups;
@@ -983,7 +998,7 @@ void Link::copyParams(const NodeDescription& node) {
 // The actions as the droid tells them
 void Link::loadActions(const NodeDescription& node) {
     std::vector<RemoteActionGroup> groups;
-    bool ok = protocol_ != nullptr && protocol_->retrieveActions(node, groups);
+    bool ok = proto_->retrieveActions(node, groups);
     std::lock_guard<std::mutex> l(mutex_);
     DroidInfo& d = editDroid();
     d.actionsLoaded = ok;

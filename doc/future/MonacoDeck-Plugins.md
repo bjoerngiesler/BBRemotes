@@ -233,9 +233,13 @@ All of these keep the plugin outside the send path.
    over UDP under its own type `'0'` with a transport. Until step 3, `--transport <id> [--set key=value]` drives
    through a plugin transport (pairing in `setups/plugin-<transport>.bin`).
 3. `DroidSetup` with plugin transports, the settings fields in "New droid", `setupPlugin()`.
-4. Done (first): `Link` asking the protocol instead of the transport. One setup path for every protocol:
-   `dynamic_cast<MProtocol*>`, `requiresConnection()`, the protocol type only for Sphero and Droid Depot extras.
-   Protocols by type come from `ProtocolFactory` (the commercial ones too now), with `configure` before `init()`.
+4. Done (first): `Link` asking the protocol instead of the transport. One setup path for every protocol, all
+   through the `Protocol` interface: `receiverSideMixing()` decides axes and mixes, `requiresConnection()`
+   connecting, the configuration calls' results what the droid offers. Pairing keys and pairing errors moved from
+   `MProtocol` into `Protocol` (virtuals, no-op defaults; `supportsPairingKeys()`). Casts are left only for the
+   Monaco transmitter's primary/secondary packet, the SatBridge's channel reasons and the remote E-stop reset (a
+   Monaco request the droid must allow); the protocol type only for Sphero and Droid Depot extras. Protocols by
+   type come from `ProtocolFactory` (the commercial ones too now), with `configure` before `init()`.
 5. An example plugin in `examples/DeckPlugin`, from `udptwo`.
 
 **Verify:** `make check` with the example plugin: a setup on its transport reaches `monaco_rx` over loopback,

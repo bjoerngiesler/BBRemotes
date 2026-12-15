@@ -96,10 +96,19 @@ pick the same.
 **Threads:** `init`, `shutdown` and the `DeckHost` functions on the UI thread. `configure` and every protocol method
 on the link thread, as with Deck's own protocols. Threads of your own must not call into the protocol.
 
-**Link behaviour comes from the protocol**, not from the transport. An `MProtocol` (a Monaco link over a new radio)
-gets everything Deck does for Monaco droids: mappings on the droid, parameters, actions, telemetry, the 3D model.
-Any other protocol gets mixes on Deck's side (as the commercial droids), connection handling if
-`requiresConnection()` says so, and the droid's mappings in Deck.
+**Deck goes by what your protocol says it does**, through the `Protocol` interface:
+
+- `receiverSideMixing()`: true, and the droid's mappings are edited in the Mappings tab (`retrieveInputs()`,
+  `sendMixes()`); false, and the mixes live in Deck, fixed, with both halves' axes on one transmitter.
+- `requiresConnection()`: Deck connects at start and reconnects every few seconds.
+- `setPairingKey()`, `setNextPairingKey()`, `lastPairingError()`, `versionError()`: passwords and why a pairing
+  failed (`supportsPairingKeys()` says whether you take keys).
+- `retrieveModel()`, `retrieveVersion()`, `retrieveActions()`, `retrieveTelemetryChannels()`,
+  `requestTelemetryStream()`, `retrieveParameters()` and the rest of the configuration calls: implement what your
+  droids can answer. The defaults return false, and Deck shows nothing for them.
+
+A subclass of `MProtocol` (Monaco over a new radio) has all of these already, and its transmitter sends both
+halves of the handheld as primary and secondary remote.
 
 ## Building
 
