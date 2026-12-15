@@ -119,7 +119,7 @@ check: $(APP)$(EXE)
 	if [ $$tx -eq 0 ] && [ $$rx -eq 0 ]; then echo "check PASSED"; else echo "check FAILED (tx $$tx, rx $$rx)"; exit 1; fi
 	@# The status the main screen and the Channels window show: the droid's battery from its base telemetry, and
 	@# over UDP no channel measurement, with the reason
-	@grep -q "^battery: low, 7.4 V" $(BUILD)/tx.log && grep -q "^radio channels: no measurement -- Over Wi-Fi (UDP)" $(BUILD)/tx.log \
+	@grep -q "^battery: low, 7.4 V" $(BUILD)/tx.log && grep -q "^radio channels: no measurement -- Not available for UDP" $(BUILD)/tx.log \
 	    && echo "status check PASSED (battery, radio channels)" || { echo "status check FAILED"; grep -hE "battery|radio channels" $(BUILD)/tx.log; exit 1; }
 	@# The droid's model with a stored pairing, the Deck started first (as on the handheld: the droid is switched on
 	@# later): the model query at start goes unanswered, the Deck must ask again once the droid's telemetry comes in.

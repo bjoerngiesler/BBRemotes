@@ -651,17 +651,16 @@ void Link::refreshChannelStatus() {
     std::vector<uint8_t> available = canChange ? proto_->availableChannels() : std::vector<uint8_t>();
     std::string why;
     if(!canMeasure) {
-        if(protocol_ == nullptr || options_.ble) why = "Bluetooth LE hops between channels by itself: there is no channel to pick.";
+        if(protocol_ == nullptr || options_.ble) why = "Not available for Bluetooth LE";
         else if(!options_.satDevice.empty()) {
             ProtocolType radio = static_cast<MSatProtocol*>(protocol_)->bridgeRadio();
-            if(radio == INVALID_PROTOCOL) why = "The bridge hasn't reported in yet.";
-            else if(radio == MONACO_BLE) why = "The bridge's radio is Bluetooth LE, which hops between channels by itself.";
-            else if(radio == MONACO_UDP) why = "The bridge's radio is Wi-Fi (UDP): its network sets the channel.";
-            else if(radio == MONACO_ESPNOW && !canChange) why = "The bridge's ESP-NOW channel follows its Wi-Fi network.";
-            else if(radio == MONACO_XBEE && !canChange) why = "The bridge's XBee isn't in API mode: it can't measure.";
-            else why = "The bridge's firmware can't measure yet. Update it (SatBridge or Monaco Remotes 1.1.1 or later).";
-        } else why = "Over Wi-Fi (UDP) the computer's network sets the channel, and the Deck can't measure it. "
-                     "A satellite transceiver can.";
+            if(radio == INVALID_PROTOCOL) why = "Waiting for the bridge";
+            else if(radio == MONACO_BLE) why = "Not available for Bluetooth LE";
+            else if(radio == MONACO_UDP) why = "Not available for UDP";
+            else if(radio == MONACO_ESPNOW && !canChange) why = "Not available: follows the bridge's Wi-Fi";
+            else if(radio == MONACO_XBEE && !canChange) why = "Not available: XBee not in API mode";
+            else why = "Not available: update the bridge (1.1.1+)";
+        } else why = "Not available for UDP";
     }
     std::lock_guard<std::mutex> l(mutex_);
     status_.canMeasure = canMeasure;

@@ -125,6 +125,32 @@ void touchScroll() {
         ImGui::SetScrollY(ImGui::GetScrollY() - ImGui::GetIO().MouseDelta.y);
 }
 
+// A dimmed explanation after the last item, on its line: the shorter form when the long one doesn't fit,
+// left out when neither does (it's only an explanation)
+void sideHint(const char* text, const char* shorter = nullptr) {
+    const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+    const float room = right - (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x);
+    const char* t = ImGui::CalcTextSize(text).x <= room ? text : shorter != nullptr && ImGui::CalcTextSize(shorter).x <= room ? shorter : nullptr;
+    if(t == nullptr) return;
+    ImGui::SameLine();
+    ImGui::TextColored(dimmed(), "%s", t);
+}
+
+// A folder or file name in the width left on the line: "[...]" in place of its middle when it's too long
+void pathText(const std::string& path, ImVec4 color = dimmed()) {
+    const float room = ImGui::GetContentRegionAvail().x;
+    std::string t = path;
+    if(ImGui::CalcTextSize(t.c_str()).x > room) {
+        size_t head = path.size() / 2, tail = path.size() - head;
+        while((head > 0 || tail > 0) &&
+              ImGui::CalcTextSize((path.substr(0, head) + "[...]" + path.substr(path.size() - tail)).c_str()).x > room) {
+            if(head >= tail && head > 0) head--; else tail--;
+        }
+        t = path.substr(0, head) + "[...]" + path.substr(path.size() - tail);
+    }
+    ImGui::TextColored(color, "%s", t.c_str());
+}
+
 // ---- state kept between frames ----
 struct State {
     unsigned seenVersion = ~0u;
@@ -191,7 +217,7 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
     if(prefs.telemetryRate > 0 && prefs.currentSetup() && prefs.currentSetup()->transport == DroidSetup::SATELLITE && prefs.currentSetup()->satRadio == "xbee")
     {
         ImGui::PushStyleColor(ImGuiCol_Text, ui::vec(ui::LOW));
-        ImGui::TextWrapped("%s", "Over XBee the stream competes with the control packets: expect a low frame rate, maybe stuttering control.");
+        ImGui::TextWrapped("%s", "XBee: low frame rate, control may stutter");
         ImGui::PopStyleColor();
     }
     if(!st.droid->channelsLoaded) { ImGui::TextColored(dimmed(), "The droid offers no telemetry channels."); return; }
@@ -397,7 +423,7 @@ void channelsButton(const LinkStatus& st, const AppPrefs& prefs) {
     ImGui::EndDisabled();
     if(usable && ImGui::IsItemHovered()) ImGui::SetTooltip("How busy each radio channel is, and switching to another one.");
     ImGui::SameLine();
-    std::string note = !prefs.connected || !st.ready ? std::string("Not connected.")
+    std::string note = !prefs.connected || !st.ready ? std::string("Not connected")
                      : !st.canMeasure ? st.noMeasureReason
                      : st.channel != 0 ? "Channel " + std::to_string(st.channel) : std::string();
     ImGui::PushStyleColor(ImGuiCol_Text, dimmed());
@@ -483,11 +509,11 @@ void newTransport(AppPrefs& prefs, float scale) {
     ImGui::Text("New droid: how does the Deck reach it?");
     struct Choice { int transport; const char* label; const char* note; };
     static const Choice CHOICES[] = {
-        {DroidSetup::NETWORK, "Wi-Fi", "a Monaco droid on the same network"},
-        {DroidSetup::BLUETOOTH, "Bluetooth", "a Monaco droid over Bluetooth LE"},
-        {DroidSetup::SATELLITE, "Satellite transceiver...", "ESP-NOW, XBee, ... through a USB radio"},
-        {DroidSetup::DROIDDEPOT, "Droid Depot", "over Bluetooth LE (Linux only so far)"},
-        {DroidSetup::SPHERO, "Sphero", "R2-D2, R2-Q5, BB-8, BB-9E over Bluetooth LE (Linux only so far)"},
+        {DroidSetup::NETWORK, "Wi-Fi", "Monaco droid, same network"},
+        {DroidSetup::BLUETOOTH, "Bluetooth", "Monaco droid, Bluetooth LE"},
+        {DroidSetup::SATELLITE, "Satellite transceiver...", "USB radio: ESP-NOW, XBee, ..."},
+        {DroidSetup::DROIDDEPOT, "Droid Depot", "Bluetooth LE (Linux only so far)"},
+        {DroidSetup::SPHERO, "Sphero", "Bluetooth LE (Linux only so far)"},
     };
     const float w = ImGui::GetContentRegionAvail().x * 0.4f;
     for(auto& c: CHOICES) {
@@ -522,7 +548,7 @@ void newSatellite(AppPrefs& prefs, float scale) {
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 160 * scale);
     if(ImGui::Combo("##protocol", &sel, Setups::SAT_RADIO_NAMES, 5)) D.sat.satRadio = Setups::SAT_RADIOS[sel];
     if(!D.sat.satRadio.empty()) channelInput(D.sat.satChannel);
-    else ImGui::TextColored(dimmed(), "A SatBridge board uses the radio it was flashed with.");
+    else ImGui::TextColored(dimmed(), "(SatBridge: its own radio)");
     if(ImGui::Button("Back")) D.step = NEW_TRANSPORT;
     ImGui::SameLine();
     ImGui::BeginDisabled(D.sat.satDevice.empty());
@@ -634,7 +660,7 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
     // Which half of the handheld is which; the droid's mappings refer to the roles, so they swap along.
     if(ImGui::Checkbox("Right side is primary", &prefs.rightPrimary)) prefs.changed = true;
     ImGui::SameLine();
-    ImGui::TextColored(dimmed(), "(the primary drives by default, the secondary does the dome; swap for the other hand)");
+    ImGui::TextColored(dimmed(), "(primary drives, secondary does the dome)");
     sRightPrimary = prefs.rightPrimary;
     if(!st.paired) { ImGui::TextColored(dimmed(), "Pair with a droid first (Droids)."); return; }
     if(!st.droid->inputsLoaded) {
@@ -703,8 +729,7 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
     bool movesAtRest = isDriveInputName(di.name) && mixMovesAtRest(S.edit);
     if(movesAtRest) {
         ImGui::PushStyleColor(ImGuiCol_Text, ui::LOW);
-        ImGui::TextWrapped("With the controls at rest this gives %+.2f: the droid would move with the sticks centered, "
-                           "and keep moving when the link drops.", S.edit.restValue());
+        ImGui::TextWrapped("%+.2f at rest: moves with sticks centered and on link loss", S.edit.restValue());
         ImGui::PopStyleColor();
     }
 
@@ -712,9 +737,6 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
     ImGui::Text("Output now: %+.2f", out);
     ImGui::SameLine();
     ImGui::ProgressBar((out + 1) / 2, ImVec2(ImGui::GetFontSize() * 8, 0), "");
-    ImGui::PushStyleColor(ImGuiCol_Text, dimmed());
-    ImGui::TextWrapped("Move the controls to see the output.");
-    ImGui::PopStyleColor();
 
     ImGui::Separator();
     ImGui::BeginDisabled(st.busy || !S.dirty);
@@ -882,7 +904,7 @@ void actionsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) 
     ImGui::EndChild();
     if(ImGui::Button("Refresh")) link.requestActions();
     ImGui::SameLine();
-    ImGui::TextColored(dimmed(), "Pinned actions show along the bottom of the main screen; a paddle (the Steam Deck's back\nbuttons) fires one with the gamepad. Only the transmitter that drives the droid can fire them.");
+    sideHint("(pinned ones show on the main screen)");
 }
 
 // A list of skins to choose from: `first` (empty value: the next layer) and every skin found, each with its colours
@@ -934,8 +956,7 @@ void skinSection(AppPrefs& prefs) {
     if(skinCombo("##defaultSkin", "Deck's own (Default)", prefs.skin, skins)) prefs.changed = true;
     ImGui::SameLine();
     ImGui::Text("Your default skin");
-    ImGui::SameLine();
-    ImGui::TextColored(dimmed(), "(droids without their own)");
+    sideHint("(droids without their own)");
     ImGui::TextColored(dimmed(), "In use:");
     ImGui::SameLine();
     ImGui::Text("%s", prefs.skinName.c_str());
@@ -956,23 +977,20 @@ void skinSection(AppPrefs& prefs) {
         SDL_OpenURL(("file://" + skin::userDir()).c_str());
     }
     ImGui::SameLine();
-    ImGui::TextColored(dimmed(), "%s", skin::userDir().c_str());
-    ImGui::PushStyleColor(ImGuiCol_Text, dimmed());
-    ImGui::TextWrapped("Your own skins: copy a skin's folder in there and change its skin.txt -- Deck shows each change as you "
-                       "save it. How: doc/skins.md in Monaco Deck's source.");
-    ImGui::PopStyleColor();
+    pathText(skin::userDir());
+    ImGui::TextColored(dimmed(), "Your own skins: drop into the skins folder, see");
+    ImGui::SameLine(0, ImGui::CalcTextSize(" ").x);
+    ImGui::TextLinkOpenURL("doc/skins.md", "https://github.com/bjoerngiesler/BBRemotes/blob/main/apps/MonacoDeck/doc/skins.md");
 }
 
 void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     if(ImGui::Checkbox("Full screen", &prefs.fullscreen)) prefs.changed = true;
-    ImGui::SameLine();
-    ImGui::TextColored(dimmed(), "(also F11 or Alt+Enter)");
+    sideHint("(also F11 or Alt+Enter)");
     {
         static const char* layouts[3] = {"By the input", "Gamepad", "Mouse or touch"};
         ImGui::SetNextItemWidth(ImGui::CalcTextSize("Mouse or touch").x + ImGui::GetFrameHeight() * 2);
         if(ImGui::Combo("Main screen", &prefs.layout, layouts, 3)) prefs.changed = true;
-        ImGui::SameLine();
-        ImGui::TextColored(dimmed(), "(Gamepad: its controls shown small, large action buttons)");
+        sideHint("(Gamepad: large action buttons)");
     }
     skinSection(prefs);
 
@@ -981,10 +999,7 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
         const DroidSetup* cur = prefs.currentSetup();
         std::string title = cur != nullptr ? "Droid model for " + cur->name : "Droid model (no droid set up)";
         ImGui::SeparatorText(title.c_str());
-        ImGui::PushStyleColor(ImGuiCol_Text, dimmed());
-        ImGui::TextWrapped(cur != nullptr ? "Kept with this droid's setup. Any other choice than Automatic overrides the model the droid names -- e.g. your own, detailed model."
-                                          : "Used until a droid is set up (Droids).");
-        ImGui::PopStyleColor();
+        ImGui::TextColored(dimmed(), cur != nullptr ? "(kept with this droid's setup)" : "(used until a droid is set up)");
     }
     // The models folder, rescanned every few seconds (files may be copied in while the app runs)
     static std::vector<std::string> files;
@@ -1004,7 +1019,7 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     }
     ImGui::TextColored(dimmed(), "Shown now:");
     ImGui::SameLine();
-    ImGui::Text("%s", prefs.modelInUse.empty() ? prefs.status.c_str() : prefs.modelInUse.c_str());
+    pathText(prefs.modelInUse.empty() ? prefs.status : prefs.modelInUse, ImGui::GetStyleColorVec4(ImGuiCol_Text));
     ImGui::Spacing();
 
     ImGui::BeginChild("models", ImVec2(ImGui::GetContentRegionAvail().x * 0.5f, ImGui::GetFontSize() * 10), ImGuiChildFlags_Borders);
@@ -1026,7 +1041,7 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     bool listed = prefs.path.empty() || std::find(files.begin(), files.end(), prefs.path) != files.end() ||
                   std::any_of(models.begin(), models.end(), [&](auto& m) { return m.first == prefs.path || sameModelFile(prefs.path, m.second); });
     if(!listed) ImGui::Selectable((isModelName(prefs.path) ? prefs.path + " (not found)" : std::filesystem::path(prefs.path).filename().string() + " (elsewhere)").c_str(), true);
-    if(files.empty()) ImGui::TextColored(dimmed(), "No OBJ or STL files in the models folder yet.");
+    if(files.empty()) ImGui::TextColored(dimmed(), "No OBJ or STL files yet");
     touchScroll();
     ImGui::EndChild();
     ImGui::SameLine();
@@ -1035,9 +1050,7 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     const float wrapW = ImGui::GetContentRegionAvail().x;
     if(ImGui::Button("Choose a file...")) prefs.openDialog = true;
     if(ImGui::Button("Open the models folder")) SDL_OpenURL(("file://" + prefs.modelsDir).c_str());
-    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrapW);
-    ImGui::TextColored(dimmed(), "%s", prefs.modelsDir.c_str());
-    ImGui::PopTextWrapPos();
+    pathText(prefs.modelsDir);
     ImGui::Spacing();
     ImGui::BeginDisabled(prefs.path.empty() || isModelName(prefs.path) || (prefs.path.size() > 5 && prefs.path.compare(prefs.path.size() - 5, 5, ".urdf") == 0));
     ImGui::Text("Orientation");
@@ -1049,9 +1062,7 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
     ImGui::EndDisabled();
     ImGui::Spacing();
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrapW);
-    ImGui::TextColored(dimmed(), "Models are folders with a model.urdf (see apps/models); their joints follow the droid's telemetry. "
-                              "Single OBJ or STL files don't move their head or wheels -- they turn as a whole. "
-                              "Large CAD models: 400,000 triangles at most.");
+    ImGui::TextColored(dimmed(), "Keep <40,000 triangles to avoid performance problems");
     ImGui::PopTextWrapPos();
     ImGui::EndGroup();
 
@@ -1063,8 +1074,7 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
         static DroidSetup dummy;
         DroidSetup& s = cur != nullptr ? *cur : dummy;
         bool changed = ImGui::Checkbox("Show the droid's camera", &s.camera);
-        ImGui::SameLine();
-        ImGui::TextColored(dimmed(), "(small at the top right of the stage; tap it to swap it with the 3D view)");
+        sideHint("(tap it to swap with the 3D view)");
         // The URL is typed into a copy and taken over with "Connect" or Enter: the feed restarts for every URL it gets,
         // and a half-typed one would make it try to reach a camera after every letter.
         static std::string editUrl, editSetupId, editBase;
@@ -1083,24 +1093,18 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
         ImGui::SameLine();
         ImGui::Text("Camera URL");
         if(edited) {
-            ImGui::TextColored(dimmed(), "Changed, not in use yet: \"Connect\" or Enter uses it.");
+            ImGui::TextColored(dimmed(), "Not in use until Connect or Enter");
             ImGui::SameLine();
             if(ImGui::SmallButton("Undo")) editUrl = s.cameraUrl;
         }
         if(changed && cur != nullptr && !prefs.setupsDir.empty()) Setups::save(prefs.setupsDir, s);
-        ImGui::PushStyleColor(ImGuiCol_Text, dimmed());
-        ImGui::TextWrapped("A network camera's MJPEG stream (ESP32-CAM, IP webcam apps, mjpg-streamer, most network cameras) or a "
-                           "JPEG snapshot URL, fetched again and again. With a password: http://user:password@host/... "
-                           "It doesn't go through the droid's link.");
-        ImGui::PopStyleColor();
+        ImGui::TextColored(dimmed(), "JPEG or MJPEG stream, format: http://user:password@...");
         if(s.camera && !prefs.cameraStatus.empty()) { ImGui::TextColored(dimmed(), "Camera:"); ImGui::SameLine(); ImGui::Text("%s", prefs.cameraStatus.c_str()); }
         ImGui::EndDisabled();
     }
 
     ImGui::SeparatorText("Labels on the main screen");
-    ImGui::PushStyleColor(ImGuiCol_Text, dimmed());
-    ImGui::TextWrapped("What the controls do depends on the droid's mappings. Empty: the control's name.");
-    ImGui::PopStyleColor();
+    ImGui::TextColored(dimmed(), "(empty: the control's name)");
     const float fieldW = (ImGui::GetContentRegionAvail().x - ImGui::CalcTextSize("Right stick").x - 4 * ImGui::GetStyle().CellPadding.x * 2) / 3 - 2;
     auto field = [&prefs, fieldW](const char* id, const char* hint, std::string& value) {
         char buf[48];
@@ -1173,17 +1177,26 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
     ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(4 * u, 3 * u));
     const int styleVars = 13;
     scale = u;
-    ImGui::Begin("Settings", open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove);
+    // The window itself doesn't scroll: the tab bar stays put and each tab scrolls in its own area under it
+    ImGui::Begin("Settings", open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+                                   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+    auto tab = [](const char* label, const char* id, auto&& body) {
+        if(!ImGui::BeginTabItem(label, nullptr, tabFlags(id))) return;
+        ImGui::BeginChild("##tabBody", ImVec2(0, 0));
+        body();
+        touchScroll();
+        ImGui::EndChild();
+        ImGui::EndTabItem();
+    };
     if(ImGui::BeginTabBar("tabs")) {
-        if(ImGui::BeginTabItem("Droids", nullptr, tabFlags("droids"))) { droidsTab(link, st, scale, prefs); ImGui::EndTabItem(); }
-        if(ImGui::BeginTabItem("Mappings", nullptr, tabFlags("mappings"))) { mappingsTab(link, st, live, scale, prefs); ImGui::EndTabItem(); }
-        if(ImGui::BeginTabItem("Parameters", nullptr, tabFlags("parameters"))) { parametersTab(link, st, scale, prefs); ImGui::EndTabItem(); }
-        if(ImGui::BeginTabItem("Actions", nullptr, tabFlags("actions"))) { actionsTab(link, st, scale, prefs); ImGui::EndTabItem(); }
-        if(ImGui::BeginTabItem("Telemetry", nullptr, tabFlags("telemetry"))) { telemetryTab(link, st, scale, prefs); ImGui::EndTabItem(); }
-        if(ImGui::BeginTabItem("Display", nullptr, tabFlags("display"))) { displayTab(st, prefs, scale); ImGui::EndTabItem(); }
+        tab("Droids", "droids", [&] { droidsTab(link, st, scale, prefs); });
+        tab("Mappings", "mappings", [&] { mappingsTab(link, st, live, scale, prefs); });
+        tab("Parameters", "parameters", [&] { parametersTab(link, st, scale, prefs); });
+        tab("Actions", "actions", [&] { actionsTab(link, st, scale, prefs); });
+        tab("Telemetry", "telemetry", [&] { telemetryTab(link, st, scale, prefs); });
+        tab("Display", "display", [&] { displayTab(st, prefs, scale); });
         ImGui::EndTabBar();
     }
-    touchScroll();
     ImGui::End();
     // status line under the window
     if(!st.message.empty() || st.busy) {
