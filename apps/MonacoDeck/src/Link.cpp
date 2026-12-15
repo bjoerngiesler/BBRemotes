@@ -216,23 +216,26 @@ DroidInfo& Link::editDroid() {
 // Link thread: setting up the protocol
 // ================================================================================================
 
+// One path for every protocol: made by the transport's function, then set up by what the protocol says it does
+// (a Monaco one: MProtocol; mixes on the droid or here; connections or not), not by which transport it is -- so a
+// protocol from a plugin gets the same treatment as the built-in ones.
 bool Link::setupProtocol() {
-    if(options_.commercial != INVALID_PROTOCOL) return setupCommercial();
-    protocol_ = !options_.satDevice.empty() ? setupSat() : options_.ble ? setupBLE() : setupUDP();
-    if(protocol_ == nullptr) return false;
+    if(options_.protocol != INVALID_PROTOCOL) proto_ = setupFactory();
+    else proto_ = !options_.satDevice.empty() ? setupSat() : options_.ble ? setupBLE() : setupUDP();
+    if(proto_ == nullptr) return false;
+    protocol_ = dynamic_cast<MProtocol*>(proto_);
+    if(protocol_ != nullptr) protocol_->setPairingKey(options_.pairingKey);
 
-    proto_ = protocol_;
-    protocol_->setPairingKey(options_.pairingKey);
-    tx_ = protocol_->createTransmitter();
-    for(AxisID i = 0; i < NUM_AXES; i++) tx_->setAxisName(i, defaultAxisName(i));
-    if(!options_.stateFile.empty()) {
-        // The pairing (and our copies of the droid's mixes) survive a restart; the protocol saves them on changes.
-        useFileStorage(*protocol_, options_.stateFile);
-        protocol_->restore();
-        refreshPairedStatus();
-    }
-    protocol_->setTelemetryFrameCallback([this](const NodeAddr&, const TelemetryFrame& f) { onTelemetryFrame(f); });
-    protocol_->setTelemetryReceivedCB([this](Protocol*, const NodeAddr& from, uint8_t, const Telemetry& t) {
+    // what connecting is doing, for the status line (Bluetooth connects can take long)
+    if(BLEProtocol* ble = dynamic_cast<BLEProtocol*>(proto_)) ble->setProgressCallback([this](const std::string& what) {
+        std::lock_guard<std::mutex> l(mutex_);
+        status_.busyText = what;
+    });
+    tx_ = proto_->createTransmitter();
+    if(tx_ == nullptr) { fail("The protocol has no transmitter"); return false; }
+    if(protocol_ != nullptr) adoptMonaco();
+    else adoptTransmitterMixing();
+    proto_->setTelemetryReceivedCB([this](Protocol*, const NodeAddr& from, uint8_t, const Telemetry& t) {
         std::lock_guard<std::mutex> l(mutex_);
         telemetryFrom_ = from;
         status_.telemetry = t;
@@ -241,7 +244,62 @@ bool Link::setupProtocol() {
         // no sender clock in base telemetry: rebuilt from the (steady) arrivals (heading wraps at 360 degrees)
         basePlayback_.pushRegular(telemetryMs_, {t.speed, t.imuPitch, t.imuRoll, t.imuHeading});
     });
+    // no model query for droids that aren't Monaco: refreshPairedStatus() picks theirs (Sphero by the droid's
+    // name, Droid Depot: R2)
+    refreshPairedStatus();
+    if(proto_->requiresConnection() && !proto_->pairedNodes().empty()) connectDroid();   // the droid paired last time, if it is on
     return true;
+}
+
+void Link::adoptMonaco() {
+    for(AxisID i = 0; i < NUM_AXES; i++) tx_->setAxisName(i, defaultAxisName(i));
+    if(!options_.stateFile.empty()) {
+        // The pairing (and our copies of the droid's mixes) survive a restart; the protocol saves them on changes.
+        useFileStorage(*protocol_, options_.stateFile);
+        protocol_->restore();
+    }
+    protocol_->setTelemetryFrameCallback([this](const NodeAddr&, const TelemetryFrame& f) { onTelemetryFrame(f); });
+}
+
+// Mixes live here, on our side (the commercial droids): the transmitter has both halves' axes, 0..18 the left half
+// (as for Monaco), 19..37 the right half ("R" + name). Default mixes for the droids we know; others start unmapped.
+void Link::adoptTransmitterMixing() {
+    // Transmitters may start without axes: add the left half's too (renaming only would fail, and the right half
+    // would land on 0..18).
+    for(AxisID i = 0; i < NUM_AXES; i++) if(!tx_->setAxisName(i, defaultAxisName(i))) tx_->addAxis(defaultAxisName(i), 8);
+    for(AxisID i = 0; i < NUM_AXES; i++) tx_->addAxis(std::string("R") + defaultAxisName(i), 8);
+    if(!options_.stateFile.empty()) {
+        useFileStorage(*proto_, options_.stateFile);
+        proto_->restore();
+        for(auto& n: proto_->pairedNodes()) {
+            if(proto_->mixManager(n.addr).numMixes() == 0) setCommercialMixes(n.addr);
+            else addNewCommercialMixes(n.addr);
+        }
+    }
+}
+
+// A protocol by type, from ProtocolFactory: the commercial droids, or one a plugin registered
+Protocol* Link::setupFactory() {
+    const ProtocolType type = options_.protocol;
+    if(!ProtocolFactory::isProtocolTypeRegistered(type)) { fail(std::string("No protocol of type '") + char(type) + "' (plugin missing?)"); return nullptr; }
+    Protocol* p = ProtocolFactory::getOrCreateProtocol(type);
+    const bool commercial = type == SPHERO_BLE || type == DROIDDEPOT_BLE;
+    std::string error;
+    if(p != nullptr && options_.configure && !options_.configure(p, error)) {
+        ProtocolFactory::destroyProtocol(&p);
+        fail(error.empty() ? std::string("Could not set up the protocol of type '") + char(type) + "'" : error);
+        return nullptr;
+    }
+    if(p == nullptr || !p->init(options_.name)) {
+        if(p != nullptr) ProtocolFactory::destroyProtocol(&p);
+        fail(commercial ? "Bluetooth LE for commercial droids is not available here (so far on Linux only)"
+                        : std::string("Could not start the protocol of type '") + char(type) + "'");
+        return nullptr;
+    }
+    fromFactory_ = true;
+    setTransport(type == SPHERO_BLE ? "Sphero (Bluetooth LE)" : type == DROIDDEPOT_BLE ? "Droid Depot (Bluetooth LE)"
+                 : !options_.protocolName.empty() ? options_.protocolName : std::string("Protocol '") + char(type) + "'");
+    return p;
 }
 
 // Monaco through a SatBridge on a serial port (a SatBridge board, or a Monaco remote switched to bridge mode)
@@ -320,44 +378,7 @@ MProtocol* Link::setupUDP() {
     return udp;
 }
 
-// A commercial droid over BLE (Droid Depot, Sphero). Its mixes live here, on our side: the transmitter has both
-// halves' axes, 0..18 the left half (as for Monaco), 19..37 the right half ("R" + name).
-bool Link::setupCommercial() {
-    const bool sphero = options_.commercial == SPHERO_BLE;
-    Protocol* p = sphero ? (Protocol*)new SpheroProtocol : (Protocol*)new DroidDepotProtocol;
-    if(!p->init(options_.name)) {
-        delete p;
-        fail("Bluetooth LE for commercial droids is not available here (so far on Linux only)");
-        return false;
-    }
-    proto_ = p;
-    // what connecting is doing, for the status line (Bluetooth connects can take long)
-    ((BLEProtocol*)p)->setProgressCallback([this](const std::string& what) {
-        std::lock_guard<std::mutex> l(mutex_);
-        status_.busyText = what;
-    });
-    tx_ = p->createTransmitter();
-    // The commercial transmitters start without axes: add the left half's too (renaming only would fail, and
-    // the right half would land on 0..18).
-    for(AxisID i = 0; i < NUM_AXES; i++) if(!tx_->setAxisName(i, defaultAxisName(i))) tx_->addAxis(defaultAxisName(i), 8);
-    for(AxisID i = 0; i < NUM_AXES; i++) tx_->addAxis(std::string("R") + defaultAxisName(i), 8);
-    if(!options_.stateFile.empty()) {
-        useFileStorage(*p, options_.stateFile);
-        p->restore();
-        for(auto& n: p->pairedNodes()) {
-            if(p->mixManager(n.addr).numMixes() == 0) setCommercialMixes(n.addr);
-            else addNewCommercialMixes(n.addr);
-        }
-        refreshPairedStatus();
-        if(!p->pairedNodes().empty()) connectCommercial();   // the droid paired last time, if it is on
-    }
-    // no model query: refreshPairedStatus() picks the model (Sphero by the droid's name, Droid Depot: R2)
-    setTransport(sphero ? "Sphero (Bluetooth LE)" : "Droid Depot (Bluetooth LE)");
-    refreshPairedStatus();
-    return true;
-}
-
-bool Link::connectCommercial() {
+bool Link::connectDroid() {
     beginBusy("Connecting...");
     bool ok = proto_->connect();
     connectTryMs_ = millis();
@@ -365,10 +386,12 @@ bool Link::connectCommercial() {
     return ok;
 }
 
-// The handheld's default mapping for a commercial droid: left stick drives (up/down speed, left/right turn), the
+// The handheld's default mapping for a commercial droid (others: none, the user maps them): left stick drives (up/down speed, left/right turn), the
 // right stick turns the dome, A/B/X/Y (and the right stick's click) play sounds / animations; on Droid Depot
 // A/B/X play the three sounds and Y is the accessory; on Sphero droids the left D-pad switches stance and lights
 void Link::setCommercialMixes(const NodeAddr& addr) {
+    const ProtocolType type = proto_->protocolType();
+    if(type != SPHERO_BLE && type != DROIDDEPOT_BLE) return;
     const AxisID R = NUM_AXES;   // first axis of the right half
     MixManager& mm = proto_->mixManager(addr);
     auto set = [&](const char* input, AxisID axis, Interpolator ip) {
@@ -377,13 +400,13 @@ void Link::setCommercialMixes(const NodeAddr& addr) {
     };
     set(INPUT_NAME_SPEED, AXIS_JOY_V, INTERP_LIN_CENTERED);
     // Droid Depot turns the other way round from the stick, Sphero doesn't (tested, as on Monaco Remotes)
-    set(INPUT_NAME_TURN_RATE, AXIS_JOY_H, options_.commercial == DROIDDEPOT_BLE ? INTERP_LIN_CENTERED_INV : INTERP_LIN_CENTERED);
+    set(INPUT_NAME_TURN_RATE, AXIS_JOY_H, type == DROIDDEPOT_BLE ? INTERP_LIN_CENTERED_INV : INTERP_LIN_CENTERED);
     // Sphero's dome only takes positions: the right stick sets the angle (and it springs back to the front). On BB-8
     // and BB-9E it looks around: standing, the droid turns up to 90 degrees, and back. Inputs a droid doesn't have
     // (BB-8, BB-9E: emotes) are skipped.
-    if(options_.commercial == SPHERO_BLE) set(INPUT_NAME_DOME_ANGLE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
+    if(type == SPHERO_BLE) set(INPUT_NAME_DOME_ANGLE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
     else set(INPUT_NAME_DOME_RATE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
-    const char* fourth = options_.commercial == DROIDDEPOT_BLE ? "Accessory" : INPUT_NAME_EMOTE_3;
+    const char* fourth = type == DROIDDEPOT_BLE ? "Accessory" : INPUT_NAME_EMOTE_3;
     const char* emotes[] = {INPUT_NAME_EMOTE_0, INPUT_NAME_EMOTE_1, INPUT_NAME_EMOTE_2, fourth, INPUT_NAME_EMOTE_4};
     const AxisID buttons[] = {AxisID(R + AXIS_BTN1), AxisID(R + AXIS_BTN2), AxisID(R + AXIS_BTN3), AxisID(R + AXIS_BTN4), AxisID(R + AXIS_BTN_JOY)};
     for(int i = 0; i < 5; i++) set(emotes[i], buttons[i], INTERP_LIN_POSITIVE);
@@ -394,7 +417,7 @@ void Link::setCommercialMixes(const NodeAddr& addr) {
 
 // A stored Sphero setup from before inputs were added: map those, leave the user's other mixes alone
 void Link::addNewCommercialMixes(const NodeAddr& addr) {
-    if(options_.commercial != SPHERO_BLE) return;
+    if(proto_->protocolType() != SPHERO_BLE) return;
     MixManager& mm = proto_->mixManager(addr);
     // the stance and light buttons
     for(auto& b: spheroButtons()) {
@@ -451,7 +474,7 @@ void Link::run() {
         stepModelQuery();
         stepTelemetryStream();
         stepHold();
-        stepCommercial();
+        stepConnection();
         updateBattery();
 
         proto_->step();
@@ -459,7 +482,8 @@ void Link::run() {
     }
 
     if(!options_.stateFile.empty()) proto_->saveNow(); // a change from the last second may still be pending
-    delete proto_;
+    if(fromFactory_) ProtocolFactory::destroyProtocol(&proto_);
+    else delete proto_;
     proto_ = nullptr;
     protocol_ = nullptr;
     tx_ = nullptr;
@@ -513,7 +537,7 @@ void Link::applyInput(const ControlInput& in) {
     // A remote pair: the primary packet from one half, the secondary one from the other (axisValues())
     float v[2 * NUM_AXES];
     axisValues(in, v);
-    if(protocol_ == nullptr) {   // a commercial droid: both halves on one transmitter
+    if(protocol_ == nullptr) {   // mixes on our side: both halves on one transmitter
         for(int i = 0; i < 2 * NUM_AXES; i++) tx_->setAxisValue(AxisID(i), v[i], UNIT_UNITY);
         return;
     }
@@ -624,13 +648,13 @@ void Link::stepHold() {
     }
 }
 
-// A commercial droid: reconnect when it dropped the connection (switched off, out of range), now and then; and a
-// Sphero droid with a weak battery (BB-8 goes to sleep right away then): say so, once per change
-void Link::stepCommercial() {
-    if(protocol_ != nullptr) return;
-    if(!proto_->pairedNodes().empty() && !proto_->isConnected() && millis() - connectTryMs_ > 5000) connectCommercial();
+// A protocol with connections: reconnect when the droid dropped it (switched off, out of range), now and then;
+// and a Sphero droid with a weak battery (BB-8 goes to sleep right away then): say so, once per change
+void Link::stepConnection() {
+    if(!proto_->requiresConnection()) return;
+    if(!proto_->pairedNodes().empty() && !proto_->isConnected() && millis() - connectTryMs_ > 5000) connectDroid();
 
-    if(options_.commercial != SPHERO_BLE) return;
+    if(proto_->protocolType() != SPHERO_BLE) return;
     SpheroProtocol* sp = static_cast<SpheroProtocol*>(proto_);
     int key = proto_->isConnected() ? int(sp->batteryState()) * 2 + (sp->droidAsleep() ? 1 : 0) : -1;
     if(key == spheroReported_) return;
@@ -651,16 +675,18 @@ void Link::refreshChannelStatus() {
     std::vector<uint8_t> available = canChange ? proto_->availableChannels() : std::vector<uint8_t>();
     std::string why;
     if(!canMeasure) {
-        if(protocol_ == nullptr || options_.ble) why = "Not available for Bluetooth LE";
-        else if(!options_.satDevice.empty()) {
-            ProtocolType radio = static_cast<MSatProtocol*>(protocol_)->bridgeRadio();
+        const ProtocolType type = proto_->protocolType();
+        if(type == MONACO_BLE || type == SPHERO_BLE || type == DROIDDEPOT_BLE) why = "Not available for Bluetooth LE";
+        else if(MSatProtocol* sat = dynamic_cast<MSatProtocol*>(proto_)) {
+            ProtocolType radio = sat->bridgeRadio();
             if(radio == INVALID_PROTOCOL) why = "Waiting for the bridge";
             else if(radio == MONACO_BLE) why = "Not available for Bluetooth LE";
             else if(radio == MONACO_UDP) why = "Not available for UDP";
             else if(radio == MONACO_ESPNOW && !canChange) why = "Not available: follows the bridge's Wi-Fi";
             else if(radio == MONACO_XBEE && !canChange) why = "Not available: XBee not in API mode";
             else why = "Not available: update the bridge (1.1.1+)";
-        } else why = "Not available for UDP";
+        } else if(type == MONACO_UDP) why = "Not available for UDP";
+        else why = "Not available for this radio";
     }
     std::lock_guard<std::mutex> l(mutex_);
     status_.canMeasure = canMeasure;
@@ -677,7 +703,7 @@ void Link::updateBattery() {
     LinkStatus::BatteryLevel level = LinkStatus::BATTERY_NONE;
     float volts = 0;
     std::string text;
-    if(protocol_ == nullptr && options_.commercial == SPHERO_BLE && proto_->isConnected()) {
+    if(proto_->protocolType() == SPHERO_BLE && proto_->isConnected()) {
         SpheroProtocol* sp = static_cast<SpheroProtocol*>(proto_);
         switch(sp->batteryState()) {
         case SpheroProtocol::BATTERY_OK: level = LinkStatus::BATTERY_OK; break;
@@ -737,14 +763,14 @@ void Link::refreshPairedStatus() {
     // first paired one). The models that come with the app: R2 and BB8.
     // Droid Depot: the droids all advertise the same name and don't tell R- from BB-unit: R2, in Droid Depot colours
     // (to tell it apart from a Sphero R2-D2; a builder recolours it with R2-colors.txt in the model folder)
-    if(protocol_ == nullptr && options_.commercial == DROIDDEPOT_BLE) {
+    if(proto_->protocolType() == DROIDDEPOT_BLE) {
         DroidInfo& d = editDroid();
         d.modelKnown = true;
         d.droidType = DROID_TYPE_DIFFERENTIAL;
         d.modelName = "R2";
         d.modelColors = "blue = #b8322a\nsilver = #8d9299\ngrey = #3b3f45\n";
     }
-    if(protocol_ == nullptr && options_.commercial == SPHERO_BLE && !nodes.empty()) {
+    if(proto_->protocolType() == SPHERO_BLE && !nodes.empty()) {
         const SpheroProtocol::Model m = SpheroProtocol::modelForName(std::string(nodes[0].name));
         const bool ball = SpheroProtocol::isBall(m);
         DroidInfo& d = editDroid();
@@ -767,7 +793,7 @@ void Link::refreshPairedStatus() {
 void Link::cmdDiscover() {
     beginBusy("Searching for droids...");
     { std::lock_guard<std::mutex> l(mutex_); status_.discovered.clear(); }
-    proto_->discoverNodes(protocol_ ? 3 : 5);   // BLE scans need longer
+    proto_->discoverNodes(proto_->requiresConnection() ? 5 : 3);   // BLE scans need longer
     std::vector<DiscoveredNode> found;
     for(unsigned i = 0; i < proto_->numDiscoveredNodes(); i++) {
         const NodeDescription& d = proto_->discoveredNode(i);

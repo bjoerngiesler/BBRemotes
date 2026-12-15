@@ -26,7 +26,7 @@ Monaco Deck's settings window (View/Back, or a click on the droid pill), the cou
 * Parameters                              Monaco droids only
 * Actions                                 Monaco droids: fire / switch / hold, Pin (Actions box), Paddle (L4 L5 R4 R5)
 * Telemetry
-* Display                                 full screen, main screen layout, skin (this droid's, your default; Reload), droid model
+* Display                                 full screen, main screen layout, skin (this droid's, your default; Reload), droid model, camera, labels, plugins (loaded or refused)
 
 Channels window (Channels..., or `--channels`): one bar per channel of the link's radio, the current one in accent
 colour. Measure (pauses the link for about a second), click a bar, Switch to channel N (moves the paired droid along;

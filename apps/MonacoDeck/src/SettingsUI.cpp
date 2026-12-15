@@ -1,4 +1,5 @@
 #include "SettingsUI.h"
+#include "Plugins.h"
 #include "ChannelsUI.h"
 #include "DroidView.h"
 #include "ModelFiles.h"
@@ -1138,6 +1139,39 @@ void displayTab(const LinkStatus& st, AppPrefs& prefs, float scale) {
         }
         ImGui::EndTable();
     }
+
+    // Plugins (doc/plugins.md): what was found at start, loaded or refused
+    ImGui::SeparatorText("Plugins");
+    const auto& found = plugins::list();
+    if(found.empty()) ImGui::TextColored(dimmed(), "None found");
+    for(auto& p: found) {
+        ImGui::PushID(p.file.c_str());
+        ImGui::Text("%s", p.name.empty() ? p.id.c_str() : p.name.c_str());
+        ImGui::SameLine();
+        if(p.loaded) ImGui::TextColored(dimmed(), "loaded");
+        else ImGui::TextColored(ui::vec(ui::LOW), "refused");
+        if(!p.transports.empty()) {
+            std::string ts;
+            for(auto& t: p.transports) ts += (ts.empty() ? "" : ", ") + t;
+            sideHint(("(" + ts + ")").c_str());
+        }
+        if(!p.loaded) {
+            ImGui::PushStyleColor(ImGuiCol_Text, ui::vec(ui::LOW));
+            ImGui::TextWrapped("%s", p.error.c_str());
+            ImGui::PopStyleColor();
+        }
+        ImGui::PopID();
+    }
+    if(!plugins::userFolder().empty()) {
+        if(ImGui::Button("Open the plugins folder")) {
+            std::error_code ec;
+            std::filesystem::create_directories(plugins::userFolder(), ec);
+            SDL_OpenURL(("file://" + plugins::userFolder()).c_str());
+        }
+        ImGui::SameLine();
+        pathText(plugins::userFolder());
+    }
+    ImGui::TextColored(dimmed(), "Native code, read at start: only install plugins you trust");
 }
 
 } // namespace

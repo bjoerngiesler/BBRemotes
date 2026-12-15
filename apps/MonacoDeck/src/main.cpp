@@ -17,6 +17,9 @@
     that tab), --channel <group.name>=<value> (a fixed telemetry value for the model, e.g. legs.mode=1 shows R2-D2 in
     3-leg stance; repeatable), --camera <azimuth>[,<elevation>] (start view, degrees; 0 = from the right side, 90 =
     from the front), --about (open the info popup) and --channels (open the Channels window). --version prints the build.
+    Plugins (doc/plugins.md): --plugins <folder> loads the plugins there too (repeatable); --plugin-list prints what was
+    loaded or refused and exits; --transport <plugin/transport> [--set <key>=<value> ...] drives through a plugin's
+    transport instead of the setup's.
 
   Controls: left stick drives, right stick moves the head, A/B/X/Y, L1/R1, left stick click, Start and the
   triggers go to the Monaco button and pot axes. View/Back (or C, or clicking the droid name) opens the connect
@@ -35,6 +38,7 @@
 #include "AppIcon.h"
 #include "About.h"
 #include "Skin.h"
+#include "Plugins.h"
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
@@ -81,6 +85,10 @@ struct AppOptions {
     std::string settingsTab;  // open the settings window on this tab at start
     std::string skin;         // --skin: this skin for every droid, not saved (previews, screenshots)
     std::string skinCheck;    // --skin-check: print the skin's warnings, exit 1 if it has any
+    std::vector<std::string> pluginDirs;   // --plugins: also load the plugins in this folder (tests, plugin development)
+    bool pluginList = false;  // --plugin-list: print the plugins and their transports, exit 1 if one was refused
+    std::string transport;    // --transport: a plugin's transport instead of the setup's (until setups can name one)
+    std::map<std::string, std::string> transportSettings;   // --set key=value: its settings
 };
 
 static ControlInput demoInput(float t);
@@ -94,8 +102,8 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--sat-bridge" && next(v)) o.satRadio = v;
         else if(a == "--sat-channel" && next(v)) o.satChannel = atoi(v.c_str());
         else if(a == "--ble") o.link.ble = true;
-        else if(a == "--droiddepot") o.link.commercial = bb::rmt::DROIDDEPOT_BLE;
-        else if(a == "--sphero") o.link.commercial = bb::rmt::SPHERO_BLE;
+        else if(a == "--droiddepot") o.link.protocol = bb::rmt::DROIDDEPOT_BLE;
+        else if(a == "--sphero") o.link.protocol = bb::rmt::SPHERO_BLE;
         else if(a == "--if" && next(v)) o.link.udpInterface = v;
         else if(a == "--loopback") o.link.udpInterface = "127.0.0.1";
         else if(a == "--name" && next(v)) o.link.name = v;
@@ -122,6 +130,10 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--settings" && next(v)) o.settingsTab = v;
         else if(a == "--skin" && next(v)) o.skin = v;
         else if(a == "--skin-check" && next(v)) o.skinCheck = v;
+        else if(a == "--plugins" && next(v)) o.pluginDirs.push_back(v);
+        else if(a == "--plugin-list") o.pluginList = true;
+        else if(a == "--transport" && next(v)) o.transport = v;
+        else if(a == "--set" && next(v) && v.find('=') != std::string::npos) o.transportSettings[v.substr(0, v.find('='))] = v.substr(v.find('=') + 1);
         else { fprintf(stderr, "Unknown option %s\n", a.c_str()); return false; }
     }
     return true;
@@ -854,7 +866,38 @@ int main(int argc, char** argv) {
         printf("skin %s (%s): %s\n", folder.c_str(), sk.name.c_str(), sk.warnings.empty() ? "OK" : (std::to_string(sk.warnings.size()) + " warnings").c_str());
         return sk.warnings.empty() ? 0 : 1;
     }
-    if(opt.headless) return runHeadless(opt);
+    // Plugins: before anything uses a protocol (doc/plugins.md)
+    {
+        std::string settingsDir;
+        if(const char* d = getenv("MONACO_PREF_DIR")) settingsDir = std::string(d) + "/plugins";
+        else if(char* pp = SDL_GetPrefPath("Bavarian Builders", "MonacoDeck")) { settingsDir = std::string(pp) + "plugins"; SDL_free(pp); }
+        std::vector<std::string> folders = {plugins::appFolder()};
+        if(!settingsDir.empty()) folders.push_back(settingsDir);
+        folders.insert(folders.end(), opt.pluginDirs.begin(), opt.pluginDirs.end());
+        plugins::loadAll(folders, settingsDir, about::version());
+    }
+    if(opt.pluginList) {
+        bool refused = false;
+        for(auto& p: plugins::list()) {
+            printf("plugin %s (%s): %s\n", p.id.c_str(), p.name.empty() ? "-" : p.name.c_str(), p.loaded ? "loaded" : ("refused: " + p.error).c_str());
+            for(auto& t: p.transports) printf("  transport %s\n", t.c_str());
+            refused |= !p.loaded;
+        }
+        plugins::shutdownAll();
+        return refused ? 1 : 0;
+    }
+    if(!opt.transport.empty()) {
+        const plugins::Transport* t = plugins::findTransport(opt.transport);
+        if(t == nullptr) { fprintf(stderr, "No plugin transport %s\n", opt.transport.c_str()); plugins::shutdownAll(); return 1; }
+        DeckSettings settings;
+        for(auto& f: t->t.fields) settings[f.key] = f.defaultValue;
+        for(auto& kv: opt.transportSettings) settings[kv.first] = kv.second;
+        opt.link.protocol = t->t.type;
+        opt.link.protocolName = t->t.name;
+        auto configure = t->t.configure;
+        if(configure) opt.link.configure = [configure, settings](bb::rmt::Protocol* p, std::string& error) { return configure(p, settings, error); };
+    }
+    if(opt.headless) { int r = runHeadless(opt); plugins::shutdownAll(); return r; }
 
     if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "SDL_Init: %s\n", SDL_GetError());
@@ -931,8 +974,8 @@ int main(int argc, char** argv) {
         int want = -1;
         if(!opt.link.satDevice.empty()) want = DroidSetup::SATELLITE;
         if(opt.link.ble) want = DroidSetup::BLUETOOTH;
-        if(opt.link.commercial == bb::rmt::DROIDDEPOT_BLE) want = DroidSetup::DROIDDEPOT;
-        if(opt.link.commercial == bb::rmt::SPHERO_BLE) want = DroidSetup::SPHERO;
+        if(opt.link.protocol == bb::rmt::DROIDDEPOT_BLE) want = DroidSetup::DROIDDEPOT;
+        if(opt.link.protocol == bb::rmt::SPHERO_BLE) want = DroidSetup::SPHERO;
         if(want < 0 && !opt.link.udpInterface.empty()) want = DroidSetup::NETWORK;
         if(want >= 0) {
             DroidSetup* s = prefs.currentSetup();
@@ -960,13 +1003,23 @@ int main(int argc, char** argv) {
     }
     auto linkOptions = [&opt, &prefs, &prefDir]() {
         LinkOptions lo = opt.link;
+        if(!prefDir.empty()) lo.bleIdFile = prefDir + "ble-id.bin";
+        // --transport: a plugin's transport instead of the setup's, also without any setup; its pairing in a file of
+        // its own (until setups can name a plugin transport)
+        if(!opt.transport.empty()) {
+            const DroidSetup* su = prefs.currentSetup();
+            if(!opt.link.pairingKey.valid) lo.pairingKey = bb::rmt::PairingKey::fromHex(su != nullptr && !su->pairingKey.empty() ? su->pairingKey : prefs.defaultKey);
+            std::string t = opt.transport;
+            std::replace(t.begin(), t.end(), '/', '-');
+            if(!prefs.setupsDir.empty()) lo.stateFile = (std::filesystem::path(prefs.setupsDir) / ("plugin-" + t + ".bin")).string();
+            return lo;
+        }
         const DroidSetup& su = *prefs.currentSetup();
         bool sat = su.transport == DroidSetup::SATELLITE;
         lo.satDevice = sat ? su.satDevice : "";
         lo.satCommand = sat && !su.satRadio.empty() ? "rss satbridge " + su.satRadio + (su.satChannel > 0 ? " " + std::to_string(su.satChannel) : "") : "";
         lo.ble = su.transport == DroidSetup::BLUETOOTH;
-        lo.commercial = su.transport == DroidSetup::DROIDDEPOT ? bb::rmt::DROIDDEPOT_BLE : su.transport == DroidSetup::SPHERO ? bb::rmt::SPHERO_BLE : bb::rmt::INVALID_PROTOCOL;
-        if(!prefDir.empty()) lo.bleIdFile = prefDir + "ble-id.bin";
+        lo.protocol = su.transport == DroidSetup::DROIDDEPOT ? bb::rmt::DROIDDEPOT_BLE : su.transport == DroidSetup::SPHERO ? bb::rmt::SPHERO_BLE : bb::rmt::INVALID_PROTOCOL;
         // --password: this run pairs with it (tests); else the setup's own password or the default one
         if(!opt.link.pairingKey.valid) lo.pairingKey = bb::rmt::PairingKey::fromHex(su.pairingKey.empty() ? prefs.defaultKey : su.pairingKey);
         bool loopback = su.transport == DroidSetup::NETWORK && lo.udpInterface == "127.0.0.1";  // tests keep their own pairing
@@ -974,7 +1027,7 @@ int main(int argc, char** argv) {
             lo.stateFile = loopback ? (std::filesystem::path(prefs.setupsDir) / (su.id + "-loopback.bin")).string() : Setups::pairingFile(prefs.setupsDir, su.id);
         return lo;
     };
-    auto startLink = [&]() { if(prefs.connected && prefs.currentSetup() != nullptr) link.start(linkOptions()); };
+    auto startLink = [&]() { if(prefs.connected && (prefs.currentSetup() != nullptr || !opt.transport.empty())) link.start(linkOptions()); };
     link.setTelemetryRate(prefs.telemetryRate);
     startLink();
 
@@ -1662,6 +1715,7 @@ int main(int argc, char** argv) {
     }
 
     link.stop();
+    plugins::shutdownAll();
     if(pad) SDL_CloseGamepad(pad);
     ImGui_ImplSDLRenderer3_Shutdown();
     ImGui_ImplSDL3_Shutdown();

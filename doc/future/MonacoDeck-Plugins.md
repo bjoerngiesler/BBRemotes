@@ -1,6 +1,10 @@
 # Monaco Deck plugins
 
-Status: design, not started (2026-12-13). Builds on `ProtocolFactory::registerProtocol()` (BBRemotes 0651acd).
+Status: steps 1, 2 and 4 done on branch 1.2.0pre (2026-12-15); steps 3 and 5 next, for 1.2.0. Builds on
+`ProtocolFactory::registerProtocol()` (BBRemotes 0651acd). For plugin authors:
+[apps/MonacoDeck/doc/plugins.md](../../apps/MonacoDeck/doc/plugins.md).
+
+What was built differs from this design in a few places (marked "Built:" below).
 
 ## Goal
 
@@ -54,6 +58,10 @@ Consequences:
   (`Protocol`, `MProtocol`, `Transmitter`, `TransmitterBase<>`, `Receiver`) need their vtables and typeinfo
   exported too.
 - Firmware builds are unchanged: everything stays static there.
+- **Built:** only Deck uses the shared library; the Simulator, the host tools and the host tests keep compiling the
+  library in. No `BBR_API` macro: macOS and Linux export everything by default, and MinGW exports every symbol of
+  a DLL that marks none. On Linux Deck uses the system's libstdc++ (backward compatible) instead of shipping one:
+  a bundled older copy would also be handed to the graphics drivers. Windows ships the three runtime DLLs.
 
 ### A strict compatibility check
 
@@ -65,6 +73,11 @@ be built against the same BBRemotes headers, with the same compiler family and C
 - The plugin's entry point gets Deck's string and compares it with the one compiled into the plugin (the same
   function, inline in the header). On a mismatch it returns an error naming both; Deck lists the plugin as
   refused, with the reason, and doesn't call anything else in it.
+- **Built:** Deck does the comparison, not the plugin: `BBDECK_PLUGIN_ABI` (one line in the plugin) exports
+  `bbdeck_plugin_abi()` and `bbdeck_plugin_api()`, and Deck checks both before `bbdeck_plugin_init()`. A plugin
+  that forgets the check can't crash Deck that way. The description holds the library version, compiler family,
+  C++ runtime family and the sizes of `Protocol`, `MProtocol`, `Transmitter`, `MTransmitter`, `Receiver`,
+  `MUDPProtocol` and `std::string`.
 - Deck never unloads a plugin while it runs (protocol vtables and registered functions point into it).
 
 ### Settings as data, drawn by Deck
@@ -213,21 +226,27 @@ All of these keep the plugin outside the send path.
 
 ## Steps
 
-1. BBRemotes as a shared library for host builds: `BBR_API` on the public classes, `bbr_abi()`, the Makefiles
-   of Deck, the Simulator and the host tests. Windows with the shared runtime. Deck behaves as before.
-2. `MonacoDeckPlugin.h`, loading, the plugin list, the version check. A test plugin that only logs.
+1. Done: BBRemotes as a shared library for Deck, `bbr_abi()`. Windows with the shared runtime. Deck behaves as
+   before.
+2. Done: `MonacoDeckPlugin.h`, loading, the plugin list (Settings > Display, Plugins), the version check. Test
+   plugins in `apps/MonacoDeck/test/plugins`: one that only logs, one refused for its ABI, and `udptwo`, Monaco
+   over UDP under its own type `'0'` with a transport. Until step 3, `--transport <id> [--set key=value]` drives
+   through a plugin transport (pairing in `setups/plugin-<transport>.bin`).
 3. `DroidSetup` with plugin transports, the settings fields in "New droid", `setupPlugin()`.
-4. `Link` asking the protocol instead of the transport.
-5. An example plugin in `examples/DeckPlugin`: Monaco over UDP on another port, under its own type `'0'`.
+4. Done (first): `Link` asking the protocol instead of the transport. One setup path for every protocol:
+   `dynamic_cast<MProtocol*>`, `requiresConnection()`, the protocol type only for Sphero and Droid Depot extras.
+   Protocols by type come from `ProtocolFactory` (the commercial ones too now), with `configure` before `init()`.
+5. An example plugin in `examples/DeckPlugin`, from `udptwo`.
 
 **Verify:** `make check` with the example plugin: a setup on its transport reaches `monaco_rx` over loopback,
-with mappings, parameters and telemetry, as the built-in UDP does today. A plugin built against another library
+with mappings, parameters and telemetry, as the built-in UDP does today. (Done for `--transport`: "plugin load
+check" and "plugin protocol check" in `make check`; verified on macOS; Linux and Windows not run yet.) A plugin built against another library
 version is refused with a message and Deck starts without it. A setup whose plugin is missing loads greyed out,
 and its pairing survives. On all three platforms.
 
 ## Open questions
 
-- The plugin list's place in the UI: its own tab, or in About?
+- The plugin list's place in the UI: its own tab, or in About? (Built: a section at the end of Settings > Display.)
 - Do plugins need to show anything on the main screen in stage 1 (a dongle's status), or is the log enough?
 - Version policy: every BBRemotes release breaks plugin compatibility under the strict check. Is that acceptable
   until the API is declared stable (P2's "API stability")?

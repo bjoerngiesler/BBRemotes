@@ -1,0 +1,172 @@
+# Writing a Monaco Deck plugin
+
+A plugin adds to Monaco Deck without changing BBRemotes or Deck. It is a shared library (`.dylib`, `.so`, `.dll`)
+that Deck loads at startup. Today a plugin can:
+
+- register protocols with the BBRemotes `ProtocolFactory`, e.g. a new radio;
+- add **transports**: a protocol type plus the settings a droid setup with it needs (a serial port, a frequency);
+- keep settings of its own.
+
+Coming next (see [the design](../../../doc/future/MonacoDeck-Plugins.md)): plugin transports in Settings > Droids,
+"New droid...", with their settings drawn by Deck; after that telemetry, input devices and status. Until the first
+of these is there, you drive through your transport from the command line (see "Trying it").
+
+A plugin never changes what Deck sends, or how: see "Safety".
+
+## Quick start
+
+The test plugins in [`test/plugins`](../test/plugins) are complete examples:
+
+- [`hello.cpp`](../test/plugins/hello.cpp): loads, logs, keeps a setting of its own.
+- [`udptwo.cpp`](../test/plugins/udptwo.cpp): a protocol and a transport. Monaco over UDP under its own protocol
+  type `'0'`, with two settings. `make check` drives `monaco_rx` through it, with mappings, parameters and
+  telemetry. Start from this one for a real protocol.
+
+Build Deck, then the test plugins, and see what Deck makes of them:
+
+```sh
+cd apps/MonacoDeck
+make && make plugins
+./MonacoDeck --plugins build/testplugins --plugin-list
+```
+
+## The interface
+
+One header, [`plugin/MonacoDeckPlugin.h`](../plugin/MonacoDeckPlugin.h). A plugin:
+
+1. puts `BBDECK_PLUGIN_ABI` in exactly one source file. It exports what the plugin was built against; Deck checks
+   it before calling anything else in the plugin;
+2. exports `bbdeck_plugin_init()` and `bbdeck_plugin_shutdown()` with C linkage.
+
+```cpp
+#include <MonacoDeckPlugin.h>
+using namespace bb::rmt;
+
+BBDECK_PLUGIN_ABI
+
+class MyProtocol: public MProtocol { /* ... */ ProtocolType protocolType() override { return ProtocolType('7'); } };
+
+extern "C" BBDECK_EXPORT bool bbdeck_plugin_init(DeckHost* host, const char* hostAbi, int api,
+                                                 const char** name, const char** error) {
+    *name = "My radio";
+    if(!ProtocolFactory::registerProtocol(ProtocolType('7'), "My radio", []() -> Protocol* { return new MyProtocol; })) {
+        *error = "protocol type '7' is taken";
+        return false;
+    }
+    DeckTransport t;
+    t.id = "myradio/dongle";           // "<plugin file name>/<transport>"
+    t.name = "My radio dongle";
+    t.badge = "MyR";
+    t.type = ProtocolType('7');
+    DeckSettingField port;
+    port.kind = DeckSettingField::SERIAL_PORT;
+    port.key = "port";
+    port.label = "USB port";
+    t.fields.push_back(port);
+    t.configure = [](Protocol* p, const DeckSettings& s, std::string& error) {
+        // link thread, before p->init(): open the port, set the radio up
+        return static_cast<MyProtocol*>(p)->openPort(s.at("port"), error);
+    };
+    return host->addTransport(t);
+}
+
+extern "C" BBDECK_EXPORT void bbdeck_plugin_shutdown() {}
+```
+
+**`bbdeck_plugin_init`** runs on the UI thread at Deck's start. Register protocols first, then transports. Return
+false with `*error` set if the plugin can't run (a missing driver, say): Deck lists it as refused.
+
+**`DeckHost`** is what Deck offers:
+
+| | |
+|---|---|
+| `log(line)` | a line in Deck's log, prefixed with the plugin |
+| `addTransport(t)` | refused if the id doesn't start with `<plugin file name>/`, is taken, or the protocol type isn't registered |
+| `pluginSettings()`, `savePluginSettings()` | the plugin's own settings, `<settings>/plugins/<plugin file name>.txt` |
+| `serialPorts()` | the serial ports Deck sees |
+| `deckVersion()` | e.g. `v1.2.0` |
+
+**The plugin file name** (without `lib` and the extension) is the plugin's id: `myradio.dylib`, `libmyradio.so` and
+`myradio.dll` are all `myradio`. Transport ids and the settings file go by it, so keep it.
+
+**Protocol types** are one printable character. The library's own are taken (see `ProtocolType` in
+[`BBRTypes.h`](../../../src/BBRTypes.h)); pick another, and ask in the BBRemotes repository so two plugins don't
+pick the same.
+
+**Threads:** `init`, `shutdown` and the `DeckHost` functions on the UI thread. `configure` and every protocol method
+on the link thread, as with Deck's own protocols. Threads of your own must not call into the protocol.
+
+**Link behaviour comes from the protocol**, not from the transport. An `MProtocol` (a Monaco link over a new radio)
+gets everything Deck does for Monaco droids: mappings on the droid, parameters, actions, telemetry, the 3D model.
+Any other protocol gets mixes on Deck's side (as the commercial droids), connection handling if
+`requiresConnection()` says so, and the droid's mappings in Deck.
+
+## Building
+
+A plugin is built against the BBRemotes headers and Monaco Deck's shared BBRemotes library, with the same compiler
+family and C++ runtime as Deck. With this repository checked out and Deck built (`apps/MonacoDeck`):
+
+```sh
+R=path/to/BBRemotes
+FLAGS="-std=gnu++17 -O2 -DBBR_HOST=1 -fvisibility=hidden -I$R/host/include -I$R/src -I$R/apps/MonacoDeck/plugin"
+# macOS
+c++ $FLAGS -shared myradio.cpp $R/apps/MonacoDeck/libbbremotes.dylib -o myradio.dylib
+# Linux
+c++ $FLAGS -fPIC -shared myradio.cpp $R/apps/MonacoDeck/libbbremotes.so -o myradio.so
+# Windows (MSYS2 UCRT64)
+g++ $FLAGS -shared myradio.cpp $R/apps/MonacoDeck/build/libbbremotes.dll.a -lws2_32 -o myradio.dll
+```
+
+The test plugins' rule in the [Makefile](../Makefile) (`make plugins`) does the same.
+
+**The ABI check is strict.** A plugin subclasses library classes, so it depends on their layout, not only on
+function names. `BBDECK_PLUGIN_ABI` exports the library version, compiler family, C++ runtime and the sizes of the
+core classes as your build sees them; Deck compares that with its own and refuses the plugin on any difference.
+In practice: build your plugin against the BBRemotes version of the Deck it is for, and again for every new Deck
+release. `--plugin-list` and the log show both descriptions when they differ.
+
+## Where plugins live
+
+Deck loads every `.dylib` / `.so` / `.dll` in, in this order:
+
+1. the app's own plugins folder: `Contents/PlugIns` in the macOS app, `plugins` next to the program elsewhere;
+2. your plugins folder, `<settings>/plugins` (Settings > Display, Plugins, "Open the plugins folder"):
+   - macOS: `~/Library/Application Support/Bavarian Builders/MonacoDeck/plugins`
+   - Windows: `%APPDATA%\Bavarian Builders\MonacoDeck\plugins`
+   - Linux: `~/.local/share/Bavarian Builders/MonacoDeck/plugins`
+3. folders given with `--plugins <folder>`.
+
+A second plugin with the same file name is refused. Settings > Display, Plugins lists every plugin found: loaded
+or refused, and why.
+
+macOS: a plugin you downloaded may carry the quarantine flag; `xattr -d com.apple.quarantine myradio.dylib` removes
+it. Plugins inside the app bundle must be signed with it.
+
+## Trying it
+
+```sh
+./MonacoDeck --plugins <folder> --plugin-list              # what loads, what is refused and why; exit 1 if any was refused
+./MonacoDeck --plugins <folder> --transport myradio/dongle --set port=/dev/cu.usbserial-1 --pair MyDroid
+./MonacoDeck --plugins <folder> --transport myradio/dongle --set port=COM3 --headless --pair MyDroid --seconds 10
+```
+
+`--transport` drives through your transport instead of the droid setup's, also without any setup; `--set` gives
+its settings (fields you don't set get their `defaultValue`). Add `--pair <droid>` to pair at start. The pairing is
+kept in `<settings>/setups/plugin-<plugin>-<transport>.bin`, so the next start finds the droid again. The main
+screen and the Mappings, Parameters, Actions and Telemetry tabs then work with what your protocol supports.
+Searching and pairing from Settings > Droids comes with plugin transports in the setups.
+`MONACO_PREF_DIR=<folder>` keeps a test's settings and pairings away from yours.
+
+## Safety
+
+The rules in [Safety.md](../../../doc/Safety.md) and the transmitter's duties in
+[CONTRIBUTING.md](../../../CONTRIBUTING.md) stay as they are:
+
+- **Deck owns the send path.** The link thread calls `step()` and owns the transmitter. The input timeout (neutral
+  values after 200 ms without fresh input), the E-stop and the heartbeat are Deck's; no plugin changes them.
+- **A protocol for a receiver that doesn't do BBRemotes mixing** takes on the transmitter's duties from
+  CONTRIBUTING.md: send the protocol's E-stop if it has one, else document what the other end does when the
+  signal stops. Deck shows plugin transports as experimental.
+- **Crashes:** a plugin runs in Deck's process. If it crashes, Deck goes down with it, sending stops, and the
+  droid's comm timeout and failsafe take over.
+- **Trust:** a plugin is native code with Deck's rights. Install only plugins you trust.

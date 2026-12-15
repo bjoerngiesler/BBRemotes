@@ -104,7 +104,7 @@ jobs:
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
           $d/"Monaco Deck.app"/Contents/MacOS/MonacoDeck --version >> $d/VERSION.txt
           echo "--- architectures and libraries:"
-          for b in $d/"Monaco Deck.app"/Contents/MacOS/MonacoDeck $d/monaco_simbridge; do
+          for b in $d/"Monaco Deck.app"/Contents/MacOS/MonacoDeck $d/"Monaco Deck.app"/Contents/Frameworks/libbbremotes.dylib $d/monaco_simbridge; do
             echo "$b: $(lipo -archs "$b")"; otool -L "$b" | tail -n +2
           done
           codesign -v --deep $d/*.app
@@ -167,15 +167,15 @@ jobs:
         run: |
           d=bbremotes-linux-x86_64
           mkdir -p $d
-          cp apps/MonacoDeck/MonacoDeck apps/MonacoHostTools/monaco_simbridge apps/MonacoHostTools/monaco_rx \
-             apps/MonacoHostTools/monaco_tx apps/MonacoHostTools/viewer.html $d/
+          cp apps/MonacoDeck/MonacoDeck apps/MonacoDeck/libbbremotes.so apps/MonacoHostTools/monaco_simbridge apps/MonacoHostTools/monaco_rx \
+             apps/MonacoHostTools/monaco_tx apps/MonacoHostTools/viewer.html $d/   # libbbremotes.so: next to MonacoDeck (plugins use it too)
           cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
           mkdir -p $d/models && for m in apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py   # droid models (URDF), found next to the programs
           cp -r apps/MonacoDeck/skins $d/skins   # the skins that come with Monaco Deck, also next to it
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
           $d/MonacoDeck --version >> $d/VERSION.txt
           echo "--- what the binaries need at run time:"
-          for b in $d/MonacoDeck $d/monaco_simbridge; do echo "$b:"; ldd $b; done
+          for b in $d/MonacoDeck $d/libbbremotes.so $d/monaco_simbridge; do echo "$b:"; ldd $b; done
           echo "--- newest glibc symbol used:"
           objdump -T $d/MonacoDeck | grep -o 'GLIBC_[0-9.]*' | sort -uV | tail -1
           tar czf $d.tar.gz $d
@@ -257,17 +257,19 @@ jobs:
         run: |
           d=bbremotes-windows-x86_64
           mkdir -p $d/models
-          cp apps/MonacoDeck/MonacoDeck.exe apps/MonacoHostTools/monaco_simbridge.exe \
+          cp apps/MonacoDeck/MonacoDeck.exe apps/MonacoDeck/bbremotes.dll apps/MonacoHostTools/monaco_simbridge.exe \
              apps/MonacoHostTools/monaco_rx.exe apps/MonacoHostTools/monaco_tx.exe apps/MonacoHostTools/viewer.html $d/
-          strip $d/*.exe   # without the debug symbols: a fraction of the size
+          # Monaco Deck, its BBRemotes DLL and plugins share one C++ runtime (apps/MonacoDeck/doc/plugins.md)
+          cp /ucrt64/bin/libstdc++-6.dll /ucrt64/bin/libgcc_s_seh-1.dll /ucrt64/bin/libwinpthread-1.dll $d/
+          strip $d/*.exe $d/bbremotes.dll   # without the debug symbols: a fraction of the size
           for m in apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py
           cp -r apps/MonacoDeck/skins $d/skins
           cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
           cat > $d/README-Windows.txt <<'EOF'
           Monaco Deck for Windows 10 and 11 (64-bit).
 
-          Unpack the whole folder and start MonacoDeck.exe from it: the droid models (models) and the skins (skins)
-          have to stay next to the programs.
+          Unpack the whole folder and start MonacoDeck.exe from it: the droid models (models), the skins (skins) and
+          the DLLs have to stay next to the programs.
 
           The programs are not signed, so Windows SmartScreen may stop them the first time ("Windows protected your
           PC"): click "More info", then "Run anyway". When Windows Firewall asks, allow access on private networks:
@@ -282,8 +284,8 @@ jobs:
           sed -i 's/$/\r/' $d/README-Windows.txt   # Notepad-friendly line ends
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
           $d/MonacoDeck.exe --version >> $d/VERSION.txt
-          echo "--- DLLs the programs need (only Windows' own):"
-          for b in $d/*.exe; do echo "$b: $(objdump -p "$b" | awk '/DLL Name/ {printf "%s ", $3}')"; done
+          echo "--- DLLs the programs need (Windows' own; Monaco Deck also bbremotes.dll and the C++ runtime next to it):"
+          for b in $d/*.exe $d/bbremotes.dll; do echo "$b: $(objdump -p "$b" | awk '/DLL Name/ {printf "%s ", $3}')"; done
           echo "--- UTF-8 manifest embedded:"
           for b in $d/MonacoDeck.exe; do windres -i "$b" -O rc 2>/dev/null | grep -q activeCodePage && echo "$b: yes" || { echo "$b: NO"; exit 1; }; done
           zip -qr $d.zip $d

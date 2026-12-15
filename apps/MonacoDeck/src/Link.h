@@ -10,6 +10,7 @@
 #include "TelemetryPlayback.h"
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -35,8 +36,14 @@ struct LinkOptions {
     std::string satCommand;          // sent to the bridge first, e.g. "rss satbridge espnow 6" for a Monaco remote
     std::string udpInterface;        // UDP: interface IP ("127.0.0.1" = this computer only); empty = LAN
     bool ble = false;                // Monaco over Bluetooth LE (instead of UDP)
-    bb::rmt::ProtocolType commercial = bb::rmt::INVALID_PROTOCOL;   // DROIDDEPOT_BLE / SPHERO_BLE: a commercial droid
-                                                                    // over Bluetooth LE (instead of Monaco)
+    //! Not INVALID_PROTOCOL: this protocol, made by ProtocolFactory (instead of satDevice / ble / UDP). The commercial
+    //! droids (DROIDDEPOT_BLE, SPHERO_BLE) or a type a plugin registered. Link goes by what the protocol says it
+    //! does (Monaco or not, connections, where mixing happens), not by the type.
+    bb::rmt::ProtocolType protocol = bb::rmt::INVALID_PROTOCOL;
+    //! With `protocol`: on the link thread, after the protocol is made and before its init() (a plugin transport's
+    //! settings, DeckTransport::configure). false: the link fails with the error.
+    std::function<bool(bb::rmt::Protocol*, std::string& error)> configure;
+    std::string protocolName;        // with `protocol`: what the status line calls it (a plugin transport's name)
     std::string bleIdFile;           // BLE: our node ID is kept here (droids pair with it); created if missing
     std::string stateFile;           // non-empty: pairing kept in this file, so the droid is still paired after a restart
     bb::rmt::PairingKey pairingKey;  // Monaco: the password's key droids are paired with (the setup's own or the default)
@@ -213,7 +220,7 @@ private:
     void stepModelQuery();           // ask the paired droid for its model, again if it didn't answer
     void stepTelemetryStream();
     void stepHold();
-    void stepCommercial();           // a commercial droid: reconnect, report a weak Sphero battery
+    void stepConnection();           // a protocol with connections: reconnect; Sphero: report a weak battery
     void refreshChannelStatus();     // canMeasure, channel, ... from the protocol
     void updateBattery();            // status_.battery* from telemetry or the Sphero droid
     void refreshPairedStatus();
@@ -228,8 +235,10 @@ private:
     bb::rmt::MProtocol* setupSat();
     bb::rmt::MProtocol* setupBLE();
     bb::rmt::MProtocol* setupUDP();
-    bool setupCommercial();
-    bool connectCommercial();        // a commercial droid paired before: (re)connect, with status
+    bb::rmt::Protocol* setupFactory();   // options_.protocol, through ProtocolFactory
+    void adoptMonaco();              // the Monaco parts: password, primary / secondary axes, telemetry frames
+    void adoptTransmitterMixing();   // mixes on our side: both halves' axes on one transmitter, default mixes
+    bool connectDroid();             // a protocol with connections, droid paired before: (re)connect, with status
     void setCommercialMixes(const bb::rmt::NodeAddr& addr);
     void addNewCommercialMixes(const bb::rmt::NodeAddr& addr);   // mixes for inputs added since a setup was stored
     //! Sphero: the left D-pad buttons' inputs (stance, lights) and axes
@@ -298,13 +307,14 @@ private:
     unsigned long heldRenewMs_ = 0;
     int spheroReported_ = -1;        // the Sphero battery state / sleep we last told the user about (-1: none)
     unsigned long channelStatusMs_ = 0;   // when refreshChannelStatus() last ran
-    unsigned long connectTryMs_ = 0;      // when connectCommercial() last ran
+    unsigned long connectTryMs_ = 0;      // when connectDroid() last ran
     std::string bridgeLine_;         // the bridge's own text, collected into lines for the log
 
     // proto_: the protocol in use; protocol_: the same if it is a Monaco one (droid configuration, telemetry,
-    // model), nullptr for a commercial droid
+    // model), else nullptr. fromFactory_: proto_ belongs to ProtocolFactory (destroyed through it).
     bb::rmt::Protocol* proto_ = nullptr;
     bb::rmt::MProtocol* protocol_ = nullptr;
     bb::rmt::Transmitter* tx_ = nullptr;
+    bool fromFactory_ = false;
     HardwareSerial satLink_;
 };
