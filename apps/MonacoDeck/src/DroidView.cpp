@@ -403,6 +403,66 @@ void DroidView::drawGround(ImDrawList* dl, ImVec2 center, float focal, const Cam
     }
 }
 
+void DroidView::drawGroundDisc(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, float groundY,
+                               float radius, float feather, ImU32 color) {
+    ViewBasis vb = viewBasis(cam);
+    const int N = 64;
+    ImVec2 pts[2 * N + 1];
+    auto proj = [&](V3 p, ImVec2& out) {
+        V3 r = p - vb.eye;
+        float z = dot(r, vb.fwd);
+        if(z < 0.05f) return false;
+        out = ImVec2(center.x + dot(r, vb.right) / z * focal, center.y - dot(r, vb.up) / z * focal);
+        return true;
+    };
+    if(!proj(V3{0, groundY, 0}, pts[2 * N])) return;
+    for(int i = 0; i < N; i++) {
+        float a = 6.2831853f * i / N, c = cosf(a), s = sinf(a);
+        if(!proj(V3{radius * c, groundY, radius * s}, pts[i]) || !proj(V3{(radius + feather) * c, groundY, (radius + feather) * s}, pts[N + i])) return;
+    }
+    // a fan from the centre in the colour, then a ring that fades out
+    const ImVec2 uv = ImGui::GetFontTexUvWhitePixel();
+    const ImU32 clear = color & ~IM_COL32_A_MASK;
+    dl->PrimReserve(N * 3 + N * 6, 2 * N + 1);
+    const unsigned base = dl->_VtxCurrentIdx;
+    auto idx = [&](unsigned v) { dl->PrimWriteIdx(static_cast<ImDrawIdx>(base + v)); };
+    for(int i = 0; i < N; i++) dl->PrimWriteVtx(pts[i], uv, color);
+    for(int i = 0; i < N; i++) dl->PrimWriteVtx(pts[N + i], uv, clear);
+    dl->PrimWriteVtx(pts[2 * N], uv, color);
+    for(unsigned i = 0; i < unsigned(N); i++) {
+        unsigned j = (i + 1) % N;
+        idx(2 * N); idx(i); idx(j);
+        idx(i); idx(N + i); idx(N + j);
+        idx(i); idx(N + j); idx(j);
+    }
+}
+
+void DroidView::drawTrail(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, float groundY, float worldX, float worldZ,
+                          const std::vector<std::pair<float, float>>& trail, ImU32 color, float thickness, ImVec2 fadeMin, ImVec2 fadeMax,
+                          float fadeWidth) {
+    if(trail.size() < 2) return;
+    ViewBasis vb = viewBasis(cam);
+    const float NEAR = 0.05f, alpha = float((color >> IM_COL32_A_SHIFT) & 0xff);
+    auto proj = [&](V3 r, float z) { return ImVec2(center.x + dot(r, vb.right) / z * focal, center.y - dot(r, vb.up) / z * focal); };
+    auto edge = [&](ImVec2 p) {   // 1 inside, 0 at the edge of the rectangle and outside
+        float d = fminf(fminf(p.x - fadeMin.x, fadeMax.x - p.x), fminf(p.y - fadeMin.y, fadeMax.y - p.y));
+        return fmaxf(0.0f, fminf(1.0f, d / fadeWidth));
+    };
+    for(size_t i = 1; i < trail.size(); i++) {
+        const auto& p = trail[i - 1]; const auto& q = trail[i];
+        V3 ra = V3{p.first - worldX, groundY + 0.002f, p.second - worldZ} - vb.eye, rb = V3{q.first - worldX, groundY + 0.002f, q.second - worldZ} - vb.eye;
+        float za = dot(ra, vb.fwd), zb = dot(rb, vb.fwd);
+        if(za < NEAR && zb < NEAR) continue;
+        if(za < NEAR) { float f = (NEAR - za) / (zb - za); ra = ra + (rb - ra) * f; za = NEAR; }
+        else if(zb < NEAR) { float f = (NEAR - zb) / (za - zb); rb = rb + (ra - rb) * f; zb = NEAR; }
+        ImVec2 a = proj(ra, za), b = proj(rb, zb);
+        float age = float(i) / (trail.size() - 1);   // 0 the oldest, 1 the newest
+        float k = age * edge(ImVec2((a.x + b.x) / 2, (a.y + b.y) / 2));
+        if(k <= 0.01f) continue;
+        dl->AddLine(a, b, (color & ~IM_COL32_A_MASK) | (ImU32(alpha * k) << IM_COL32_A_SHIFT), thickness);
+    }
+}
+
 void DroidView::draw(ImDrawList* dl, ImVec2 center, float focal, const Camera& cam, const Pose& pose) {
     if(urdfMode_) return;   // URDF models: drawURDF()
     render(dl, center, focal, cam, &pose);

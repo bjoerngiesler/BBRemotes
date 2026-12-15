@@ -535,6 +535,8 @@ namespace ui {
     const ImU32 SHELL    = IM_COL32(215, 219, 225, 255);
     const ImU32 SHELL_HI = IM_COL32(245, 247, 249, 255);
     const ImU32 DARK     = IM_COL32(38, 44, 53, 255);
+    const ImU32 FLOOR    = IM_COL32(24, 31, 42, 255);   // the floor disc under the droid
+    const ImU32 TRAIL    = IM_COL32(255, 138, 61, 190);   // where the droid went, on the stage's floor
 }
 
 struct Canvas {
@@ -1103,9 +1105,13 @@ int main(int argc, char** argv) {
 
         // Top bar
         c.line(0, 96, 1280, 96, ui::BORDER, 1);
-        c.ring(40, 48, 16, ui::ACCENT, 3); c.circle(40, 48, 6, ui::ACCENT);
-        c.text(68, 31, 30, ui::TEXT, "Monaco Deck");
-        const float pillX = fmaxf(236, 68 + c.textWidth(30, "Monaco Deck") + 24);
+        // Layout. With a gamepad, its controls are in your hands: the screen shows them small, only to show that
+        // they register (the pots stay touch-sized -- the gamepad has none), and the action bar gets large touch
+        // targets. Without one, the on-screen sticks and buttons are the input (mouse, touch), and share the room
+        // with a smaller action bar.
+        const bool padLayout = prefs.layout == 1 || (prefs.layout == 0 && pad != nullptr);
+        const float sideW = padLayout ? SIDE_W : CARD_W, sideR = padLayout ? 18 : 22;   // the side cards' width and corners
+        const float pillX = 16;   // the droid box: over the left card, as wide, same corners
         const DroidSetup* setup = prefs.currentSetup();
         std::string droidLabel = setup == nullptr || setup->name.empty() ? (st.paired ? st.pairedName : "No droid") : setup->name;
         std::string droidSub = setup == nullptr ? "press View to set one up" : !prefs.connected ? "not connected" :
@@ -1134,20 +1140,21 @@ int main(int argc, char** argv) {
             battFill = st.batteryLevel == LinkStatus::BATTERY_CRITICAL ? 0.15f : st.batteryLevel == LinkStatus::BATTERY_LOW ? 0.4f : 0.85f;
         }
         const float battW = battText.empty() ? 0 : 16 + 30 + 6 + c.textWidth(20, battText.c_str());
-        float pillW = fmaxf(c.textWidth(26, droidLabel.c_str()) + battW, c.textWidth(20, droidSub.c_str())) + 110;
-        c.rect(pillX, 12, pillW, 72, IM_COL32(22, 28, 37, 255), 36);
-        c.frame(pillX, 12, pillW, 72, ui::TRACK, 36);
+        const float pillW = sideW;
+        const float nameSize = fitSize(c, 26, pillW - 76 - 14 - battW, droidLabel.c_str()), subSize = fitSize(c, 20, pillW - 76 - 14, droidSub.c_str());
+        c.rect(pillX, 12, pillW, 72, IM_COL32(22, 28, 37, 255), sideR);
+        c.frame(pillX, 12, pillW, 72, ui::TRACK, sideR);
         c.circle(pillX + 36, 48, 26, IM_COL32(34, 42, 54, 255));
         c.circle(pillX + 36, 53, 10, ui::SHELL); c.circle(pillX + 36, 53, 3.5f, ui::ACCENT);
-        c.text(pillX + 76, 17, 26, ui::TEXT, droidLabel.c_str());
+        c.text(pillX + 76, 17, nameSize, ui::TEXT, droidLabel.c_str());
         if(!battText.empty()) {
-            float bx = pillX + 76 + c.textWidth(26, droidLabel.c_str()) + 16, by = 24;
+            float bx = pillX + 76 + c.textWidth(nameSize, droidLabel.c_str()) + 16, by = 24;
             c.frame(bx, by, 26, 14, battColor, 3, 1.5f);
             c.rect(bx + 26, by + 4, 3, 6, battColor, 1);
             c.rect(bx + 3, by + 3, 20 * battFill, 8, battColor, 1.5f);
             c.text(bx + 36, 21, 20, battColor, battText.c_str());
         }
-        c.text(pillX + 76, 50, 20, ui::MUTED, droidSub.c_str());
+        c.text(pillX + 76, 50, subSize, ui::MUTED, droidSub.c_str());
         // the pill opens the connect panel when clicked or tapped
         ImGui::SetNextWindowPos(c.P(pillX, 12)); ImGui::SetNextWindowSize(ImVec2(pillW * s, 72 * s));
         ImGui::Begin("##pill", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
@@ -1185,15 +1192,10 @@ int main(int argc, char** argv) {
         float is = fitSize(c, 20, rightW, inputText);
         c.text(rightEdge - c.textWidth(is, inputText), 54, is, IM_COL32(110, 122, 140, 255), inputText);
 
-        // Layout. With a gamepad, its controls are in your hands: the screen shows them small, only to show that
-        // they register (the pots stay touch-sized -- the gamepad has none), and the action bar gets large touch
-        // targets. Without one, the on-screen sticks and buttons are the input (mouse, touch), and share the room
-        // with a smaller action bar.
-        const bool padLayout = prefs.layout == 1 || (prefs.layout == 0 && pad != nullptr);
-        const float sideW = padLayout ? SIDE_W : CARD_W;
         const float stageX = 16 + sideW + 16, stageW = 1280 - 2 * stageX;   // between the sides
         const float stageBottom = padLayout ? 560 : 536, estopY = stageBottom - 70;
-        const float barY = padLayout ? 574 : 620, barH = padLayout ? 130 : 84;
+        const float wellY = padLayout ? 566 : 616, wellH = 712 - wellY;   // the Actions box along the bottom
+        const float barY = wellY + 26, barH = wellH - 26 - 8;                // its buttons, under the title
         bool paddles[4] = {};   // the Steam Deck's back buttons L4, L5, R4, R5 (also those with an action)
         for(int k = 0; k < 4 && !menuNeutral; k++) paddles[k] = liveInput.buttons[ControlInput::PADDLE_L4 + k];
         auto label = [](const std::string& l, const char* fallback) { return l.empty() ? fallback : l.c_str(); };
@@ -1319,7 +1321,7 @@ int main(int argc, char** argv) {
             c.frame(x, y, w, h, small ? ui::BORDER : ui::TRACK, 12);
         };
         // The 3D view: on the stage as always, or small in the inset while the camera is large
-        float modelX = 640, modelY = 380, modelK = 1;
+        float modelX = 640, modelY = 310, modelK = 1;
         if(camLarge) {
             const float bx = stageX, by = insetY, bw = insetX - 12 - stageX, bh = estopY - 12 - insetY;
             float aspect = camW > 0 && camH > 0 ? float(camW) / camH : 4.0f / 3.0f;
@@ -1330,8 +1332,12 @@ int main(int argc, char** argv) {
             modelK = insetH / (stageBottom - 108);
             modelX = insetX + insetW / 2; modelY = insetY + insetH * 0.6f;
         }
-        c.dl->AddEllipseFilled(c.P(modelX, modelY + 173 * modelK), ImVec2(170 * s * modelK, 34 * s * modelK), IM_COL32(24, 31, 42, 255));
-        c.dl->AddEllipseFilled(c.P(modelX, modelY + 173 * modelK), ImVec2(105 * s * modelK, 16 * s * modelK), IM_COL32(6, 8, 11, 170));
+        // the floor under the droid: a soft disc and a darker contact shadow, lying on the 3D ground (so they stay
+        // under the droid from every camera angle, with the trail)
+        auto drawFloor = [&](float focal, float groundY) {
+            DroidView::drawGroundDisc(c.dl, c.P(modelX, modelY), focal, cam, groundY, 0.19f, 0.07f, ui::FLOOR);
+            DroidView::drawGroundDisc(c.dl, c.P(modelX, modelY), focal, cam, groundY + 0.001f, 0.07f, 0.06f, IM_COL32(6, 8, 11, 170));
+        };
         // which URDF model: the droid's, else D-O -- unless a model file was chosen in the settings
         std::string wantUrdf;
         if(isModelName(prefs.path)) {   // a model chosen by name; if it's gone, the droid's own
@@ -1374,21 +1380,48 @@ int main(int argc, char** argv) {
             }
             for(auto& kv: opt.channels) channels[kv.first] = kv.second;
             animator.update(dt, channels, base);
+            {
+                const float refH = 0.45f, size = urdfView.urdfFrameSize(), k = size > 0.05f ? refH / size : 1.0f;
+                drawFloor(800 * s * k * modelK, -0.126f / k);
+            }
+            {   // the trail: where the droid went (odometry), a point every 2 cm, the last 4 m; drawn under the model,
+                // fading out with age and towards the edges of the stage (or of the small view)
+                static std::vector<std::pair<float, float>> trail;
+                static float trailLength = 0;
+                static std::string trailModel;   // a new model starts its odometry at 0, and a new trail
+                const std::pair<float, float> now(animator.positionX(), -animator.positionY());   // as drawGround() has it
+                if(urdfPath != trailModel) { trail.clear(); trailLength = 0; trailModel = urdfPath; }
+                float step = trail.empty() ? 0 : hypotf(now.first - trail.back().first, now.second - trail.back().second);
+                if(step > 1.0f) { trail.clear(); trailLength = 0; step = 0; }   // the odometry was reset
+                if(trail.empty() || step >= 0.02f) { trail.push_back(now); trailLength += step; }
+                while(trail.size() > 2 && trailLength > 4.0f) {
+                    trailLength -= hypotf(trail[1].first - trail[0].first, trail[1].second - trail[0].second);
+                    trail.erase(trail.begin());
+                }
+                const float refH = 0.45f, size = urdfView.urdfFrameSize(), k = size > 0.05f ? refH / size : 1.0f;
+                const ImVec2 fadeMin = camLarge ? c.P(insetX, insetY) : c.P(stageX - 12, 108 - 12);
+                const ImVec2 fadeMax = camLarge ? c.P(insetX + insetW, insetY + insetH) : c.P(stageX + stageW + 12, stageBottom + 12);
+                DroidView::drawTrail(c.dl, c.P(modelX, modelY), 800 * s * k * modelK, cam, -0.126f / k, now.first, now.second, trail,
+                                     ui::TRAIL, 3 * s * modelK, fadeMin, fadeMax, 70 * s * modelK);
+            }
             std::map<std::string, float> joints = animator.joints();
             joints["base_x"] = joints["base_y"] = 0;   // the model stays on its spot on the stage
             // framed like D-O (0.45 m tall, ground 0.126 m below the stage's centre): taller droids drawn smaller,
             // long and low ones (a mouse droid) by their length
             const float refH = 0.45f, size = urdfView.urdfFrameSize(), k = size > 0.05f ? refH / size : 1.0f;
             urdfView.drawURDF(c.dl, c.P(modelX, modelY), 800 * s * k * modelK, cam, joints, -0.126f / k);
-        } else droid.draw(c.dl, c.P(modelX, modelY), 800 * s * modelK, cam, pose);
+        } else {
+            drawFloor(800 * s * modelK, -0.126f);
+            droid.draw(c.dl, c.P(modelX, modelY), 800 * s * modelK, cam, pose);
+        }
         if(camLarge) {
             c.dl->PopClipRect();
             c.frame(insetX, insetY, insetW, insetH, ui::BORDER, 12);
         } else if(camOn) drawCamera(insetX, insetY, insetW, insetH, true);
         if(!droid.loaded() && !useUrdf && !camLarge) {
-            c.textCentered(640, 290, 36, ui::TEXT, "No droid model");
-            c.textCentered(640, 344, 24, ui::MUTED, "Choose one in the settings");
-            c.textCentered(640, 376, 24, ui::MUTED, "(View button), tab \"Display\"");
+            c.textCentered(640, 220, 36, ui::TEXT, "No droid model");
+            c.textCentered(640, 274, 24, ui::MUTED, "Choose one in the settings");
+            c.textCentered(640, 306, 24, ui::MUTED, "(View button), tab \"Display\"");
         }
         // drag on the stage to orbit the camera, double-click to reset
         ImGui::SetNextWindowPos(c.P(stageX, 108)); ImGui::SetNextWindowSize(ImVec2(stageW * s, (stageBottom - 108) * s));
@@ -1410,10 +1443,14 @@ int main(int argc, char** argv) {
            io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] <= tapSlop * tapSlop) cameraBig = !cameraBig;
         if(ImGui::IsItemHovered() && !inInset(io.MousePos) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) cam = camDefault;
         ImGui::End();
-        {   // link state and IMU: top left of the stage, or under the small 3D view while the camera is large
-            const float lx = camLarge ? insetX : stageX, ly = camLarge ? insetY + insetH + 8 : 173;
+        // link state and IMU: top left of the stage, level with the stick cards, or under the small 3D view while the
+        // camera is large; the telemetry chips right of them
+        const char* linkState = live ? "Live" : (st.paired ? "Waiting for telemetry" : "Not connected");
+        const float infoW = camLarge ? 0 : fmaxf(24 + c.textWidth(22, linkState), 4 + c.textWidth(20, imuText)) + 16;
+        {
+            const float lx = camLarge ? insetX : stageX, ly = camLarge ? insetY + insetH + 8 : 108;
             c.dl->AddCircleFilled(c.P(lx + 10, ly + 13), 6 * s, live ? ui::OK : ui::MUTED);
-            c.text(lx + 24, ly, 22, ui::MUTED, live ? "Live" : (st.paired ? "Waiting for telemetry" : "Not connected"));
+            c.text(lx + 24, ly, 22, ui::MUTED, linkState);
             c.text(lx + 4, ly + 32, 20, orientation.active ? ui::MUTED : IM_COL32(110, 122, 140, 255), imuText);
         }
         if(st.haveTelemetry) {
@@ -1422,8 +1459,9 @@ int main(int argc, char** argv) {
             snprintf(t2, sizeof t2, "Pitch %.1f", st.telemetry.imuPitch);
             snprintf(t3, sizeof t3, "Heading %.0f", st.telemetry.imuHeading);
             float ts = 26, total = c.textWidth(ts, t1) + c.textWidth(ts, t2) + c.textWidth(ts, t3) + 3 * 32 + 20;
-            if(total > stageW) { ts *= stageW / total; total = stageW; }
-            float x = 640 - total / 2;
+            const float room = stageW - infoW;
+            if(total > room) { ts *= room / total; total = room; }
+            float x = stageX + stageW - total;
             for(const char* t: {t1, t2, t3}) {
                 float w = c.textWidth(ts, t) + 32;
                 c.rect(x, 108, w, 54, ui::PANEL, 14); c.frame(x, 108, w, 54, ui::BORDER, 14);
@@ -1492,6 +1530,11 @@ int main(int argc, char** argv) {
         // targets with a gamepad, smaller for the mouse. Pressing fires a trigger or switches a toggle (lit while
         // on); a hold runs while pressed. The back paddles (L4, L5, R4, R5) do the same for the actions put on
         // them; their badge shows on the button.
+        // recessed: darker than the background, with a shadow along its top edge
+        c.rect(16, wellY, 1248, wellH, IM_COL32(0, 0, 0, 110), 16);
+        for(int k = 0; k < 4; k++) c.dl->AddLine(c.P(16 + 14, wellY + 1.5f + k), c.P(1264 - 14, wellY + 1.5f + k), IM_COL32(0, 0, 0, 70 - k * 16), 1.0f * s);
+        c.frame(16, wellY, 1248, wellH, ui::BORDER, 16);
+        c.text(32, wellY + 5, 16, ui::MUTED, "Actions");
         if(DroidSetup* setup = prefs.currentSetup()) {
             static std::map<std::string, bool> wasDown;   // per bar button / paddle: pressed in the last frame
             auto findAction = [&st](const std::string& key, int& g, int& i) {
@@ -1522,10 +1565,10 @@ int main(int argc, char** argv) {
                 int g, i;
                 if(shown.size() < 8 && findAction(key, g, i)) { shown.push_back({g, i}); keysShown.push_back(key); }   // not (yet) read: left out
             }
-            const float gap = 12, total = 1280 - 32;
+            const float gap = 12, total = 1248 - 32;
             if(shown.empty()) {
                 if(st.droid->actionsLoaded && !st.droid->actions.empty())
-                    c.textCentered(640, barY + barH / 2 - 12, 22, IM_COL32(110, 122, 140, 255), "Put this droid's actions here: Settings (View button), tab Actions, \"Pin\"");
+                    c.textCentered(640, barY + barH / 2 - 14, 22, IM_COL32(110, 122, 140, 255), "Put this droid's actions here: Settings (View button), tab Actions, \"Pin\"");
             }
             const float bw = shown.empty() ? 0 : fminf(320, (total - gap * (shown.size() - 1)) / shown.size());
             float ax = 640 - (bw * shown.size() + gap * (shown.size() - 1)) / 2;
@@ -1535,14 +1578,16 @@ int main(int argc, char** argv) {
                 bool held = pressArea(c, ("##action" + keysShown[p]).c_str(), ax, barY, bw, barH);
                 if(!menuNeutral || prefs.driveInMenu) use("bar" + keysShown[p], g, i, held);
                 bool lit = (a.type == bb::rmt::ACTION_TOGGLE && a.state) || held;
-                const float rr = barH / 5;
+                const float rr = fminf(14, barH / 5);
                 c.rect(ax, barY, bw, barH, lit ? IM_COL32(42, 29, 18, 235) : IM_COL32(22, 28, 37, 235), rr);
                 c.frame(ax, barY, bw, barH, lit ? ui::ACCENT : ui::TRACK, rr, lit ? 2.0f : 1.0f);
                 const char* kind = a.type == bb::rmt::ACTION_TOGGLE ? (a.state ? "on" : "off") : a.type == bb::rmt::ACTION_HOLD ? "hold" : "";
-                float ns = fitSize(c, padLayout ? 32 : 24, bw - 24, a.name.c_str());
-                c.textCentered(ax + bw / 2, barY + barH / 2 - ns * 0.75f, ns, ui::TEXT, a.name.c_str());
-                float ks = padLayout ? 20 : 16;
-                c.textCentered(ax + bw / 2, barY + barH / 2 + ns * 0.35f, ks, ui::MUTED, kind);
+                float ns = fitSize(c, padLayout ? 32 : 22, bw - 24, a.name.c_str());
+                if(kind[0] == 0) c.textCentered(ax + bw / 2, barY + barH / 2 - ns * 0.6f, ns, ui::TEXT, a.name.c_str());   // a trigger: the name only
+                else {
+                    c.textCentered(ax + bw / 2, barY + barH / 2 - ns * (padLayout ? 0.75f : 0.85f), ns, ui::TEXT, a.name.c_str());
+                    c.textCentered(ax + bw / 2, barY + barH / 2 + ns * (padLayout ? 0.35f : 0.2f), padLayout ? 20 : 15, ui::MUTED, kind);
+                }
                 for(int k = 0; k < 4; k++)   // the paddle that does this one too
                     if(setup->paddleAction[k] == keysShown[p]) {
                         float pw = c.textWidth(16, paddleNames[k]) + 12;

@@ -24,7 +24,7 @@ Monaco Deck's settings window (View/Back, or a click on the droid pill), the cou
             * [Delete]                    asks first; deleting the one in use switches to the first other one
 * Mappings                                the droid's inputs and their receiver-side mixes
 * Parameters                              Monaco droids only
-* Actions                                 Monaco droids: fire / switch / hold, Pin (action bar), Paddle (L4 L5 R4 R5)
+* Actions                                 Monaco droids: fire / switch / hold, Pin (Actions box), Paddle (L4 L5 R4 R5)
 * Telemetry
 * Display                                 full screen, main screen layout, droid model
 

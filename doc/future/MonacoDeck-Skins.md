@@ -1,6 +1,6 @@
 # Monaco Deck skins
 
-Status: design, not started (2026-12-14).
+Status: design, not started (2026-12-15).
 
 ## Goal
 
@@ -25,8 +25,8 @@ skin) and **Imperial** (black and silver).
 - icon sets, animations or sounds;
 - code of any kind.
 
-**Never a goal:** making the safety displays (E-stop, failsafe, link and battery state) harder to see. See
-"Safety".
+**Never a goal:** making the safety displays (E-stop, failsafe, link and battery state) harder to see. Deck
+doesn't police this: "Safety" gives guidelines for skin makers, and only the E-stop keeps fixed colours.
 
 ## Today
 
@@ -69,9 +69,10 @@ palette is exactly today's colours. Three kinds of roles are needed for the main
 | Text | `text`, `muted`, `faint` |
 | Accent | `accent`, `accentLit` (a lit button's face), `accentSelected` (a selected tab), `info` (today's blue) |
 | Droid icon | `shell`, `shellHi`, `dark` |
+| Stage | `stageTrail`: where the droid went, on the floor (today the accent at 75%) |
 | Face buttons | `badgeA`, `badgeB`, `badgeX`, `badgeY`, each with `.bg` and `.fg`, for gamepads with other colours |
 
-**Checked roles.** The skin may change their shade, and Deck checks the result (see "Safety"):
+**Status roles.** The skin may change their shade. "Safety" says what they should keep:
 
 | Role | Used for |
 |---|---|
@@ -111,7 +112,7 @@ Deck derives everything else from these four:
   dragged.
 
 Rounding, padding and spacing stay Deck's. The status colours in these windows (the Telemetry tab, the Channels
-bars) are the checked roles above, not window colours.
+bars) are the status roles above, not window colours.
 
 If a skin sets none of the four, they follow the main screen: `panel`, `text`, `border`, `accent`. A skin
 that only recolours the main screen still gets matching windows.
@@ -144,8 +145,9 @@ The rules:
 
 - `base=` names another skin to inherit from; without it, Default is the base. A skin that only recolours fits in
   five lines.
-- Unknown keys and bad values are warnings, not errors: Deck uses the inherited value and lists the problem (see
-  "Choosing a skin" below).
+- Unknown keys and values Deck can't read are warnings, not errors: Deck uses the inherited value and lists the
+  problem (see "Choosing a skin" below). That is the only checking Deck does; it doesn't judge colours (see
+  "Safety").
 - Paths are relative to the skin's folder. Absolute paths and `..` are refused, so a skin folder can be copied as
   it is.
 
@@ -160,16 +162,24 @@ The rules:
 
 ### Choosing a skin: per droid setup
 
-- **Per setup.** Settings, tab "Display", "Skin" chooses the skin of the setup in use, next to its droid model
-  and camera. It is saved as `skin=<folder>` in `setups/<id>.txt`.
-- **The app's skin.** `skin=` in `settings.txt` is the skin for a setup that names none, and for the screen
-  without a droid setup (also at start before a droid is chosen: not the last droid's skin). "App skin" in the setup's list means "use that one". New setups start with it.
+Deck uses the first of three that is set:
+
+1. **the droid setup's skin:** `skin=<folder>` in `setups/<id>.txt`, chosen in Settings, tab "Display", next to
+   the setup's droid model and camera;
+2. **your default skin:** `skin=<folder>` in `settings.txt`, chosen in the same tab;
+3. **the skin Deck comes with,** Default.
+
+- **Empty means "next layer".** A setup's list starts with "Default skin" (layer 2, or 3 if that is empty), and
+  the app's list starts with "Deck's own" (layer 3). New setups start empty, so changing your default skin
+  changes every setup that hasn't chosen its own.
+- **No droid.** The screen without a droid setup, and the start before a droid is chosen, use layer 2 or 3,
+  never the last droid's skin.
 - **The list** shows a small colour strip for each skin, a **Reload** button, and the chosen skin's warnings
   below it.
 - **Switching droids switches the skin** on the next frame: colours, font and image. This is wanted: each droid
   brings its look. The switch is only visual and can happen while driving; nothing about the link changes.
-- **A missing skin.** A setup whose skin folder is gone uses the app skin and says so in the Display tab. The
-  setup keeps the name, so the skin comes back when its folder does.
+- **A missing skin.** A skin folder that is gone counts as not set: Deck goes on to the next layer and says so in
+  the Display tab. The setting keeps the name, so the skin comes back when its folder does.
 - **Command line.** `--skin <folder>` uses a skin for this run, for every setup, without saving. Together with
   `--demo` and `--screenshot` it makes previews and test images.
 - **While designing.** Deck checks the time stamps of `skin.txt` and its files once a second and reloads when they
@@ -179,12 +189,11 @@ The rules:
 
 - **One font** for everything. There is no separate display font: decorative lettering (Aurebesh, logos)
   belongs in the background image, where it can't hide what you need to read.
-- **Missing glyphs.** The font must have the digits, `A-Z`, `a-z` and the punctuation Deck uses. Deck checks
-  this when it loads the font; if any are missing, it uses the system font and warns. A font that maps Latin
-  letters to other glyphs (Aurebesh does) passes that check, so the bundled skins never use one, and the README
-  says why.
-- **Size.** `font.scale` is limited to 0.85–1.25. The main screen's boxes have fixed sizes at 1280×720, so larger
-  text would be clipped. The bundled skins are checked at 1.25 by screenshot.
+- **Glyphs.** The font should have the digits, `A-Z`, `a-z` and the punctuation Deck uses. Deck doesn't check
+  this. A font that maps Latin letters to other glyphs (Aurebesh does) makes the screen unreadable; the README
+  says so, and the bundled skins never use one.
+- **Size.** `font.scale` is clamped to 0.85–1.25. This is layout, not policing: the main screen's boxes have fixed
+  sizes at 1280×720, so larger text would be clipped. The bundled skins are tried at 1.25 by screenshot.
 - **If the font fails to load,** Deck uses the system font and warns.
 - **Licences.** A skin carries its font's licence file. The bundled skins use only the system font or fonts under
   the SIL Open Font License.
@@ -198,37 +207,40 @@ The rules:
 - **Unchanged.** The camera view and the 3D droid model draw over it as they do today.
 - **Main screen only.** The settings windows keep their solid background.
 
-### Safety
+### Safety: guidelines, not checks
 
-Skins are data: they can't change what Deck sends, the input timeout or the E-stop. What they could do is make
-the screen harder to read. Deck checks every skin when it loads and fixes what fails. Each fix is listed in the
-Display tab and the log.
+Skins are data: they can't change what Deck sends, the input timeout or the E-stop. What they can do is make the
+screen harder to read. Deck **doesn't check** skins for that: it's the skin maker's droid, and checks would cost a
+lot of code for little gain. The guidelines below go in the README for skin makers, and the bundled skins follow
+them.
 
-- **Fixed roles** (the E-stop and its banners) keep Deck's colours and the system font, whatever the skin says.
+Deck itself does only two things, both cheap and both layout rather than checking:
+
+- **The E-stop keeps its colours.** The E-stop button (idle, sent, latched, its frame and its text) and the
+  "E-STOP LATCHED" and "NOT ACTIVE" banners aren't skin roles at all, so there is nothing to check.
+- **A plate behind stage messages.** While a background image is shown, messages drawn straight onto the stage
+  ("No input: sending neutral values") get a `panel`-coloured plate behind them.
+
+The guidelines:
+
 - **Text contrast.**
-  - On the main screen, `text` against every surface it's drawn on (`panel`, `panel2`, `raised`, `well`,
-    `background`) must reach 4.5:1 (WCAG AA). `muted` and `faint` must reach 3:1.
-  - In the settings windows, `window.foreground` against `window.background` and against the derived `raised`
-    and `well` must reach 4.5:1.
-
-  If one fails, Deck uses the base skin's value for that role.
-- **Status colours** must:
+  - On the main screen, `text` should reach 4.5:1 (WCAG AA) against every surface it's drawn on (`panel`,
+    `panel2`, `raised`, `well`, `background`); `muted` and `faint` 3:1.
+  - In the settings windows, `window.foreground` should reach 4.5:1 against `window.background` and the derived
+    `raised` and `well`.
+- **Status colours** should:
   - reach 4.5:1 against the pill and panel colours;
   - be fully opaque;
   - keep a hue that means what it says: `statusCritical` red (hue 345–15°), `statusLow` amber (20–50°),
-    `statusOk` green (90–170°), `statusCharging` blue (190–250°).
-
-  Any that fail fall back to Default's colour. `statusLow` and `statusCritical` must also stay apart: if they're
-  too close, both fall back.
-- **Accent vs. warning.** `accent` and `window.highlight` may not fall in `statusCritical`'s red band (hue
-  345–15°), so a highlighted item never looks like an alarm. Default's orange (24°) passes. The Imperial skin
-  therefore uses silver as its accent, not red.
-- **Gamepad focus frame.** It uses `window.highlight` and must reach 3:1 against `window.background` and the
+    `statusOk` green (90–170°), `statusCharging` blue (190–250°), with `statusLow` and `statusCritical` clearly
+    apart.
+- **Accent vs. warning.** `accent` and `window.highlight` should stay out of the red band (345–15°), so a
+  highlighted item never looks like an alarm. Default's orange (24°) is fine. That's why Imperial uses silver as
+  its accent, not red.
+- **Gamepad focus frame.** It uses `window.highlight`, which should reach 3:1 against `window.background` and the
   derived `raised`.
-- **Background image.** When the image loads, Deck measures its darkest and brightest areas (the 5th and 95th
-  percentile of brightness) after darkening. It checks `text` and the status colours against both. If either
-  fails, Deck raises `image.dim` until both pass, and says so. Messages drawn straight onto the stage ("No input:
-  sending neutral values") get a panel-coloured plate behind them while there is an image.
+- **Background image.** Keep it calm where text sits, and use `image.dim` until `text` and the status colours read
+  well over its darkest and brightest parts.
 
 ### What skins don't do (yet)
 
@@ -236,8 +248,8 @@ Display tab and the log.
 - **Images on elements:** button faces, frames or icon sets. Because the main screen is Deck's own canvas,
   image-based buttons (9-slice) can come later without working against ImGui: `button.image=` and the like, a
   stage 2. The settings windows stay at four colours.
-- **The droid model's colours** come from its `.mtl` file. A skin sets only `stageFloor`, the floor ellipse under
-  the model.
+- **The droid model's colours** come from its `.mtl` file. A skin sets only `stageFloor`, the floor disc under
+  the model, and `stageTrail`.
 
 ## The bundled skins
 
@@ -251,9 +263,8 @@ Display tab and the log.
 
 - **New `src/Skin.h`, `src/Skin.cpp`:**
   - `Palette` and the Default palette;
-  - reading `skin.txt` with `base=`;
+  - reading `skin.txt` with `base=`, and its warnings;
   - the four window colours and what's derived from them;
-  - the checks;
   - applying a skin to `ImGuiStyle`;
   - the font and the background texture;
   - a cache of loaded skins, so switching droids is instant.
@@ -264,7 +275,7 @@ Display tab and the log.
   - the reload check, once a second.
 - **`SettingsUI.cpp`, `ChannelsUI.cpp`, `About.cpp`:** their own colour constants become roles. The Display tab
   gets the skin list for the setup, Reload and the warnings.
-- **`Setups.cpp` and the prefs:** `skin=` per setup, and `skin=` for the app.
+- **`Setups.cpp` and the prefs:** `skin=` per setup, and `skin=` for your default skin.
 - **Makefile:** copy `skins/` into the app bundle and next to the binary, like the models.
 - **Docs:** [`doc/menu-structure.md`](../../apps/MonacoDeck/doc/menu-structure.md) and the README.
 
@@ -274,19 +285,19 @@ Display tab and the log.
    (`--demo --screenshot`, `MONACO_PREF_DIR` with a fixed setup): they must match pixel for pixel, in all three
    main screen layouts and every settings tab.
 2. The four window colours and what's derived from them. With Default's values the windows must look as before.
-3. `skin.txt`, `base=`, `--skin`, the skin per setup and for the app, the Display tab, Reload and the time-stamp
-   check.
-4. The checks and the warnings list.
-5. The font and `font.scale`.
-6. The background image, with its darkening and the automatic dim.
-7. The Rebel and Imperial skins, and screenshots of them for the README.
+3. `skin.txt`, `base=`, `--skin`, the three layers (setup, your default, Deck's own), the Display tab with the
+   warnings, Reload and the time-stamp check.
+4. The font and `font.scale`.
+5. The background image, with `image.dim` and the plate behind stage messages.
+6. The Rebel and Imperial skins, screenshots of them, and the guidelines in the README.
 
 **Verify:**
 
 - `make check` is unchanged.
-- A new `--skin-check <folder>` (headless) prints a skin's warnings and returns an error code if it had to fix
-  anything. `make check` runs it on every bundled skin, which must pass without fixes. It also runs it on a
-  deliberately bad test skin: green "critical", grey text on grey panels, a highlight the colour of the alarm, a
-  bright background with no darkening. Each of these must be fixed and reported.
+- A new `--skin-check <folder>` (headless) prints a skin's warnings (unknown keys, values it can't read, missing
+  files) and returns an error code if there were any. `make check` runs it on every bundled skin, which must have
+  none.
+- The three layers: a setup with its own skin, a setup without one and the screen without a droid, each with and
+  without a default skin set, and with a skin folder removed.
 - Two setups with different skins: switching between them changes the look on the next frame, with no reload of
   files after the first time.

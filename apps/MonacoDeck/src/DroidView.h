@@ -78,6 +78,16 @@ public:
     //! ground (x forward at the start, z to the right, meters). `trail`: points (x, z) it passed, drawn as a line.
     static void drawGround(ImDrawList* dl, ImVec2 center, float focalPixels, const Camera& cam, float groundY,
                            float worldX, float worldZ, const std::vector<std::pair<float, float>>* trail = nullptr);
+    //! Draws only a trail on the ground, without the ground (same frame and arguments as drawGround()): the newest
+    //! point in `color`, older ones fading out, and all of it fading out over `fadeWidth` pixels towards the edges
+    //! of the screen rectangle `fadeMin`..`fadeMax`, so the trail ends softly at the edge of a view.
+    //! Draws a disc on the ground under the droid (same frame as drawGround()): `radius` metres in `color`, then
+    //! fading to transparent over `feather` metres -- a shadow that lies on the floor from every camera angle.
+    static void drawGroundDisc(ImDrawList* dl, ImVec2 center, float focalPixels, const Camera& cam, float groundY,
+                               float radius, float feather, ImU32 color);
+    static void drawTrail(ImDrawList* dl, ImVec2 center, float focalPixels, const Camera& cam, float groundY,
+                          float worldX, float worldZ, const std::vector<std::pair<float, float>>& trail, ImU32 color,
+                          float thickness, ImVec2 fadeMin, ImVec2 fadeMax, float fadeWidth);
 
 private:
     struct Part {

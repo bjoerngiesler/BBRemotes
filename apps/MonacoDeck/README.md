@@ -94,7 +94,7 @@ The orientation comes from the gamepad's motion sensors (Steam Deck; ROG Ally wh
 - **Droids:** the droid setups (see above): the one in use (pair, unpair, rename, copy, disconnect; for a satellite transceiver also its port and channel), all setups to switch between, "New droid..." and delete. The app connects with the setup in use at start.
 - **Mappings:** which side is primary, and the droid's inputs and the receiver-side mix that feeds each one -- axis, 5-point curve (presets or per point), optional second axis added or multiplied. The plot shows where the controls are right now, computed exactly as when sending. "Apply to droid" sends the mix and reads it back to confirm.
 - **Display:** full screen on/off (also F11 or Alt+Enter; saved), the main screen's layout (see below), which 3D model the stage shows, and the droid's camera (see above).
-- **Actions:** the droid's actions (doors, arms, routines) by group: fire, switch or hold them here; "Pin" puts one on the main screen's action bar, "Paddle" on one of the Steam Deck's back buttons (L4, L5, R4, R5). Both are kept per droid setup. Only the transmitter that drives the droid can fire actions.
+- **Actions:** the droid's actions (doors, arms, routines) by group: fire, switch or hold them here; "Pin" puts one in the Actions box at the bottom of the main screen, "Paddle" on one of the Steam Deck's back buttons (L4, L5, R4, R5). Both are kept per droid setup. Only the transmitter that drives the droid can fire actions.
 
 **Animated droid models:** unless a model file is chosen in the Display tab, the stage shows the URDF model the droid names (model query after pairing; `DO` if it names none), animated from the droid's telemetry through the model's bindings: extended telemetry where it streams, base telemetry (attitude, speed) otherwise, and a preview from the sticks without any. Models are looked up in the app's model folder (`<settings>/models/<name>/model.urdf` -- your own, e.g. with real meshes), then next to the program (`models/`) or in [`apps/models`](../models/) of the source tree. See [`apps/models/README.md`](../models/README.md) and [Droid Models and Telemetry](../../doc/Droid%20Models%20and%20Telemetry.md).
 - **Keep driving while this window is open** (Parameters and Telemetry tabs, on by default): the droid keeps getting your input, so you can tune parameters while driving; the window then works by touch or mouse. Off: the gamepad navigates the window and the droid gets neutral values.
@@ -104,9 +104,9 @@ The orientation comes from the gamepad's motion sensors (Steam Deck; ROG Ally wh
 **Main screen layout** (Settings > Display, "Main screen"; `--layout auto|gamepad|mouse`):
 
 - **Gamepad** (by default while a gamepad is connected, e.g. on the Steam Deck): the controls are in your hands, so the screen shows them small, only to show that they register -- each stick with its pots, and the buttons as labelled chips (L1-L5, R1-R5, Start, D-pad, A B X Y) that light up. The pots stay touch-sized, as the gamepad has none. The pinned actions get large touch buttons along the bottom.
-- **Mouse or touch** (without a gamepad): the on-screen sticks and buttons are the input -- drag, click, tap -- with a smaller action bar below them.
+- **Mouse or touch** (without a gamepad): the on-screen sticks and buttons are the input -- drag, click, tap -- with a smaller Actions box below them.
 
-Action bar: pressing a button fires a trigger or switches a toggle (lit while on); a hold runs while pressed. A badge shows the paddle that does the same.
+Actions box: pressing a button fires a trigger or switches a toggle (lit while on); a hold runs while pressed. A badge shows the paddle that does the same.
 
 While it is open, the gamepad steers the menu and the droid gets neutral values. Without a gamepad: WASD = left stick, arrow keys = right stick, 1-4 = A/B/X/Y. With the mouse (or a finger on a touch screen) on the drive screen: drag a stick (it springs back when let go) or a pot, click and hold a button (L1, LS, R1, RS, Start and the eight buttons at the bottom).
 
