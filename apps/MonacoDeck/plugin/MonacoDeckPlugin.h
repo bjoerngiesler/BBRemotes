@@ -86,14 +86,21 @@ protected:
     extern "C" BBDECK_EXPORT const char* bbdeck_plugin_abi() { static const std::string a = bb::rmt::abiDescription(); return a.c_str(); } \
     extern "C" BBDECK_EXPORT int bbdeck_plugin_api() { return BBDECK_PLUGIN_API; }
 
-//! Each plugin exports these two, with C linkage:
+//! The plugin defines these two; they are declared here, so a definition with other parameters doesn't compile
+//! (Deck finds them by name only and couldn't tell). BBDECK_PLUGIN_ABI defines the other two, bbdeck_plugin_abi()
+//! and bbdeck_plugin_api().
 //!
-//! bbdeck_plugin_init: on the UI thread at Deck's start, after the ABI check. hostAbi and api are Deck's (already
-//! checked; for messages). Register protocols with ProtocolFactory, then transports with host->addTransport().
-//! Set *name to the plugin's display name (a static string). false: refused, *error says why (a static string);
-//! Deck lists the plugin as refused and calls nothing else in it.
+//! bbdeck_plugin_init (required): on the UI thread at Deck's start, after the ABI check. hostAbi and api are Deck's
+//! (already checked; for messages). Register protocols with ProtocolFactory, then transports with
+//! host->addTransport(). Set *name to the plugin's display name (a static string). false: refused, *error says why
+//! (a static string); Deck lists the plugin as refused and calls nothing else in it.
 //!
-//! bbdeck_plugin_shutdown: at Deck's exit, after the link has stopped. Deck never unloads a plugin while it runs.
+//! bbdeck_plugin_shutdown (optional): at Deck's exit, after the link has stopped. Deck never unloads a plugin while
+//! it runs.
+extern "C" BBDECK_EXPORT bool bbdeck_plugin_init(DeckHost* host, const char* hostAbi, int api, const char** name, const char** error);
+extern "C" BBDECK_EXPORT void bbdeck_plugin_shutdown();
+
+//! For Deck: the four entry points' types, to call them through the addresses it looks up
 extern "C" {
 typedef bool (*bbdeck_plugin_init_fn)(DeckHost* host, const char* hostAbi, int api, const char** name, const char** error);
 typedef void (*bbdeck_plugin_shutdown_fn)();

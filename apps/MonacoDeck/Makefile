@@ -111,8 +111,11 @@ $(BUILD)/src/%.o: src/%.cpp Makefile
 	$(CXX) $(CXXFLAGS) -c $< -o $@
 
 # Generated headers: the logos (assets/*.png as byte arrays) and the version. version.h is replaced only when
-# the version changes, so About.cpp is compiled again exactly then.
-GEN_VERSION := $(shell git describe --tags --always --dirty 2>/dev/null || echo unknown)
+# the version changes, so About.cpp is compiled again exactly then. The version is the library's (BBRConfig.h, e.g.
+# 1.2.0-pre), the commit says which build of it ("-dirty": with uncommitted changes).
+BBR_PRERELEASE := $(shell awk -F'"' '/define BBR_VERSION_PRERELEASE / {print $$2}' $(LIB)/BBRConfig.h)
+GEN_VERSION = $(BBR_VERSION)$(if $(BBR_PRERELEASE),-$(BBR_PRERELEASE))
+GEN_COMMIT := $(shell git rev-parse --short HEAD 2>/dev/null || echo unknown)$(shell git diff --quiet HEAD -- 2>/dev/null || echo -dirty)
 $(BUILD)/gen/logos.h: assets/ddc_logo.png Makefile
 	@mkdir -p $(dir $@)
 	@( echo "static const unsigned char logo_ddc[] = {"; xxd -i < assets/ddc_logo.png; echo "};"; \
@@ -123,7 +126,7 @@ $(BUILD)/gen/logo_bb.inc: assets/bavarian_builders_logo.png
 	@xxd -i < $< > $@
 $(BUILD)/gen/version.h: FORCE
 	@mkdir -p $(dir $@)
-	@printf '#define MONACO_VERSION "%s"\n#define MONACO_BUILD_DATE "%s"\n' "$(GEN_VERSION)" "$$(date -u +%Y-%m-%d)" > $(BUILD)/gen/version.new
+	@printf '#define MONACO_VERSION "%s"\n#define MONACO_COMMIT "%s"\n#define MONACO_BUILD_DATE "%s"\n' "$(GEN_VERSION)" "$(GEN_COMMIT)" "$$(date -u +%Y-%m-%d)" > $(BUILD)/gen/version.new
 	@cmp -s $(BUILD)/gen/version.new $@ || cp $(BUILD)/gen/version.new $@
 $(BUILD)/src/About.o: $(BUILD)/gen/logos.h $(BUILD)/gen/version.h
 $(BUILD)/src/AppIcon.o: $(BUILD)/gen/logo_bb.inc

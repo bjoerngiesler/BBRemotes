@@ -41,7 +41,8 @@ One header, [`plugin/MonacoDeckPlugin.h`](../plugin/MonacoDeckPlugin.h). A plugi
 
 1. puts `BBDECK_PLUGIN_ABI` in exactly one source file. It exports what the plugin was built against; Deck checks
    it before calling anything else in the plugin;
-2. exports `bbdeck_plugin_init()` and `bbdeck_plugin_shutdown()` with C linkage.
+2. defines `bbdeck_plugin_init()` and, if it needs one, `bbdeck_plugin_shutdown()`. The header declares both, with C
+   linkage, so a definition with other parameters is a compile error. (Deck finds them by name only.)
 
 ```cpp
 #include <MonacoDeckPlugin.h>
