@@ -104,14 +104,29 @@ on the link thread, as with Deck's own protocols. Threads of your own must not c
 
 **Deck goes by what your protocol says it does**, through the `Protocol` interface:
 
+Deck never checks which protocol it has.
+
 - `receiverSideMixing()`: true, and the droid's mappings are edited in the Mappings tab (`retrieveInputs()`,
-  `sendMixes()`); false, and the mixes live in Deck, fixed, with both halves' axes on one transmitter.
-- `requiresConnection()`: Deck connects at start and reconnects every few seconds.
+  `sendMixes()`); false, and the mixes live in Deck, fixed, made by input name: `Speed` and `TurnRate` on the
+  left stick (turn rate left positive), `DomeAngle` or `DomeRate` on the right, `Emote0`..`Emote4` on A/B/X/Y and
+  the right stick's click. Use the library's input names (`INPUT_NAME_...` in `BBRTypes.h`) to get them.
+- The transmitter's axes: Deck names the first 19 after the handheld's left half, then adds the right half's as
+  "R" + name. A transmitter that can't add axes gets the left half only.
+- `requiresConnection()`: Deck connects at start and reconnects every few seconds;
+  `setConnectionProgressCallback()` tells it what connecting is doing, for the status line.
+- `discoverNodes(0)`: "Search for droids" lets your protocol decide how long a search takes.
 - `setPairingKey()`, `setNextPairingKey()`, `lastPairingError()`, `versionError()`: passwords and why a pairing
   failed (`supportsPairingKeys()` says whether you take keys).
 - `retrieveModel()`, `retrieveVersion()`, `retrieveActions()`, `retrieveTelemetryChannels()`,
   `requestTelemetryStream()`, `retrieveParameters()` and the rest of the configuration calls: implement what your
-  droids can answer. The defaults return false, and Deck shows nothing for them.
+  droids can answer. The defaults return false, and Deck shows nothing for them. `retrieveModel()` may answer
+  without asking the droid, if you know the model otherwise.
+- `modelVariant()`: what the droid is, in words (e.g. "R2-Q5"): the suggested name of a new setup, and the
+  model's colours from `colors-<variant>.txt` in the model's folder.
+- `telemetryReceived()`: call it with what you know (battery voltage and status, say), even if the rest stays
+  empty; the main screen's battery comes from there.
+- `channelInfo()`: one short line on why your radio can't measure channels.
+- `requestEstopReset()`: only if your droids can clear a latched E-stop on request, and only when they allow it.
 
 A subclass of `MProtocol` (Monaco over a new radio) has all of these already, and its transmitter sends both
 halves of the handheld as primary and secondary remote.

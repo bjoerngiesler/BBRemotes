@@ -29,7 +29,7 @@ public:
     virtual uint8_t numTransmitterTypes() override { return 2; }
     virtual uint8_t numChannels(uint8_t transmitterType) override { return 19; }
 
-    virtual bool discoverNodes(float timeout = 5) override;
+    virtual bool discoverNodes(float timeout = 0) override;   // 0: 5 s
     //! Pairs; if the node was discovered on another channel, pairs there and then moves it to ours ("adopting" it).
     virtual bool pairWith(const NodeDescription& descr) override;
     virtual bool changeChannel(uint8_t channel, float timeout = 3.0f) override;
@@ -156,7 +156,7 @@ public:
 
 
     //! Asks a droid to reset its latched E-stop (only works if the droid allows it, see Receiver::setRemoteEstopReset()).
-    bool resetRemoteEstop(const NodeDescription& node);
+    virtual bool requestEstopReset(const NodeDescription& node) override;
 
     //! Why the last pairWith() failed (PAIRING_ERROR_NONE if it succeeded). The codes: Protocol::PairingError.
     virtual PairingError lastPairingError() const override { return lastPairingError_; }

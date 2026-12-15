@@ -243,7 +243,11 @@ All of these keep the plugin outside the send path.
    connecting, the configuration calls' results what the droid offers. Pairing keys and pairing errors moved from
    `MProtocol` into `Protocol` (virtuals, no-op defaults; `supportsPairingKeys()`). Casts are left only for the
    Monaco transmitter's primary/secondary packet, the SatBridge's channel reasons and the remote E-stop reset (a
-   Monaco request the droid must allow); the protocol type only for Sphero and Droid Depot extras. Protocols by
+   Monaco request the droid must allow); the protocol type only for Sphero and Droid Depot extras. Later the same
+   day those went too: local mixes by input name for every protocol without receiver-side mixing, the secondary
+   remote as the transmitter's axes 19..37, `requestEstopReset()`, `channelInfo()`, `modelVariant()`,
+   `setConnectionProgressCallback()`, `discoverNodes(0)`, Sphero's battery as telemetry, Sphero and Droid Depot
+   answering `retrieveModel()`. Link has no protocol type checks and no casts left. Protocols by
    type come from `ProtocolFactory` (the commercial ones too now), with `configure` before `init()`.
 5. Done: an example plugin in `examples/DeckPlugin`, from `udptwo` (Monaco over UDP as type `'1'`, transport
    `example/udp`). Built with Deck, shipped in the app's plugins folder on all three platforms, and CI checks it

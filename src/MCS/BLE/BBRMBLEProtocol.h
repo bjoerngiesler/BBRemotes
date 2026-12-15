@@ -35,6 +35,7 @@ namespace rmt {
  */
 class MBLEProtocol: public MProtocol {
 public:
+    virtual std::string channelInfo() override { return "Not available for Bluetooth LE"; }
     static const unsigned long RECONNECT_INTERVAL_MS = 2000;
     //! A link that has neither a paired nor a discovered node behind it is closed after this long.
     static const unsigned long IDLE_LINK_TIMEOUT_MS = 15000;
@@ -55,7 +56,7 @@ public:
     virtual bool init(const std::string& nodeName) override;
     virtual void deinit() override;
 
-    virtual bool discoverNodes(float timeout = 5) override;
+    virtual bool discoverNodes(float timeout = 0) override;
     virtual bool pairWith(const NodeDescription& descr) override;
     virtual bool acceptsPairingRequests() override;
 

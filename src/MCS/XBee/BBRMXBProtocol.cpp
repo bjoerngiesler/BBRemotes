@@ -849,6 +849,7 @@ void MXBProtocol::overrideRadioKey(bool active, const PairingKey& key) {
 }
 
 bool MXBProtocol::discoverNodes(float timeout) {
+    if(timeout <= 0) timeout = 5;   // 0: this protocol's usual search
 	if(!BBR_XBEE_ENCRYPTION) return MProtocol::discoverNodes(timeout);
 	PairingKey key = nextKey_.valid ? nextKey_ : ownKey_;
 	foundEncrypted_.clear();

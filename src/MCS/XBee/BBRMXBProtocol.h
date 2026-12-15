@@ -94,7 +94,7 @@ public:
 	 * nobody has paired yet) and with our password's key (droids built with it that are paired already), and
 	 * pairing uses what the droid was found with.
 	 */
-	virtual bool discoverNodes(float timeout = 5) override;
+	virtual bool discoverNodes(float timeout = 0) override;
 	virtual bool pairWith(const NodeDescription& descr) override;
 	virtual void setForwardKey(const NodeAddr& addr, const PairingKey& key) override;
 	virtual NodeAddr radioAddress() override { return hwAddress_; }
@@ -112,6 +112,7 @@ public:
 
 	// Channels (802.15.4: 11..26; the usable set is the radio's scan mask, ATSC)
 	virtual bool supportsSpectrumMeasurement() override { return apiMode_; }
+	virtual std::string channelInfo() override { return apiMode_ ? "" : "Not available: XBee not in API mode"; }
 	//! Energy detect (ATED) on every channel of the scan mask, in dBm. Takes about 1 s.
 	virtual bool measureSpectrum(SpectrumMeasurement& result) override;
 	virtual bool supportsChannelChange() override { return apiMode_; }

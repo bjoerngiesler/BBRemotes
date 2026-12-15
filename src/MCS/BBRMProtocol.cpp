@@ -1156,7 +1156,8 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 	telem.imuHeading = float(s.heading)*360.0f/1024.0f;
 
 	telem.batteryCurrent = float(s.battCurrent)*0.1;
-	telem.batteryVoltage = 3+float(s.battVoltage)*0.1;
+	// 0 on the wire: no voltage measured (it would be 3.0 V; nothing runs on that)
+	telem.batteryVoltage = s.battVoltage == 0 ? 0 : 3+float(s.battVoltage)*0.1;
 
 	telemetryReceived(addr, seqnum, telem);
 
@@ -1164,6 +1165,7 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 }
 
 bool MProtocol::discoverNodes(float timeout) {
+    if(timeout <= 0) timeout = 5;   // 0: this protocol's usual search
 	discoveredNodes_.clear();
 	MPacket packet;
 	packet.source = source_;
@@ -1639,7 +1641,7 @@ bool MProtocol::isPairedAsTransmitter(const NodeAddr& addr) {
 	return false;
 }
 
-bool MProtocol::resetRemoteEstop(const NodeDescription& node) {
+bool MProtocol::requestEstopReset(const NodeDescription& node) {
 	MConfigPacket req = {}, rep = {};
 	req.type = MConfigPacket::CONFIG_RESET_ESTOP;
 	return configRequest(node.addr, req, [](const MConfigPacket&) { return true; }, rep);

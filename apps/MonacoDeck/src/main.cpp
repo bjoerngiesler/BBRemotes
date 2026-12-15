@@ -51,6 +51,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <map>
 #include <sstream>
 #include <mutex>
@@ -1034,6 +1035,7 @@ int main(int argc, char** argv) {
         lo.ble = su.transport == DroidSetup::BLUETOOTH;
         if(su.transport == DroidSetup::DROIDDEPOT) lo.protocol = bb::rmt::DROIDDEPOT_BLE;
         if(su.transport == DroidSetup::SPHERO) lo.protocol = bb::rmt::SPHERO_BLE;
+        if(su.transport == DroidSetup::DROIDDEPOT || su.transport == DroidSetup::SPHERO) lo.protocolName = Setups::transportName(su);
         // --password: this run pairs with it (tests); else the setup's own password or the default one
         if(!opt.link.pairingKey.valid) lo.pairingKey = bb::rmt::PairingKey::fromHex(su.pairingKey.empty() ? prefs.defaultKey : su.pairingKey);
         bool loopback = su.transport == DroidSetup::NETWORK && lo.udpInterface == "127.0.0.1";  // tests keep their own pairing
@@ -1420,7 +1422,12 @@ int main(int argc, char** argv) {
         else if(prefs.path.empty())   // the droid's model, else a generic one for its type (D-O for none)
             wantUrdf = findModelForDroid(st.droid->modelKnown ? st.droid->modelName : "", st.droid->droidType, prefs.modelsDir);
         // the droid's colours only for its own model, not for one chosen in the settings
-        std::string wantColors = prefs.path.empty() ? st.droid->modelColors : "";
+        // (a variant sharing the model, e.g. a Sphero R2-Q5 on R2: colors-R2-Q5.txt in the model's folder)
+        std::string wantColors;
+        if(prefs.path.empty() && !st.droid->modelVariant.empty() && !wantUrdf.empty()) {
+            std::ifstream cf(std::filesystem::path(wantUrdf).parent_path() / ("colors-" + st.droid->modelVariant + ".txt"));
+            wantColors.assign(std::istreambuf_iterator<char>(cf), std::istreambuf_iterator<char>());
+        }
         if((wantUrdf != urdfPath || wantColors != urdfColors) && wantUrdf != urdfFailed) {
             std::string err;
             if(wantUrdf.empty()) urdfPath.clear();

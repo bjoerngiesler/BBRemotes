@@ -246,6 +246,7 @@ void MBLEProtocol::updateScanning() {
 // ---- Discovery and pairing ----
 
 bool MBLEProtocol::discoverNodes(float timeout) {
+    if(timeout <= 0) timeout = 5;   // 0: this protocol's usual search
     discoveredNodes_.clear();
     discovering_ = true;
     updateScanning();

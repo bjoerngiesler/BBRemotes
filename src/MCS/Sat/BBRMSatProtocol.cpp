@@ -185,7 +185,22 @@ bool MSatProtocol::measureSpectrum(SpectrumMeasurement& result) {
     return true;
 }
 
+// Why the bridge can't measure channels, by the radio it reported
+std::string MSatProtocol::channelInfo() {
+    if(supportsSpectrumMeasurement()) return "";
+    switch(bridgeRadio_) {
+    case INVALID_PROTOCOL: return "Waiting for the bridge";
+    case MONACO_BLE: return "Not available for Bluetooth LE";
+    case MONACO_UDP: return "Not available for UDP";
+    case MONACO_ESPNOW: if(!supportsChannelChange()) return "Not available: follows the bridge's Wi-Fi"; break;
+    case MONACO_XBEE: if(!supportsChannelChange()) return "Not available: XBee not in API mode"; break;
+    default: break;
+    }
+    return "Not available: update the bridge (1.1.1+)";
+}
+
 bool MSatProtocol::discoverNodes(float timeout) {
+    if(timeout <= 0) timeout = 5;   // 0: this protocol's usual search
     PairingKey key = nextKey_.valid ? nextKey_ : ownKey_;
     if(bridgeRadio_ != MONACO_XBEE || !key.valid) return MProtocol::discoverNodes(timeout);
     foundEncrypted_.clear();

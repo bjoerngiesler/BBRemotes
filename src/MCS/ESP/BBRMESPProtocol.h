@@ -27,7 +27,7 @@ public:
     virtual bool deserialize(StorageBlock& block) override;
 
 
-    virtual bool discoverNodes(float timeout = 5) override;
+    virtual bool discoverNodes(float timeout = 0) override;
 
     static void onDataSent(const unsigned char *buf, esp_now_send_status_t status);
     static void onDataReceived(const esp_now_recv_info_t *mac, const uint8_t *data, int len);
@@ -37,6 +37,7 @@ public:
     // Channels: the Wi-Fi channel, 1..13. Not changeable while Wi-Fi is connected to an access point (then
     // the access point decides the channel).
     virtual bool supportsSpectrumMeasurement() override { return supportsChannelChange(); }
+    virtual std::string channelInfo() override { return supportsChannelChange() ? "" : "Not available: follows the Wi-Fi network"; }
     //! Listens about 100 ms on each channel and reports the share of time used by received frames (percent).
     //! Takes about 1.5 s, during which ESP-NOW is off our channel.
     virtual bool measureSpectrum(SpectrumMeasurement& result) override;

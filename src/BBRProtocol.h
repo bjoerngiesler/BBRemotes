@@ -166,7 +166,9 @@ public:
      * @{
      */
 
-    virtual bool discoverNodes(float timeout = 5) = 0;
+    //! Searches for nodes for `timeout` seconds; 0: as long as this protocol's search usually needs (a Bluetooth
+    //! scan longer than a broadcast). Callers that don't know the protocol pass 0.
+    virtual bool discoverNodes(float timeout = 0) = 0;
     virtual unsigned int numDiscoveredNodes();
     const NodeDescription& discoveredNode(unsigned int index);
     virtual bool isDiscovered(const NodeAddr& node);
@@ -239,6 +241,9 @@ public:
     virtual bool requiresConnection() { return false; }
     virtual bool isConnected() { if(!requiresConnection()) return true; else return false; }
     virtual bool connect() { return false; }
+    //! Told what connecting is doing ("Connecting to D2-A1A4...", "Unlocking..."), for a status line. Called from
+    //! the thread that connects. Protocols that connect slowly (Bluetooth LE) call it; the others never do.
+    virtual void setConnectionProgressCallback(std::function<void(const std::string&)> cb) {}
     /**
      * @}
      */
@@ -323,6 +328,14 @@ public:
     uint8_t discoveredDroidType(const NodeAddr& addr) const { auto it = discoveredTypes_.find(addr); return it == discoveredTypes_.end() ? 0 : it->second; }
     virtual bool retrieveTelemetryChannels(const NodeDescription& node, std::vector<RemoteTelemetryChannel>& channels) { return false; }
     virtual bool retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) { return false; }
+    //! What the node is, in words, when the protocol knows it without asking, e.g. "R2-Q5" from a Sphero droid's
+    //! advertised name; "" if it doesn't. Apps use it for a name to suggest and for the model's colours (a variant
+    //! sharing a model: Deck reads colors-<variant>.txt in the model's folder).
+    virtual std::string modelVariant(const NodeAddr& addr) { return ""; }
+    //! Asks a paired droid to clear its latched E-stop. The droid decides: a Monaco receiver allows it only with
+    //! Receiver::setRemoteEstopReset(true), off by default (doc/Safety.md). False if refused or not answered, and
+    //! for protocols without such a request (the default).
+    virtual bool requestEstopReset(const NodeDescription& node) { return false; }
     //! The node's library, protocol and firmware version (see NodeVersion). False if it didn't answer.
     virtual bool retrieveVersion(const NodeDescription& node, NodeVersion& version) { return false; }
     //! This node's own firmware version, for others to read with retrieveVersion(): up to 10 characters, any.
@@ -437,6 +450,9 @@ public:
      * everyone to the old one. Discovery searches all channels.
      */
     virtual bool supportsSpectrumMeasurement() { return false; }
+    //! One short line for the user about channels on this link when it can't measure them, e.g. "Not available for
+    //! Bluetooth LE" or "Not available: XBee not in API mode". "": nothing to say (the app says "Not available").
+    virtual std::string channelInfo() { return ""; }
     //! Measure all channels. Blocks for a few seconds; the link is interrupted meanwhile.
     virtual bool measureSpectrum(SpectrumMeasurement& result) { return false; }
     virtual bool supportsChannelChange() { return false; }
