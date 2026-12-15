@@ -27,9 +27,10 @@ permissions:
 jobs:
   # Also runs the library's host tests (wire format golden bytes included) with another compiler and CPU: Apple Clang.
   macos:
-    # Pushes, tags and manual runs: the self-hosted Mac (scripts/setup_mac_runner.sh), as GitHub's hosted macOS runners
-    # often keep a job queued for a long time. Pull requests: GitHub's runner, so code from a fork never runs on the Mac.
-    runs-on: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'bbremotes-mac' }}
+    # The self-hosted Mac (scripts/setup_mac_runner.sh), as GitHub's hosted macOS runners often keep a job queued for a
+    # long time: pushes, tags, manual runs and pull requests from this repository's own branches (only people who can
+    # push here open those). Pull requests from a fork: GitHub's runner, so fork code never runs on the Mac.
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && 'bbremotes-mac' || 'macos-latest' }}
     env:
       SDL_BRANCH: release-3.4.x
       MACOSX_DEPLOYMENT_TARGET: '11.0'
