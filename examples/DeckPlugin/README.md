@@ -16,7 +16,8 @@ make
 ./MonacoDeck --plugins build/plugins --plugin-list
 ```
 
-Drive `monaco_rx` through it, on this computer:
+In Deck: Settings > Droids, "New droid...", "Example: Monaco over UDP". Or drive `monaco_rx` through it, on this
+computer, from the command line:
 
 ```sh
 ../MonacoHostTools/monaco_rx --password test MyDroid 30 &

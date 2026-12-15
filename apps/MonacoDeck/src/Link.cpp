@@ -220,6 +220,7 @@ DroidInfo& Link::editDroid() {
 // (a Monaco one: MProtocol; mixes on the droid or here; connections or not), not by which transport it is -- so a
 // protocol from a plugin gets the same treatment as the built-in ones.
 bool Link::setupProtocol() {
+    if(!options_.unavailable.empty()) { fail(options_.unavailable); return false; }   // before touching the pairing file
     if(options_.protocol != INVALID_PROTOCOL) proto_ = setupFactory();
     else proto_ = !options_.satDevice.empty() ? setupSat() : options_.ble ? setupBLE() : setupUDP();
     if(proto_ == nullptr) return false;

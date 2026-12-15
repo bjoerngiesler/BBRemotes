@@ -44,6 +44,7 @@ struct LinkOptions {
     //! settings, DeckTransport::configure). false: the link fails with the error.
     std::function<bool(bb::rmt::Protocol*, std::string& error)> configure;
     std::string protocolName;        // with `protocol`: what the status line calls it (a plugin transport's name)
+    std::string unavailable;         // non-empty: don't start, fail with this (a setup whose plugin is missing)
     std::string bleIdFile;           // BLE: our node ID is kept here (droids pair with it); created if missing
     std::string stateFile;           // non-empty: pairing kept in this file, so the droid is still paired after a restart
     bb::rmt::PairingKey pairingKey;  // Monaco: the password's key droids are paired with (the setup's own or the default)

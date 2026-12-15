@@ -7,9 +7,9 @@ that Deck loads at startup. Today a plugin can:
 - add **transports**: a protocol type plus the settings a droid setup with it needs (a serial port, a frequency);
 - keep settings of its own.
 
-Coming next (see [the design](../../../doc/future/MonacoDeck-Plugins.md)): plugin transports in Settings > Droids,
-"New droid...", with their settings drawn by Deck; after that telemetry, input devices and status. Until the first
-of these is there, you drive through your transport from the command line (see "Trying it").
+Your transports show up in Settings > Droids, "New droid...", after the built-in ones, with their settings drawn by
+Deck. A droid set up with one is a setup like any other: searched, paired, named, kept with its settings. Coming
+next (see [the design](../../../doc/future/MonacoDeck-Plugins.md)): telemetry, input devices and status.
 
 A plugin never changes what Deck sends, or how: see "Safety".
 
@@ -165,12 +165,14 @@ it. Plugins inside the app bundle must be signed with it.
 ./MonacoDeck --plugins <folder> --transport myradio/dongle --set port=COM3 --headless --pair MyDroid --seconds 10
 ```
 
-`--transport` drives through your transport instead of the droid setup's, also without any setup; `--set` gives
-its settings (fields you don't set get their `defaultValue`). Add `--pair <droid>` to pair at start. The pairing is
-kept in `<settings>/setups/plugin-<plugin>-<transport>.bin`, so the next start finds the droid again. The main
+Or from the command line: `--transport` uses the first droid setup with your transport, and makes one if there is
+none; `--set` gives its settings (stored with that setup; fields never set get their `defaultValue`). Add `--pair
+<droid>` to pair at start. With `--headless` no setup is involved: the run uses the transport directly. The main
 screen and the Mappings, Parameters, Actions and Telemetry tabs then work with what your protocol supports.
-Searching and pairing from Settings > Droids comes with plugin transports in the setups.
 `MONACO_PREF_DIR=<folder>` keeps a test's settings and pairings away from yours.
+
+**A setup whose plugin is missing** (removed, or refused after a Deck update) stays, greyed out in the list, with
+"Plugin missing" when you use it. Its pairing file is left alone, and it works again once the plugin is back.
 
 ## Safety
 

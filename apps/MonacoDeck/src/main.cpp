@@ -19,7 +19,7 @@
     from the front), --about (open the info popup) and --channels (open the Channels window). --version prints the build.
     Plugins (doc/plugins.md): --plugins <folder> loads the plugins there too (repeatable); --plugin-list prints what was
     loaded or refused and exits; --transport <plugin/transport> [--set <key>=<value> ...] drives through a plugin's
-    transport instead of the setup's.
+    transport (window mode: the first setup with it, a new one if there is none, with these settings).
 
   Controls: left stick drives, right stick moves the head, A/B/X/Y, L1/R1, left stick click, Start and the
   triggers go to the Monaco button and pot axes. View/Back (or C, or clicking the droid name) opens the connect
@@ -87,11 +87,28 @@ struct AppOptions {
     std::string skinCheck;    // --skin-check: print the skin's warnings, exit 1 if it has any
     std::vector<std::string> pluginDirs;   // --plugins: also load the plugins in this folder (tests, plugin development)
     bool pluginList = false;  // --plugin-list: print the plugins and their transports, exit 1 if one was refused
-    std::string transport;    // --transport: a plugin's transport instead of the setup's (until setups can name one)
+    std::string transport;    // --transport: a plugin's transport (window mode: through a setup with it)
     std::map<std::string, std::string> transportSettings;   // --set key=value: its settings
 };
 
 static ControlInput demoInput(float t);
+
+// A plugin transport's settings: its fields' defaults, then the given values
+static DeckSettings pluginSettings(const plugins::Transport& t, const std::map<std::string, std::string>& values) {
+    DeckSettings settings;
+    for(auto& f: t.t.fields) settings[f.key] = f.defaultValue;
+    for(auto& kv: values) settings[kv.first] = kv.second;
+    return settings;
+}
+
+// The link through a plugin's transport: its protocol, made by ProtocolFactory, configured with these settings
+static void usePluginTransport(LinkOptions& lo, const plugins::Transport& t, const DeckSettings& settings) {
+    lo.protocol = t.t.type;
+    lo.protocolName = t.t.name;
+    auto configure = t.t.configure;
+    if(configure) lo.configure = [configure, settings](bb::rmt::Protocol* p, std::string& error) { return configure(p, settings, error); };
+    else lo.configure = nullptr;
+}
 
 static bool parseArgs(int argc, char** argv, AppOptions& o) {
     for(int i = 1; i < argc; i++) {
@@ -889,13 +906,7 @@ int main(int argc, char** argv) {
     if(!opt.transport.empty()) {
         const plugins::Transport* t = plugins::findTransport(opt.transport);
         if(t == nullptr) { fprintf(stderr, "No plugin transport %s\n", opt.transport.c_str()); plugins::shutdownAll(); return 1; }
-        DeckSettings settings;
-        for(auto& f: t->t.fields) settings[f.key] = f.defaultValue;
-        for(auto& kv: opt.transportSettings) settings[kv.first] = kv.second;
-        opt.link.protocol = t->t.type;
-        opt.link.protocolName = t->t.name;
-        auto configure = t->t.configure;
-        if(configure) opt.link.configure = [configure, settings](bb::rmt::Protocol* p, std::string& error) { return configure(p, settings, error); };
+        usePluginTransport(opt.link, *t, pluginSettings(*t, opt.transportSettings));   // headless; the window uses a setup
     }
     if(opt.headless) { int r = runHeadless(opt); plugins::shutdownAll(); return r; }
 
@@ -976,16 +987,19 @@ int main(int argc, char** argv) {
         if(opt.link.ble) want = DroidSetup::BLUETOOTH;
         if(opt.link.protocol == bb::rmt::DROIDDEPOT_BLE) want = DroidSetup::DROIDDEPOT;
         if(opt.link.protocol == bb::rmt::SPHERO_BLE) want = DroidSetup::SPHERO;
+        if(!opt.transport.empty()) want = DroidSetup::PLUGIN;
         if(want < 0 && !opt.link.udpInterface.empty()) want = DroidSetup::NETWORK;
         if(want >= 0) {
             DroidSetup* s = prefs.currentSetup();
-            if(s == nullptr || s->transport != want) {
+            auto fits = [&](const DroidSetup& x) { return x.transport == want && (want != DroidSetup::PLUGIN || x.plugin == opt.transport); };
+            if(s == nullptr || !fits(*s)) {
                 s = nullptr;
-                for(auto& x: prefs.setups) if(x.transport == want) { s = &x; break; }
+                for(auto& x: prefs.setups) if(fits(x)) { s = &x; break; }
             }
             if(s == nullptr) {
                 DroidSetup n;
                 n.transport = want;
+                n.plugin = want == DroidSetup::PLUGIN ? opt.transport : "";
                 n.id = Setups::newId(prefs.setupsDir);
                 n.name = Setups::uniqueName(prefs.setups, want == DroidSetup::SATELLITE ? "Satellite" : Setups::transportName(n));
                 prefs.setups.push_back(n);
@@ -995,6 +1009,7 @@ int main(int argc, char** argv) {
                 s->satDevice = opt.link.satDevice;
                 if(!opt.satRadio.empty()) { s->satRadio = opt.satRadio; s->satChannel = opt.satChannel; }
             }
+            if(want == DroidSetup::PLUGIN) for(auto& kv: opt.transportSettings) s->pluginSettings[kv.first] = kv.second;
             if(!prefs.setupsDir.empty()) Setups::save(prefs.setupsDir, *s);
             prefs.current = s->id;
         }
@@ -1004,22 +1019,21 @@ int main(int argc, char** argv) {
     auto linkOptions = [&opt, &prefs, &prefDir]() {
         LinkOptions lo = opt.link;
         if(!prefDir.empty()) lo.bleIdFile = prefDir + "ble-id.bin";
-        // --transport: a plugin's transport instead of the setup's, also without any setup; its pairing in a file of
-        // its own (until setups can name a plugin transport)
-        if(!opt.transport.empty()) {
-            const DroidSetup* su = prefs.currentSetup();
-            if(!opt.link.pairingKey.valid) lo.pairingKey = bb::rmt::PairingKey::fromHex(su != nullptr && !su->pairingKey.empty() ? su->pairingKey : prefs.defaultKey);
-            std::string t = opt.transport;
-            std::replace(t.begin(), t.end(), '/', '-');
-            if(!prefs.setupsDir.empty()) lo.stateFile = (std::filesystem::path(prefs.setupsDir) / ("plugin-" + t + ".bin")).string();
-            return lo;
-        }
         const DroidSetup& su = *prefs.currentSetup();
+        // the setup's transport, not one from the command line (--transport made or picked this setup)
+        lo.protocol = bb::rmt::INVALID_PROTOCOL;
+        lo.configure = nullptr;
+        lo.protocolName.clear();
+        if(su.transport == DroidSetup::PLUGIN) {
+            if(const plugins::Transport* t = plugins::findTransport(su.plugin)) usePluginTransport(lo, *t, pluginSettings(*t, su.pluginSettings));
+            else lo.unavailable = "Plugin missing: " + su.plugin;
+        }
         bool sat = su.transport == DroidSetup::SATELLITE;
         lo.satDevice = sat ? su.satDevice : "";
         lo.satCommand = sat && !su.satRadio.empty() ? "rss satbridge " + su.satRadio + (su.satChannel > 0 ? " " + std::to_string(su.satChannel) : "") : "";
         lo.ble = su.transport == DroidSetup::BLUETOOTH;
-        lo.protocol = su.transport == DroidSetup::DROIDDEPOT ? bb::rmt::DROIDDEPOT_BLE : su.transport == DroidSetup::SPHERO ? bb::rmt::SPHERO_BLE : bb::rmt::INVALID_PROTOCOL;
+        if(su.transport == DroidSetup::DROIDDEPOT) lo.protocol = bb::rmt::DROIDDEPOT_BLE;
+        if(su.transport == DroidSetup::SPHERO) lo.protocol = bb::rmt::SPHERO_BLE;
         // --password: this run pairs with it (tests); else the setup's own password or the default one
         if(!opt.link.pairingKey.valid) lo.pairingKey = bb::rmt::PairingKey::fromHex(su.pairingKey.empty() ? prefs.defaultKey : su.pairingKey);
         bool loopback = su.transport == DroidSetup::NETWORK && lo.udpInterface == "127.0.0.1";  // tests keep their own pairing
@@ -1027,7 +1041,7 @@ int main(int argc, char** argv) {
             lo.stateFile = loopback ? (std::filesystem::path(prefs.setupsDir) / (su.id + "-loopback.bin")).string() : Setups::pairingFile(prefs.setupsDir, su.id);
         return lo;
     };
-    auto startLink = [&]() { if(prefs.connected && (prefs.currentSetup() != nullptr || !opt.transport.empty())) link.start(linkOptions()); };
+    auto startLink = [&]() { if(prefs.connected && prefs.currentSetup() != nullptr) link.start(linkOptions()); };
     link.setTelemetryRate(prefs.telemetryRate);
     startLink();
 

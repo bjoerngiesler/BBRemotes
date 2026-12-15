@@ -259,14 +259,16 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
 // ---- Droids tab: the droid setups (Setups.h), as in the Monaco Remotes' menu (doc/menu-structure.md) ----
 
 // LIST is the tab's normal view: the setup in use, then all setups. The other steps are "New droid" (transport,
-// satellite options, search and pair, name), naming a copy, renaming, and confirming a delete.
-enum DroidStep { LIST, NEW_TRANSPORT, NEW_SATELLITE, NEW_SEARCH, NAME, CONFIRM_DELETE };
+// satellite options or a plugin transport's settings, search and pair, name), naming a copy, renaming, and
+// confirming a delete.
+enum DroidStep { LIST, NEW_TRANSPORT, NEW_SATELLITE, NEW_PLUGIN, NEW_SEARCH, NAME, CONFIRM_DELETE };
 struct DroidsUI {
     DroidStep step = LIST;
     enum NameFor { NAME_NEW, NAME_COPY, NAME_RENAME } nameFor = NAME_NEW;
     char name[64] = "";
     bool focusName = false;
     DroidSetup sat;              // satellite options being chosen for a new droid
+    DroidSetup plug;             // a plugin transport's settings being chosen for a new droid
     bool searched = false, pairRequested = false;
     char password[64] = "";      // a droid's own password, asked for after "wrong password"
     char defaultPassword[64] = "";
@@ -379,7 +381,7 @@ void searchList(Link& link, const LinkStatus& st, const char* searchLabel) {
 }
 
 void linkStateLines(const LinkStatus& st) {
-    ImGui::TextColored(dimmed(), "%s", st.transport.c_str());
+    if(!st.transport.empty()) ImGui::TextColored(dimmed(), "%s", st.transport.c_str());
     if(!st.error.empty()) {
         ImGui::PushStyleColor(ImGuiCol_Text, critical());
         ImGui::TextWrapped("%s", st.error.c_str());
@@ -412,6 +414,63 @@ bool channelInput(int& channel) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(dimmed(), "0: the radio's default");
     return done;
+}
+
+// One setting of a plugin transport (DeckSettingField), its label above. True when an edit is finished: text and
+// numbers when the field is left, the others at once.
+bool pluginField(const DeckSettingField& f, std::string& value, float scale) {
+    ImGui::PushID(f.key.c_str());
+    bool done = false;
+    const char* help = f.help.empty() ? nullptr : f.help.c_str();
+    if(f.kind == DeckSettingField::CHECKBOX) {
+        bool on = value == "1";
+        if(ImGui::Checkbox(f.label.c_str(), &on)) { value = on ? "1" : "0"; done = true; }
+        if(help) sideHint(help);
+        ImGui::PopID();
+        return done;
+    }
+    ImGui::TextColored(dimmed(), "%s", f.label.empty() ? f.key.c_str() : f.label.c_str());
+    switch(f.kind) {
+    case DeckSettingField::SERIAL_PORT:
+        done = portChoice(value, scale);
+        break;
+    case DeckSettingField::CHOICE: {
+        std::string shown = value;
+        for(auto& c: f.choices) if(c.first == value) shown = c.second;
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+        if(ImGui::BeginCombo("##choice", shown.c_str())) {
+            for(auto& c: f.choices) if(ImGui::Selectable(c.second.c_str(), c.first == value)) { value = c.first; done = true; }
+            ImGui::EndCombo();
+        }
+        break;
+    }
+    case DeckSettingField::INTEGER: {
+        int v = atoi(value.c_str());
+        ImGui::SetNextItemWidth(ImGui::GetFontSize() * 6.5f);
+        if(ImGui::InputInt("##int", &v)) {
+            if(f.max > f.min) v = v < f.min ? f.min : v > f.max ? f.max : v;
+            value = std::to_string(v);
+        }
+        done = ImGui::IsItemDeactivatedAfterEdit();
+        break;
+    }
+    default: {   // TEXT
+        char buf[256];
+        snprintf(buf, sizeof buf, "%s", value.c_str());
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x * 0.6f);
+        if(ImGui::InputText("##text", buf, sizeof buf)) value = buf;
+        done = ImGui::IsItemDeactivatedAfterEdit();
+        break;
+    }
+    }
+    if(help) sideHint(help);
+    ImGui::PopID();
+    return done;
+}
+
+// A plugin setup's settings, each with its field's default until set
+void pluginDefaults(DroidSetup& s, const plugins::Transport& t) {
+    for(auto& f: t.t.fields) if(s.pluginSettings.find(f.key) == s.pluginSettings.end()) s.pluginSettings[f.key] = f.defaultValue;
 }
 
 void defaultPassword(Link& link, AppPrefs& prefs);
@@ -452,6 +511,14 @@ void droidsList(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) 
         if(portChoice(cur->satDevice, scale)) { Setups::save(prefs.setupsDir, *cur); useSetup(prefs, cur->id); }
         if(!cur->satRadio.empty() && channelInput(cur->satChannel)) { Setups::save(prefs.setupsDir, *cur); useSetup(prefs, cur->id); }
     }
+    if(cur->transport == DroidSetup::PLUGIN) {
+        // a plugin transport's settings, as for a satellite: a change applies with a reconnect
+        if(const plugins::Transport* t = plugins::findTransport(cur->plugin)) {
+            pluginDefaults(*cur, *t);
+            for(auto& f: t->t.fields)
+                if(pluginField(f, cur->pluginSettings[f.key], scale)) { Setups::save(prefs.setupsDir, *cur); useSetup(prefs, cur->id); }
+        } else ImGui::TextColored(dimmed(), "Its pairing is kept until the plugin is back.");
+    }
     channelsButton(st, prefs);
     if(prefs.connected) {
         if(st.paired) {
@@ -484,7 +551,8 @@ void droidsList(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) 
             ImGui::TableNextRow();
             ImGui::TableNextColumn();
             bool isCur = s.id == prefs.current;
-            if(isCur) ImGui::PushStyleColor(ImGuiCol_Text, highlight());
+            bool missing = Setups::pluginMissing(s);
+            if(isCur || missing) ImGui::PushStyleColor(ImGuiCol_Text, isCur ? highlight() : dimmed());
             ImGui::AlignTextToFramePadding();
             if(ImGui::Selectable(s.name.c_str(), isCur, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap) && !isCur) {
                 std::string id = s.id;
@@ -493,10 +561,10 @@ void droidsList(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) 
                 useSetup(prefs, id);
                 return;   // the list may not be touched any more this frame
             }
-            if(isCur) ImGui::PopStyleColor();
+            if(isCur || missing) ImGui::PopStyleColor();
             ImGui::TableNextColumn();
             ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(dimmed(), "%s", Setups::transportBadge(s).c_str());
+            ImGui::TextColored(missing ? critical() : dimmed(), "%s", Setups::transportBadge(s).c_str());
             ImGui::TableNextColumn();
             if(ImGui::SmallButton("Delete")) { D.deleteId = s.id; D.step = CONFIRM_DELETE; }
             ImGui::PopID();
@@ -536,7 +604,51 @@ void newTransport(AppPrefs& prefs, float scale) {
         ImGui::AlignTextToFramePadding();
         ImGui::TextColored(dimmed(), "%s", c.note);
     }
+    // the plugins' transports (Settings > Display, Plugins)
+    for(auto& t: plugins::transports()) {
+        ImGui::PushID(t.t.id.c_str());
+        if(ImGui::Button(t.t.name.c_str(), ImVec2(w, 0))) {
+            D.plug = DroidSetup();
+            D.plug.transport = DroidSetup::PLUGIN;
+            D.plug.plugin = t.t.id;
+            pluginDefaults(D.plug, t);
+            bool needsPort = false;
+            for(auto& f: t.t.fields) if(f.kind == DeckSettingField::SERIAL_PORT && D.plug.pluginSettings[f.key].empty()) needsPort = true;
+            if(needsPort) {   // a port to start with, as for a satellite
+                D.ports = Link::serialPorts();
+                D.portsScanned = true;
+                for(auto& f: t.t.fields)
+                    if(f.kind == DeckSettingField::SERIAL_PORT && D.plug.pluginSettings[f.key].empty() && !D.ports.empty()) D.plug.pluginSettings[f.key] = D.ports[0];
+            }
+            if(t.t.fields.empty()) startDraft(prefs, D.plug);
+            else D.step = NEW_PLUGIN;
+        }
+        std::string note = "Plugin";
+        for(auto& p: plugins::list()) if(p.id == t.plugin && !p.name.empty()) note = p.name + " plugin";
+        if(t.t.experimental) note += ", experimental";
+        ImGui::SameLine();
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextColored(dimmed(), "%s", note.c_str());
+        ImGui::PopID();
+    }
     if(ImGui::Button("Cancel")) D.step = LIST;
+}
+
+// A plugin transport's settings for a new droid, then search
+void newPlugin(AppPrefs& prefs, float scale) {
+    const plugins::Transport* t = plugins::findTransport(D.plug.plugin);
+    if(t == nullptr) { D.step = NEW_TRANSPORT; return; }
+    ImGui::Text("New droid: %s", t->t.name.c_str());
+    bool ready = true;
+    for(auto& f: t->t.fields) {
+        pluginField(f, D.plug.pluginSettings[f.key], scale);
+        if(f.kind == DeckSettingField::SERIAL_PORT && D.plug.pluginSettings[f.key].empty()) ready = false;
+    }
+    if(ImGui::Button("Back")) D.step = NEW_TRANSPORT;
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!ready);
+    if(ImGui::Button("Search for droids")) startDraft(prefs, D.plug);
+    ImGui::EndDisabled();
 }
 
 void newSatellite(AppPrefs& prefs, float scale) {
@@ -570,7 +682,8 @@ void newSearch(Link& link, const LinkStatus& st, AppPrefs& prefs) {
     searchList(link, st, "Search again");
     if(ImGui::Button("Back")) {
         dropDraft(prefs);
-        D.step = prefs.draft.transport == DroidSetup::SATELLITE ? NEW_SATELLITE : NEW_TRANSPORT;
+        const plugins::Transport* t = prefs.draft.transport == DroidSetup::PLUGIN ? plugins::findTransport(prefs.draft.plugin) : nullptr;
+        D.step = prefs.draft.transport == DroidSetup::SATELLITE ? NEW_SATELLITE : t != nullptr && !t->t.fields.empty() ? NEW_PLUGIN : NEW_TRANSPORT;
     }
 }
 
@@ -651,6 +764,7 @@ void droidsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     case LIST: droidsList(link, st, scale, prefs); break;
     case NEW_TRANSPORT: newTransport(prefs, scale); break;
     case NEW_SATELLITE: newSatellite(prefs, scale); break;
+    case NEW_PLUGIN: newPlugin(prefs, scale); break;
     case NEW_SEARCH: newSearch(link, st, prefs); break;
     case NAME: nameStep(prefs); break;
     case CONFIRM_DELETE: confirmDelete(prefs); break;

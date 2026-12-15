@@ -1,6 +1,6 @@
 # Monaco Deck plugins
 
-Status: steps 1, 2 and 4 done on branch 1.2.0pre (2026-12-15); steps 3 and 5 next, for 1.2.0. Builds on
+Status: steps 1 to 5 done on branch 1.2.0pre (2026-12-15), for 1.2.0. Builds on
 `ProtocolFactory::registerProtocol()` (BBRemotes 0651acd). For plugin authors:
 [apps/MonacoDeck/doc/plugins.md](../../apps/MonacoDeck/doc/plugins.md).
 
@@ -230,9 +230,14 @@ All of these keep the plugin outside the send path.
    before.
 2. Done: `MonacoDeckPlugin.h`, loading, the plugin list (Settings > Display, Plugins), the version check. Test
    plugins in `apps/MonacoDeck/test/plugins`: one that only logs, one refused for its ABI, and `udptwo`, Monaco
-   over UDP under its own type `'0'` with a transport. Until step 3, `--transport <id> [--set key=value]` drives
+   over UDP under its own type `'0'` with a transport. Before step 3, `--transport <id> [--set key=value]` drove
    through a plugin transport (pairing in `setups/plugin-<transport>.bin`).
-3. `DroidSetup` with plugin transports, the settings fields in "New droid", `setupPlugin()`.
+3. Done: `DroidSetup` with plugin transports (`transport=plugin`, `pluginTransport=<id>`, `plugin.<key>=<value>`
+   in the setup file), their settings fields in "New droid" and for the setup in use. Built: no `setupPlugin()`;
+   main gives `Link` the transport's protocol type and `configure` (as for `--transport`), and a setup whose plugin
+   is missing fails with "Plugin missing: <id>" before the pairing file is touched. `--transport` in window mode
+   makes or picks a setup with that transport. Protocol types stay one character for 1.2.0 (ExpressLRS `'L'`,
+   Crossfire `'C'`); a name instead is planned for 1.3.0.
 4. Done (first): `Link` asking the protocol instead of the transport. One setup path for every protocol, all
    through the `Protocol` interface: `receiverSideMixing()` decides axes and mixes, `requiresConnection()`
    connecting, the configuration calls' results what the droid offers. Pairing keys and pairing errors moved from
@@ -246,7 +251,9 @@ All of these keep the plugin outside the send path.
 
 **Verify:** `make check` with the example plugin: a setup on its transport reaches `monaco_rx` over loopback,
 with mappings, parameters and telemetry, as the built-in UDP does today. (Done for `--transport`: "plugin load
-check" and "plugin protocol check" in `make check`; verified on macOS; Linux and Windows not run yet.) A plugin built against another library
+check" and "plugin protocol check" in `make check`, on all three platforms in CI. A setup on `example/udp` made
+by `--transport` in window mode drove `monaco_rx`; without the plugin it was listed greyed out, "Plugin missing",
+its pairing file unchanged: checked by hand on macOS.) A plugin built against another library
 version is refused with a message and Deck starts without it. A setup whose plugin is missing loads greyed out,
 and its pairing survives. On all three platforms.
 

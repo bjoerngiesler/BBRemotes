@@ -1,4 +1,5 @@
 #include "Setups.h"
+#include "Plugins.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -18,7 +19,15 @@ static int satRadioIndex(const std::string& r) {
     return 0;
 }
 
+bool Setups::pluginMissing(const DroidSetup& s) {
+    return s.transport == DroidSetup::PLUGIN && plugins::findTransport(s.plugin) == nullptr;
+}
+
 std::string Setups::transportName(const DroidSetup& s) {
+    if(s.transport == DroidSetup::PLUGIN) {
+        const plugins::Transport* t = plugins::findTransport(s.plugin);
+        return t != nullptr ? t->t.name : s.plugin + " (plugin missing)";
+    }
     switch(s.transport) {
     case DroidSetup::SATELLITE: return std::string("Satellite, ") + SAT_RADIO_NAMES[satRadioIndex(s.satRadio)];
     case DroidSetup::BLUETOOTH: return "Bluetooth";
@@ -30,6 +39,10 @@ std::string Setups::transportName(const DroidSetup& s) {
 
 std::string Setups::transportBadge(const DroidSetup& s) {
     static const char* sat[5] = {"Sat", "Sat ESP-NOW", "Sat XBee", "Sat BLE", "Sat UDP"};
+    if(s.transport == DroidSetup::PLUGIN) {
+        const plugins::Transport* t = plugins::findTransport(s.plugin);
+        return t == nullptr ? "Missing" : !t->t.badge.empty() ? t->t.badge : t->t.name;
+    }
     switch(s.transport) {
     case DroidSetup::SATELLITE: return sat[satRadioIndex(s.satRadio)];
     case DroidSetup::BLUETOOTH: return "BLE";
@@ -45,13 +58,14 @@ static const char* transportKey(int t) {
     case DroidSetup::BLUETOOTH: return "ble";
     case DroidSetup::DROIDDEPOT: return "droiddepot";
     case DroidSetup::SPHERO: return "sphero";
+    case DroidSetup::PLUGIN: return "plugin";
     default: return "udp";
     }
 }
 
 static int transportFromKey(const std::string& v) {
     return v == "sat" ? DroidSetup::SATELLITE : v == "ble" ? DroidSetup::BLUETOOTH : v == "droiddepot" ? DroidSetup::DROIDDEPOT :
-           v == "sphero" ? DroidSetup::SPHERO : DroidSetup::NETWORK;
+           v == "sphero" ? DroidSetup::SPHERO : v == "plugin" ? DroidSetup::PLUGIN : DroidSetup::NETWORK;
 }
 
 std::vector<DroidSetup> Setups::load(const std::string& dir) {
@@ -73,6 +87,8 @@ std::vector<DroidSetup> Setups::load(const std::string& dir) {
             else if(k == "satDevice") s.satDevice = v;
             else if(k == "satRadio") s.satRadio = v;
             else if(k == "satChannel") s.satChannel = atoi(v.c_str());
+            else if(k == "pluginTransport") s.plugin = v;
+            else if(k.compare(0, 7, "plugin.") == 0 && k.size() > 7) s.pluginSettings[k.substr(7)] = v;
             else if(k == "pairingKey") s.pairingKey = v;
             else if(k == "pinnedAction") s.pinnedActions.push_back(v);
             else if(k.size() == 13 && k.compare(0, 12, "paddleAction") == 0 && k[12] >= '1' && k[12] <= '4') s.paddleAction[k[12] - '1'] = v;
@@ -97,6 +113,10 @@ bool Setups::save(const std::string& dir, const DroidSetup& s) {
     std::ofstream f(fs::path(dir) / (s.id + ".txt"));
     f << "name=" << s.name << "\ntransport=" << transportKey(s.transport) << "\nsatDevice=" << s.satDevice
       << "\nsatRadio=" << s.satRadio << "\nsatChannel=" << s.satChannel << "\n";
+    if(s.transport == DroidSetup::PLUGIN) {
+        f << "pluginTransport=" << s.plugin << "\n";
+        for(auto& kv: s.pluginSettings) f << "plugin." << kv.first << "=" << kv.second << "\n";
+    }
     if(!s.pairingKey.empty()) f << "pairingKey=" << s.pairingKey << "\n";
     for(auto& a: s.pinnedActions) f << "pinnedAction=" << a << "\n";
     for(int k = 0; k < 4; k++) if(!s.paddleAction[k].empty()) f << "paddleAction" << (k + 1) << "=" << s.paddleAction[k] << "\n";
