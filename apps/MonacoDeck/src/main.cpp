@@ -1422,10 +1422,13 @@ int main(int argc, char** argv) {
         else if(prefs.path.empty())   // the droid's model, else a generic one for its type (D-O for none)
             wantUrdf = findModelForDroid(st.droid->modelKnown ? st.droid->modelName : "", st.droid->droidType, prefs.modelsDir);
         // the droid's colours only for its own model, not for one chosen in the settings
-        // (a variant sharing the model, e.g. a Sphero R2-Q5 on R2: colors-R2-Q5.txt in the model's folder)
+        // (a variant sharing the model, e.g. a Sphero R2-Q5 on R2: colors-R2-Q5.txt in the model's folder; spaces
+        // left out of the file name: "Droid Depot" is colors-DroidDepot.txt)
         std::string wantColors;
         if(prefs.path.empty() && !st.droid->modelVariant.empty() && !wantUrdf.empty()) {
-            std::ifstream cf(std::filesystem::path(wantUrdf).parent_path() / ("colors-" + st.droid->modelVariant + ".txt"));
+            std::string v = st.droid->modelVariant;
+            v.erase(std::remove(v.begin(), v.end(), ' '), v.end());
+            std::ifstream cf(std::filesystem::path(wantUrdf).parent_path() / ("colors-" + v + ".txt"));
             wantColors.assign(std::istreambuf_iterator<char>(cf), std::istreambuf_iterator<char>());
         }
         if((wantUrdf != urdfPath || wantColors != urdfColors) && wantUrdf != urdfFailed) {

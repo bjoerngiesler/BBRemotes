@@ -122,7 +122,7 @@ Deck never checks which protocol it has.
   droids can answer. The defaults return false, and Deck shows nothing for them. `retrieveModel()` may answer
   without asking the droid, if you know the model otherwise.
 - `modelVariant()`: what the droid is, in words (e.g. "R2-Q5"): the suggested name of a new setup, and the
-  model's colours from `colors-<variant>.txt` in the model's folder.
+  model's colours from `colors-<variant>.txt` in the model's folder (spaces left out of the file name).
 - `telemetryReceived()`: call it with what you know (battery voltage and status, say), even if the rest stays
   empty; the main screen's battery comes from there.
 - `channelInfo()`: one short line on why your radio can't measure channels.

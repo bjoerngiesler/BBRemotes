@@ -81,7 +81,7 @@ struct DroidInfo {
     bool actionsLoaded = false;      // the droid's actions (doors, arms, ...), read with the model
     std::vector<bb::rmt::RemoteActionGroup> actions;
     std::string modelVariant;        // what the protocol says the droid is, e.g. "R2-Q5" (a Sphero droid on the R2
-                                     // model): its colours from colors-<variant>.txt in the model's folder
+                                     // model): its colours from colors-<variant>.txt in the model's folder (no spaces)
     bool channelsLoaded = false;
     std::vector<bb::rmt::RemoteTelemetryChannel> channels;
 };

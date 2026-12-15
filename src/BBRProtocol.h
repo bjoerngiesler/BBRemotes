@@ -330,7 +330,7 @@ public:
     virtual bool retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) { return false; }
     //! What the node is, in words, when the protocol knows it without asking, e.g. "R2-Q5" from a Sphero droid's
     //! advertised name; "" if it doesn't. Apps use it for a name to suggest and for the model's colours (a variant
-    //! sharing a model: Deck reads colors-<variant>.txt in the model's folder).
+    //! sharing a model: Deck reads colors-<variant>.txt in the model's folder, spaces left out).
     virtual std::string modelVariant(const NodeAddr& addr) { return ""; }
     //! Asks a paired droid to clear its latched E-stop. The droid decides: a Monaco receiver allows it only with
     //! Receiver::setRemoteEstopReset(true), off by default (doc/Safety.md). False if refused or not answered, and
