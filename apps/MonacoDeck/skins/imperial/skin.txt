@@ -1,0 +1,34 @@
+# Imperial: black and dark grey, silver for the accent (not red: that is the alarm colour).
+# How to make your own: doc/skins.md
+name=Imperial
+author=Bavarian Builders
+background=#0A0B0D
+panel=#15171BE0
+panel2=#101215
+border=#2C3036
+track=#3A3F47
+text=#E6E8EB
+muted=#9AA0A8
+faint=#7A818B
+label=#C9CDD3
+accent=#C0C6CE
+info=#7FB2E6
+statusCritical=#E0483A
+raised=#1F2227
+raisedHover=#2A2E34
+well=#08090A
+pill=#16181CE6
+accentLit=#2E3238
+accentSelected=#3A3F47
+buttonHover=#2A2E34
+stageFloor=#16181C
+shell=#D5D8DC
+badgeA.bg=#1E2622
+badgeB.bg=#2A1F1D
+badgeX.bg=#1D222B
+badgeY.bg=#29261C
+window.background=#15171B
+window.foreground=#E6E8EB
+window.contour=#2C3036
+window.highlight=#C0C6CE
+stageTrail=#C0C6CEB0

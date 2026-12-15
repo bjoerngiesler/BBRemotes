@@ -33,7 +33,7 @@ LDFLAGS  += $(SDL_LIBS) -lpthread $(PLATFORM_LDFLAGS)
 LIBSRC   := $(shell find $(LIB) -name '*.cpp') $(HOST)/arduino_host.cpp
 IMGUISRC := $(IMGUI)/imgui.cpp $(IMGUI)/imgui_draw.cpp $(IMGUI)/imgui_tables.cpp $(IMGUI)/imgui_widgets.cpp \
             $(IMGUI)/backends/imgui_impl_sdl3.cpp $(IMGUI)/backends/imgui_impl_sdlrenderer3.cpp
-APPSRC   := src/main.cpp src/Link.cpp src/DroidView.cpp src/UrdfModel.cpp src/ModelAnimator.cpp src/TelemetryPlayback.cpp src/SettingsUI.cpp src/ChannelsUI.cpp src/Setups.cpp src/About.cpp src/AppIcon.cpp src/CameraFeed.cpp
+APPSRC   := src/main.cpp src/Skin.cpp src/Link.cpp src/DroidView.cpp src/UrdfModel.cpp src/ModelAnimator.cpp src/TelemetryPlayback.cpp src/SettingsUI.cpp src/ChannelsUI.cpp src/Setups.cpp src/About.cpp src/AppIcon.cpp src/CameraFeed.cpp
 OBJ      := $(patsubst ../../%.cpp,$(BUILD)/bbr/%.o,$(LIBSRC)) $(patsubst %.cpp,$(BUILD)/%.o,$(IMGUISRC) $(APPSRC))
 # Bluetooth LE backend (host/platform.mk): CoreBluetooth on macOS, BlueZ on Linux, none on Windows; "make BLE=0": none
 OBJ      += $(BUILD)/bbr/host/$(BLE_OBJ)
@@ -100,15 +100,18 @@ ifeq ($(PLATFORM),macos)
 all: $(BUILD)/bundle.stamp
 endif
 app: $(BUILD)/bundle.stamp
-$(BUILD)/bundle.stamp: $(APP) ../tools/make_app_bundle.sh assets/bavarian_builders_logo.png $(wildcard ../models/*/*)
+$(BUILD)/bundle.stamp: $(APP) ../tools/make_app_bundle.sh assets/bavarian_builders_logo.png $(wildcard ../models/*/*) $(wildcard skins/*/*)
 	@rm -rf $(BUILD)/models && mkdir -p $(BUILD)/models
 	@for d in ../models/*; do if [ -f $$d/model.urdf ]; then cp -R $$d $(BUILD)/models/; fi; done   # (no trailing / : macOS cp would copy the contents)
 	@rm -f $(BUILD)/models/*/*.py
+	@rm -rf $(BUILD)/skins && cp -R skins $(BUILD)/skins   # the skins that come with the app (doc/skins.md)
 	@../tools/make_app_bundle.sh . "$(BUNDLE)" $(APP) org.bavarianbuilders.MonacoDeck $(BBR_VERSION) assets/bavarian_builders_logo.png \
-	    $(BUILD)/models=Resources/models
+	    $(BUILD)/models=Resources/models $(BUILD)/skins=Resources/skins
 	@touch $@
 
 check: $(APP)$(EXE)
+	@# the skins that come with the app: read without a warning
+	@for d in skins/*/; do ./$(APP) --skin-check $$d || exit 1; done
 	@$(MAKE) -s -C ../MonacoHostTools monaco_rx
 	@rm -f $(BUILD)/monaco_rx_TxCheck_*.par $(BUILD)/monaco_rx_TxCheck_udp_state.bin; (cd $(BUILD) && ../../MonacoHostTools/monaco_rx --password check-password --battery 7.4,low TxCheck 9 > rx.log 2>&1) & rxpid=$$!; \
 	BBR_UDP_IF=127.0.0.1 ./$(APP) --headless --loopback --password check-password --pair TxCheck --config-test --seconds 4 > $(BUILD)/tx.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \

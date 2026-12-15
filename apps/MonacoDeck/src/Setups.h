@@ -28,6 +28,7 @@ struct DroidSetup {
     // URL (MJPEG stream or JPEG snapshot); a USB frame grabber may come as another source.
     bool camera = false;
     std::string cameraUrl;
+    std::string skin;          // the skin's folder (Skin.h); empty: your default skin
     bool modelInherited = false;   // loaded from a setup file without a model line (made before models per droid):
                                    // main gives it the app's model choice once
 };

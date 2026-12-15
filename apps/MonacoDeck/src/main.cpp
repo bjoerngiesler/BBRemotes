@@ -34,6 +34,7 @@
 #include "CameraFeed.h"
 #include "AppIcon.h"
 #include "About.h"
+#include "Skin.h"
 
 #include <SDL3/SDL.h>
 #include "imgui.h"
@@ -78,6 +79,8 @@ struct AppOptions {
     std::map<std::string, float> channels;   // --channel: fixed telemetry values for the model (previews, screenshots)
     float camAzimuth = NAN, camElevation = NAN;  // --camera: start view (degrees)
     std::string settingsTab;  // open the settings window on this tab at start
+    std::string skin;         // --skin: this skin for every droid, not saved (previews, screenshots)
+    std::string skinCheck;    // --skin-check: print the skin's warnings, exit 1 if it has any
 };
 
 static ControlInput demoInput(float t);
@@ -117,6 +120,8 @@ static bool parseArgs(int argc, char** argv, AppOptions& o) {
         else if(a == "--channels") o.channelsWindow = true;
         else if(a == "--version") { printf("Monaco Deck %s\n", about::version()); exit(0); }
         else if(a == "--settings" && next(v)) o.settingsTab = v;
+        else if(a == "--skin" && next(v)) o.skin = v;
+        else if(a == "--skin-check" && next(v)) o.skinCheck = v;
         else { fprintf(stderr, "Unknown option %s\n", a.c_str()); return false; }
     }
     return true;
@@ -215,6 +220,7 @@ static void loadPrefs(const std::string& file, AppPrefs& m, DroidSetup& legacy, 
         else if(k == "telemetryRate") m.telemetryRate = atoi(v.c_str());
         else if(k == "driveInMenu") m.driveInMenu = v == "1";
         else if(k == "pairingKey") m.defaultKey = v;
+        else if(k == "skin") m.skin = v;
         else {
             for(int i = 0; i < 2; i++) {
                 if(k == "label.stickTitle" + std::to_string(i)) m.stickTitle[i] = v;
@@ -230,7 +236,7 @@ static void savePrefs(const std::string& file, const AppPrefs& m) {
     std::ofstream f(file);
     f << "model=" << m.appPath << "\nmodelZUp=" << (m.appZUp ? 1 : 0) << "\nmodelTurns=" << m.appTurns << "\nfullscreen=" << (m.fullscreen ? 1 : 0) << "\nlayout=" << m.layout << "\nrightPrimary=" << (m.rightPrimary ? 1 : 0)
       << "\nsetup=" << (m.drafting ? m.draftPrevious : m.current)   // a setup being made isn't stored yet
-      << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\n";
+      << "\ntelemetryRate=" << m.telemetryRate << "\ndriveInMenu=" << (m.driveInMenu ? 1 : 0) << "\nskin=" << m.skin << "\n";
     if(!m.defaultKey.empty()) f << "pairingKey=" << m.defaultKey << "\n";
     for(int i = 0; i < 2; i++) {
         f << "label.stickTitle" << i << "=" << m.stickTitle[i] << "\nlabel.stickY" << i << "=" << m.stickY[i]
@@ -520,38 +526,21 @@ static int runHeadless(const AppOptions& o) {
 // Drawing: the screen is designed at 1280x720 and scaled to the window (1.5x on a 1920x1080 handheld).
 // ------------------------------------------------------------------------------------------------
 
-namespace ui {
-    const ImU32 BG       = IM_COL32(14, 18, 24, 255);
-    const ImU32 PANEL    = IM_COL32(20, 26, 34, 255);
-    const ImU32 PANEL2   = IM_COL32(15, 20, 27, 255);
-    const ImU32 BORDER   = IM_COL32(29, 36, 48, 255);
-    const ImU32 TRACK    = IM_COL32(38, 48, 64, 255);
-    const ImU32 TEXT     = IM_COL32(233, 237, 243, 255);
-    const ImU32 MUTED    = IM_COL32(147, 160, 180, 255);
-    const ImU32 ACCENT   = IM_COL32(255, 138, 61, 255);
-    const ImU32 BLUE     = IM_COL32(111, 182, 255, 255);
-    const ImU32 OK       = IM_COL32(79, 209, 161, 255);
-    const ImU32 WARN     = IM_COL32(226, 104, 90, 255);
-    const ImU32 SHELL    = IM_COL32(215, 219, 225, 255);
-    const ImU32 SHELL_HI = IM_COL32(245, 247, 249, 255);
-    const ImU32 DARK     = IM_COL32(38, 44, 53, 255);
-    const ImU32 FLOOR    = IM_COL32(24, 31, 42, 255);   // the floor disc under the droid
-    const ImU32 TRAIL    = IM_COL32(255, 138, 61, 190);   // where the droid went, on the stage's floor
-}
 
 struct Canvas {
     ImDrawList* dl;
     ImVec2 origin;
     float s;
     ImFont* font;
+    float k = 1;   // the skin's font.scale
     ImVec2 P(float x, float y) const { return ImVec2(origin.x + x * s, origin.y + y * s); }
     void rect(float x, float y, float w, float h, ImU32 c, float r = 0) { dl->AddRectFilled(P(x, y), P(x + w, y + h), c, r * s); }
     void frame(float x, float y, float w, float h, ImU32 c, float r = 0, float t = 1) { dl->AddRect(P(x, y), P(x + w, y + h), c, r * s, 0, t * s); }
     void circle(float x, float y, float r, ImU32 c) { dl->AddCircleFilled(P(x, y), r * s, c, 48); }
     void ring(float x, float y, float r, ImU32 c, float t) { dl->AddCircle(P(x, y), r * s, c, 64, t * s); }
     void line(float x1, float y1, float x2, float y2, ImU32 c, float t) { dl->AddLine(P(x1, y1), P(x2, y2), c, t * s); }
-    void text(float x, float y, float size, ImU32 c, const char* t) { dl->AddText(font, size * s, P(x, y), c, t); }
-    float textWidth(float size, const char* t) { return font->CalcTextSizeA(size * s, FLT_MAX, 0, t).x / s; }
+    void text(float x, float y, float size, ImU32 c, const char* t) { dl->AddText(font, size * k * s, P(x, y), c, t); }
+    float textWidth(float size, const char* t) { return font->CalcTextSizeA(size * k * s, FLT_MAX, 0, t).x / s; }
     void textCentered(float cx, float y, float size, ImU32 c, const char* t) { text(cx - textWidth(size, t) / 2, y, size, c, t); }
 };
 
@@ -661,27 +650,27 @@ static void drawStickCard(Canvas& c, float x, float y, const char* title, const 
 // A small indicator for a button without a label (shoulder buttons, stick clicks, Start); returns whether it is
 // held with the mouse or a finger
 static bool drawChip(Canvas& c, float x, float y, float w, float h, const char* key, bool on) {
-    c.rect(x, y, w, h, on ? IM_COL32(42, 29, 18, 255) : ui::PANEL, 14);
+    c.rect(x, y, w, h, on ? ui::LIT : ui::PANEL, 14);
     c.frame(x, y, w, h, on ? ui::ACCENT : ui::BORDER, 14);
     float ks = fitSize(c, 24, w - 16, key);
-    c.textCentered(x + w / 2, y + h / 2 - ks * 0.6f, ks, IM_COL32(201, 210, 222, 255), key);
+    c.textCentered(x + w / 2, y + h / 2 - ks * 0.6f, ks, ui::LABEL, key);
     return pressArea(c, (std::string("##chip") + key).c_str(), x, y, w, h);
 }
 
 // Gamepad layout: a button as a small labelled chip that lights up while pressed -- it only shows that the
 // gamepad registers it, it isn't a touch target. `level`: an analog trigger's travel, shown as a fill.
 static void drawMiniChip(Canvas& c, float x, float y, float w, float h, const char* label, bool on, float level = 0) {
-    c.rect(x, y, w, h, on ? IM_COL32(42, 29, 18, 255) : ui::PANEL, 10);
+    c.rect(x, y, w, h, on ? ui::LIT : ui::PANEL, 10);
     if(level > 0.02f) c.rect(x + 2, y + h - 2 - level * (h - 4), w - 4, level * (h - 4), (ui::ACCENT & 0x00ffffff) | 0x55000000, 8);
     c.frame(x, y, w, h, on ? ui::ACCENT : ui::BORDER, 10);
     float ts = fitSize(c, 20, w - 8, label);
-    c.textCentered(x + w / 2, y + h / 2 - ts * 0.6f, ts, IM_COL32(201, 210, 222, 255), label);
+    c.textCentered(x + w / 2, y + h / 2 - ts * 0.6f, ts, ui::LABEL, label);
 }
 
 // One of buttons 1-4 of a remote, `h` high; returns whether it is held with the mouse or a finger
 static bool drawActionButton(Canvas& c, float x, float y, float w, float h, const char* key, ImU32 badgeBg, ImU32 badgeFg, const char* label, bool on) {
     const float r = h * 0.3f, bx = x + h * 0.4f;
-    c.rect(x, y, w, h, on ? IM_COL32(42, 29, 18, 255) : IM_COL32(22, 28, 37, 255), h / 4);
+    c.rect(x, y, w, h, on ? ui::LIT : ui::PILL, h / 4);
     c.frame(x, y, w, h, on ? ui::ACCENT : ui::TRACK, h / 4, on ? 2.0f : 1.0f);
     c.circle(bx, y + h / 2, r, badgeBg);
     float ks = fitSize(c, r * 1.1f, r * 1.7f, key);
@@ -850,6 +839,21 @@ int main(int argc, char** argv) {
     if(!parseArgs(argc, argv, opt)) return 1;
     if(!opt.satRadio.empty())   // headless uses it directly; the window applies it to the settings below
         opt.link.satCommand = "rss satbridge " + opt.satRadio + (opt.satChannel > 0 ? " " + std::to_string(opt.satChannel) : "");
+    if(!opt.skinCheck.empty()) {   // a skin's folder name (looked for as always) or a path to its folder
+        std::string folder = opt.skinCheck;
+        while(folder.size() > 1 && folder.back() == '/') folder.pop_back();
+        if(folder.find('/') != std::string::npos) {
+            std::filesystem::path p(folder);
+            skin::setUserDir(p.parent_path().string());
+            folder = p.filename().string();
+        }
+        else if(char* pp = SDL_GetPrefPath("Bavarian Builders", "MonacoDeck")) { skin::setUserDir(std::string(pp) + "skins"); SDL_free(pp); }
+        if(!skin::exists(folder)) { printf("skin %s: not found\n", folder.c_str()); return 1; }
+        skin::Skin sk = skin::load(folder);
+        for(auto& w: sk.warnings) printf("  %s\n", w.c_str());
+        printf("skin %s (%s): %s\n", folder.c_str(), sk.name.c_str(), sk.warnings.empty() ? "OK" : (std::to_string(sk.warnings.size()) + " warnings").c_str());
+        return sk.warnings.empty() ? 0 : 1;
+    }
     if(opt.headless) return runHeadless(opt);
 
     if(!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
@@ -868,6 +872,8 @@ int main(int argc, char** argv) {
     prefs.modelsDir = prefDir + "models";
     std::error_code ec;
     std::filesystem::create_directories(prefs.modelsDir, ec);
+    skin::setUserDir(prefDir + "skins");   // your own skins; made when you open the folder (Settings > Display)
+    prefs.skinOverride = opt.skin;
 #if defined(__APPLE__) || defined(_WIN32)
     prefs.fullscreen = false;  // the default on desktops (full screen on Linux, for the handhelds); a saved choice overrides it
 #endif
@@ -910,31 +916,10 @@ int main(int argc, char** argv) {
     ImGuiStyle& style = ImGui::GetStyle();
     style.WindowRounding = 16; style.FrameRounding = 10; style.GrabRounding = 10;
     style.WindowPadding = ImVec2(20, 20); style.FramePadding = ImVec2(14, 10); style.ItemSpacing = ImVec2(10, 10);
-    style.Colors[ImGuiCol_WindowBg] = ImColor(ui::PANEL);
-    style.Colors[ImGuiCol_Border] = ImColor(ui::BORDER);
-    style.Colors[ImGuiCol_Button] = ImColor(IM_COL32(34, 42, 54, 255));
-    style.Colors[ImGuiCol_ButtonHovered] = ImColor(IM_COL32(60, 46, 34, 255));
-    style.Colors[ImGuiCol_ButtonActive] = ImColor(ui::ACCENT);
-    style.Colors[ImGuiCol_NavCursor] = ImColor(ui::ACCENT);
-    // Settings window: the app's palette instead of ImGui's blue
-    const ImU32 raised = IM_COL32(34, 42, 54, 255), raisedHi = IM_COL32(48, 58, 74, 255), well = IM_COL32(11, 15, 20, 255);
-    for(ImGuiCol c: {ImGuiCol_TitleBg, ImGuiCol_TitleBgActive, ImGuiCol_TitleBgCollapsed}) style.Colors[c] = ImColor(ui::PANEL2);
-    for(ImGuiCol c: {ImGuiCol_Tab, ImGuiCol_TabDimmed, ImGuiCol_Header}) style.Colors[c] = ImColor(raised);
-    for(ImGuiCol c: {ImGuiCol_TabHovered, ImGuiCol_HeaderHovered, ImGuiCol_FrameBgHovered}) style.Colors[c] = ImColor(raisedHi);
-    for(ImGuiCol c: {ImGuiCol_TabSelected, ImGuiCol_TabDimmedSelected, ImGuiCol_HeaderActive}) style.Colors[c] = ImColor(IM_COL32(74, 50, 32, 255));
-    for(ImGuiCol c: {ImGuiCol_TabSelectedOverline, ImGuiCol_TabDimmedSelectedOverline, ImGuiCol_SliderGrab, ImGuiCol_SliderGrabActive,
-                     ImGuiCol_CheckMark, ImGuiCol_PlotHistogram, ImGuiCol_TextSelectedBg}) style.Colors[c] = ImColor(ui::ACCENT);
-    style.Colors[ImGuiCol_TextSelectedBg].w = 0.35f;
-    style.Colors[ImGuiCol_Separator] = style.Colors[ImGuiCol_TableBorderLight] = ImColor(ui::BORDER);
-    style.Colors[ImGuiCol_FrameBg] = ImColor(well);
-    style.Colors[ImGuiCol_FrameBgActive] = ImColor(raised);
-    style.Colors[ImGuiCol_ChildBg] = ImColor(IM_COL32(0, 0, 0, 0));
-    style.Colors[ImGuiCol_PopupBg] = ImColor(ui::PANEL);
-    style.Colors[ImGuiCol_ScrollbarBg] = ImColor(IM_COL32(0, 0, 0, 0));
     style.FrameBorderSize = 1;
-    style.Colors[ImGuiCol_Border] = ImColor(ui::BORDER);
     style.TabRounding = 10; style.ChildRounding = 12; style.PopupRounding = 10;
-    ImFont* font = loadFont(io);
+    ImFont* const systemFont = loadFont(io);
+    ImFont* font = systemFont;   // the skin's
     ImGui_ImplSDL3_InitForSDLRenderer(window, renderer);
     ImGui_ImplSDLRenderer3_Init(renderer);
 
@@ -1093,6 +1078,24 @@ int main(int argc, char** argv) {
                 if(!su->paddleAction[k].empty()) in.buttons[ControlInput::PADDLE_L4 + k] = false;
         link.setInput(in);
 
+        {   // The skin: --skin, else the droid setup's, else your default skin, else Deck's own. Its files are checked
+            // once a second, so a skin being made shows each change.
+            static std::string active;
+            static unsigned long lastCheck = 0;
+            const DroidSetup* cur = prefs.currentSetup();
+            std::string want = !opt.skin.empty() ? opt.skin : skin::choose(cur != nullptr ? cur->skin : "", prefs.skin);
+            bool reload = prefs.reloadSkins;
+            if(millis() - lastCheck > 1000) { lastCheck = millis(); reload = reload || skin::changedOnDisk(skin::get(active.empty() ? want : active)); }
+            if(reload) { skin::forgetAll(); prefs.reloadSkins = false; }
+            if(want != active || reload) {
+                const skin::Skin& sk = skin::get(want);
+                skin::apply(sk, style);
+                font = skin::font(sk, io, systemFont);
+                prefs.skinInUse = want; prefs.skinName = sk.name; prefs.skinWarnings = sk.warnings;
+                for(auto& w: sk.warnings) fprintf(stderr, "skin: %s\n", w.c_str());
+                active = want;
+            }
+        }
         ImGui_ImplSDLRenderer3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
@@ -1101,7 +1104,9 @@ int main(int argc, char** argv) {
         ImVec2 ds = io.DisplaySize;
         float s = fminf(ds.x / 1280.0f, ds.y / 720.0f);
         Canvas c{ImGui::GetBackgroundDrawList(), ImVec2((ds.x - 1280 * s) / 2, (ds.y - 720 * s) / 2), s, font};
+        c.k = skin::get(prefs.skinInUse).fontScale;
         c.dl->AddRectFilled(ImVec2(0, 0), ds, ui::BG);
+        const bool haveImage = skin::drawBackground(skin::get(prefs.skinInUse), renderer, c.dl, ds);
 
         // Top bar
         c.line(0, 96, 1280, 96, ui::BORDER, 1);
@@ -1135,16 +1140,16 @@ int main(int argc, char** argv) {
             if(st.batteryVolts > 0) snprintf(b, sizeof b, "%.1f V", st.batteryVolts);
             else snprintf(b, sizeof b, "%s", WORDS[st.batteryLevel]);
             battText = b;
-            battColor = st.batteryLevel == LinkStatus::BATTERY_CRITICAL ? ui::WARN : st.batteryLevel == LinkStatus::BATTERY_LOW ? ui::ACCENT :
-                        st.batteryLevel == LinkStatus::BATTERY_CHARGING ? ui::BLUE : ui::OK;
+            battColor = st.batteryLevel == LinkStatus::BATTERY_CRITICAL ? ui::WARN : st.batteryLevel == LinkStatus::BATTERY_LOW ? ui::LOW :
+                        st.batteryLevel == LinkStatus::BATTERY_CHARGING ? ui::CHARGING : ui::OK;
             battFill = st.batteryLevel == LinkStatus::BATTERY_CRITICAL ? 0.15f : st.batteryLevel == LinkStatus::BATTERY_LOW ? 0.4f : 0.85f;
         }
         const float battW = battText.empty() ? 0 : 16 + 30 + 6 + c.textWidth(20, battText.c_str());
         const float pillW = sideW;
         const float nameSize = fitSize(c, 26, pillW - 76 - 14 - battW, droidLabel.c_str()), subSize = fitSize(c, 20, pillW - 76 - 14, droidSub.c_str());
-        c.rect(pillX, 12, pillW, 72, IM_COL32(22, 28, 37, 255), sideR);
+        c.rect(pillX, 12, pillW, 72, ui::PILL, sideR);
         c.frame(pillX, 12, pillW, 72, ui::TRACK, sideR);
-        c.circle(pillX + 36, 48, 26, IM_COL32(34, 42, 54, 255));
+        c.circle(pillX + 36, 48, 26, ui::RAISED);
         c.circle(pillX + 36, 53, 10, ui::SHELL); c.circle(pillX + 36, 53, 3.5f, ui::ACCENT);
         c.text(pillX + 76, 17, nameSize, ui::TEXT, droidLabel.c_str());
         if(!battText.empty()) {
@@ -1165,7 +1170,7 @@ int main(int argc, char** argv) {
         // info button (circled i) at the right end: the About popup
         {
             const float ix = 1280 - 24 - 26, iy = 48, ir = 26;
-            c.circle(ix, iy, ir, IM_COL32(22, 28, 37, 255));
+            c.circle(ix, iy, ir, ui::PILL);
             c.ring(ix, iy, ir, ui::TRACK, 2);
             c.circle(ix, iy - 11, 3.5f, ui::MUTED);
             c.rect(ix - 3, iy - 3, 6, 18, ui::MUTED, 2);
@@ -1190,7 +1195,7 @@ int main(int argc, char** argv) {
         std::string scriptText = "Script: " + (scriptRunning ? script.lastSet() : std::string("waiting for pairing"));
         const char* inputText = scripted ? scriptText.c_str() : opt.demo ? "Demo signal" : pad ? SDL_GetGamepadName(pad) : "Keyboard (no gamepad)";
         float is = fitSize(c, 20, rightW, inputText);
-        c.text(rightEdge - c.textWidth(is, inputText), 54, is, IM_COL32(110, 122, 140, 255), inputText);
+        c.text(rightEdge - c.textWidth(is, inputText), 54, is, ui::FAINT, inputText);
 
         const float stageX = 16 + sideW + 16, stageW = 1280 - 2 * stageX;   // between the sides
         const float stageBottom = padLayout ? 560 : 536, estopY = stageBottom - 70;
@@ -1451,7 +1456,7 @@ int main(int argc, char** argv) {
             const float lx = camLarge ? insetX : stageX, ly = camLarge ? insetY + insetH + 8 : 108;
             c.dl->AddCircleFilled(c.P(lx + 10, ly + 13), 6 * s, live ? ui::OK : ui::MUTED);
             c.text(lx + 24, ly, 22, ui::MUTED, linkState);
-            c.text(lx + 4, ly + 32, 20, orientation.active ? ui::MUTED : IM_COL32(110, 122, 140, 255), imuText);
+            c.text(lx + 4, ly + 32, 20, orientation.active ? ui::MUTED : ui::FAINT, imuText);
         }
         if(st.haveTelemetry) {
             char t1[32], t2[32], t3[32];
@@ -1478,10 +1483,8 @@ int main(int argc, char** argv) {
         for(int i = 0; i < 4; i++) { names[i] = prefs.rightPrimary ? snames[i] : pnames[i]; names[4 + i] = prefs.rightPrimary ? pnames[i] : snames[i]; }
         static const int buttonOf[8] = {ControlInput::DPAD_DOWN, ControlInput::DPAD_RIGHT, ControlInput::DPAD_LEFT, ControlInput::DPAD_UP,
                                         ControlInput::A, ControlInput::B, ControlInput::X, ControlInput::Y};
-        static const ImU32 badgeBg[8] = {IM_COL32(34, 42, 54, 255), IM_COL32(34, 42, 54, 255), IM_COL32(34, 42, 54, 255), IM_COL32(34, 42, 54, 255),
-                                         IM_COL32(31, 58, 46, 255), IM_COL32(71, 38, 26, 255), IM_COL32(27, 44, 71, 255), IM_COL32(58, 52, 24, 255)};
-        static const ImU32 badgeFg[8] = {IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255), IM_COL32(201, 210, 222, 255),
-                                         IM_COL32(111, 224, 168, 255), IM_COL32(255, 154, 138, 255), IM_COL32(140, 188, 255, 255), IM_COL32(242, 211, 107, 255)};
+        const ImU32 badgeBg[8] = {ui::RAISED, ui::RAISED, ui::RAISED, ui::RAISED, ui::BADGE_BG[0], ui::BADGE_BG[1], ui::BADGE_BG[2], ui::BADGE_BG[3]};
+        const ImU32 badgeFg[8] = {ui::LABEL, ui::LABEL, ui::LABEL, ui::LABEL, ui::BADGE_FG[0], ui::BADGE_FG[1], ui::BADGE_FG[2], ui::BADGE_FG[3]};
         if(!padLayout) {
             c.line(0, stageBottom + 6, 1280, stageBottom + 6, ui::BORDER, 1);
             for(int i = 0; i < 8; i++) {
@@ -1489,32 +1492,39 @@ int main(int argc, char** argv) {
                 pointer.buttons[buttonOf[i]] = drawActionButton(c, x, stageBottom + 14, 148, 60, keys[i], badgeBg[i], badgeFg[i], label(prefs.buttonLabel[i], names[i]), in.buttons[buttonOf[i]]);
             }
         }
-        if(st.inputStale || menuNeutral) c.textCentered(640, estopY - 34, 24, ui::WARN, menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values");
+        if(st.inputStale || menuNeutral) {
+            const char* m = menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values";
+            if(haveImage) { float w = c.textWidth(24, m) + 32; c.rect(640 - w / 2, estopY - 40, w, 36, ui::PANEL, 10); }   // a plate over the image
+            c.textCentered(640, estopY - 34, 24, ui::NOTICE, m);
+        }
 
         // E-STOP: always visible at the bottom of the stage. When the droid reports it latched, a banner and
         // the button resets it instead (if the droid allows remote reset).
         {
+            const ImU32 ESTOP_TEXT = IM_COL32(233, 237, 243, 255);   // fixed, like the button: not a skin colour
+            Canvas e = c;   // and in the system font at its size, whatever the skin's font
+            e.font = systemFont; e.k = 1;
             bool latched = st.haveTelemetry && st.telemetryAgeMs < 2000 && st.telemetry.estopLatched;
             if(latched) {
                 c.rect(stageX + 20, 250, stageW - 40, 70, IM_COL32(120, 20, 20, 235), 16);
-                c.textCentered(640, 266, 34, ui::TEXT, "E-STOP LATCHED");
+                e.textCentered(640, 266, 34, ESTOP_TEXT, "E-STOP LATCHED");
             }
             // Another transmitter drives the droid: ours is ignored until we take over (any button, 2 s)
             bool inactive = st.haveTelemetry && st.telemetryAgeMs < 2000 && !st.telemetry.activeTransmitter;
             if(inactive && !latched) {
                 c.rect(stageX + 20, 250, stageW - 40, 86, IM_COL32(110, 84, 20, 235), 16);
-                c.textCentered(640, 258, 30, ui::TEXT, "NOT ACTIVE: another remote drives");
-                c.textCentered(640, 296, 22, ui::TEXT, "Hold any button for 2 s to take over");
+                e.textCentered(640, 258, 30, ESTOP_TEXT, "NOT ACTIVE: another remote drives");
+                e.textCentered(640, 296, 22, ESTOP_TEXT, "Hold any button for 2 s to take over");
             }
             const float bw = 260, bh = 56, bx = 640 - bw / 2, by = estopY;
             ImU32 bg = latched ? IM_COL32(60, 66, 78, 255) : st.estopSending ? IM_COL32(255, 70, 60, 255) : IM_COL32(200, 30, 30, 255);
             c.rect(bx, by, bw, bh, bg, 14);
             c.frame(bx, by, bw, bh, IM_COL32(255, 220, 210, 255), 14);
             const char* btext = latched ? "Reset E-stop" : st.estopSending ? "E-STOP sent" : "E-STOP";
-            if(latched) c.textCentered(640, by + 14, 30, ui::TEXT, btext);
+            if(latched) e.textCentered(640, by + 14, 30, ESTOP_TEXT, btext);
             else {   // the combo inside the button, where the stage can't cover it (it triggers, it doesn't reset)
-                c.textCentered(640, by + 6, 26, ui::TEXT, btext);
-                c.textCentered(640, by + 35, 14, ui::TEXT, "or L1 + R1 + Start");
+                e.textCentered(640, by + 6, 26, ESTOP_TEXT, btext);
+                e.textCentered(640, by + 35, 14, ESTOP_TEXT, "or L1 + R1 + Start");
             }
             ImGui::SetNextWindowPos(c.P(bx, by)); ImGui::SetNextWindowSize(ImVec2(bw * s, bh * s));
             ImGui::Begin("##estop", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav);
@@ -1531,8 +1541,9 @@ int main(int argc, char** argv) {
         // on); a hold runs while pressed. The back paddles (L4, L5, R4, R5) do the same for the actions put on
         // them; their badge shows on the button.
         // recessed: darker than the background, with a shadow along its top edge
-        c.rect(16, wellY, 1248, wellH, IM_COL32(0, 0, 0, 110), 16);
-        for(int k = 0; k < 4; k++) c.dl->AddLine(c.P(16 + 14, wellY + 1.5f + k), c.P(1264 - 14, wellY + 1.5f + k), IM_COL32(0, 0, 0, 70 - k * 16), 1.0f * s);
+        const bool lightBg = ui::light(ui::BG);
+        c.rect(16, wellY, 1248, wellH, IM_COL32(0, 0, 0, lightBg ? 20 : 110), 16);
+        for(int k = 0; k < 4; k++) c.dl->AddLine(c.P(16 + 14, wellY + 1.5f + k), c.P(1264 - 14, wellY + 1.5f + k), IM_COL32(0, 0, 0, lightBg ? 22 - k * 5 : 70 - k * 16), 1.0f * s);
         c.frame(16, wellY, 1248, wellH, ui::BORDER, 16);
         c.text(32, wellY + 5, 16, ui::MUTED, "Actions");
         if(DroidSetup* setup = prefs.currentSetup()) {
@@ -1568,7 +1579,7 @@ int main(int argc, char** argv) {
             const float gap = 12, total = 1248 - 32;
             if(shown.empty()) {
                 if(st.droid->actionsLoaded && !st.droid->actions.empty())
-                    c.textCentered(640, barY + barH / 2 - 14, 22, IM_COL32(110, 122, 140, 255), "Put this droid's actions here: Settings (View button), tab Actions, \"Pin\"");
+                    c.textCentered(640, barY + barH / 2 - 14, 22, ui::FAINT, "Put this droid's actions here: Settings (View button), tab Actions, \"Pin\"");
             }
             const float bw = shown.empty() ? 0 : fminf(320, (total - gap * (shown.size() - 1)) / shown.size());
             float ax = 640 - (bw * shown.size() + gap * (shown.size() - 1)) / 2;
@@ -1579,7 +1590,7 @@ int main(int argc, char** argv) {
                 if(!menuNeutral || prefs.driveInMenu) use("bar" + keysShown[p], g, i, held);
                 bool lit = (a.type == bb::rmt::ACTION_TOGGLE && a.state) || held;
                 const float rr = fminf(14, barH / 5);
-                c.rect(ax, barY, bw, barH, lit ? IM_COL32(42, 29, 18, 235) : IM_COL32(22, 28, 37, 235), rr);
+                c.rect(ax, barY, bw, barH, ui::alpha(lit ? ui::LIT : ui::PILL, 235), rr);
                 c.frame(ax, barY, bw, barH, lit ? ui::ACCENT : ui::TRACK, rr, lit ? 2.0f : 1.0f);
                 const char* kind = a.type == bb::rmt::ACTION_TOGGLE ? (a.state ? "on" : "off") : a.type == bb::rmt::ACTION_HOLD ? "hold" : "";
                 float ns = fitSize(c, padLayout ? 32 : 22, bw - 24, a.name.c_str());
@@ -1591,8 +1602,8 @@ int main(int argc, char** argv) {
                 for(int k = 0; k < 4; k++)   // the paddle that does this one too
                     if(setup->paddleAction[k] == keysShown[p]) {
                         float pw = c.textWidth(16, paddleNames[k]) + 12;
-                        c.rect(ax + bw - pw - 8, barY + 8, pw, 22, IM_COL32(34, 42, 54, 255), 6);
-                        c.text(ax + bw - pw - 2, barY + 10, 16, IM_COL32(201, 210, 222, 255), paddleNames[k]);
+                        c.rect(ax + bw - pw - 8, barY + 8, pw, 22, ui::RAISED, 6);
+                        c.text(ax + bw - pw - 2, barY + 10, 16, ui::LABEL, paddleNames[k]);
                     }
             }
         }

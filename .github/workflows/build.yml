@@ -97,8 +97,9 @@ jobs:
           Or, in Terminal, in this folder, for the app and the command line tools at once:
             xattr -dr com.apple.quarantine .
 
-          The droid models are inside the app. Your own models go in
-          ~/Library/Application Support/Bavarian Builders/MonacoDeck/models (see Settings > Display).
+          The droid models and skins are inside the app. Your own models go in
+          ~/Library/Application Support/Bavarian Builders/MonacoDeck/models, your own skins in .../MonacoDeck/skins
+          (see Settings > Display).
           EOF
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
           $d/"Monaco Deck.app"/Contents/MacOS/MonacoDeck --version >> $d/VERSION.txt
@@ -170,6 +171,7 @@ jobs:
              apps/MonacoHostTools/monaco_tx apps/MonacoHostTools/viewer.html $d/
           cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
           mkdir -p $d/models && for m in apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py   # droid models (URDF), found next to the programs
+          cp -r apps/MonacoDeck/skins $d/skins   # the skins that come with Monaco Deck, also next to it
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
           $d/MonacoDeck --version >> $d/VERSION.txt
           echo "--- what the binaries need at run time:"
@@ -259,12 +261,13 @@ jobs:
              apps/MonacoHostTools/monaco_rx.exe apps/MonacoHostTools/monaco_tx.exe apps/MonacoHostTools/viewer.html $d/
           strip $d/*.exe   # without the debug symbols: a fraction of the size
           for m in apps/models/*; do if [ -f $m/model.urdf ]; then cp -r $m $d/models/; fi; done; rm -f $d/models/*/*.py
+          cp -r apps/MonacoDeck/skins $d/skins
           cp "doc/Testing Monaco Deck.md" $d/HOWTO.md
           cat > $d/README-Windows.txt <<'EOF'
           Monaco Deck for Windows 10 and 11 (64-bit).
 
-          Unpack the whole folder and start MonacoDeck.exe from it: the droid models (models) have to stay next to
-          the programs.
+          Unpack the whole folder and start MonacoDeck.exe from it: the droid models (models) and the skins (skins)
+          have to stay next to the programs.
 
           The programs are not signed, so Windows SmartScreen may stop them the first time ("Windows protected your
           PC"): click "More info", then "Run anyway". When Windows Firewall asks, allow access on private networks:
@@ -273,7 +276,8 @@ jobs:
           Not on Windows yet: Bluetooth LE (Monaco BLE droids, Droid Depot, Sphero). Droids over Wi-Fi work, and so does
           a SatBridge board on USB (ESP-NOW; see HOWTO.md), which shows up as a COM port.
 
-          Your own models go in %APPDATA%\Bavarian Builders\MonacoDeck\models (see Settings > Display).
+          Your own models go in %APPDATA%\Bavarian Builders\MonacoDeck\models, your own skins in ...\MonacoDeck\skins
+          (see Settings > Display).
           EOF
           sed -i 's/$/\r/' $d/README-Windows.txt   # Notepad-friendly line ends
           echo "Built from $GITHUB_SHA on $(date -u +%Y-%m-%d)" > $d/VERSION.txt
