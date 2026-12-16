@@ -250,8 +250,8 @@ All of these keep the plugin outside the send path.
    answering `retrieveModel()`. Link has no protocol type checks and no casts left. Protocols by
    type come from `ProtocolFactory` (the commercial ones too now), with `configure` before `init()`.
 5. Done: an example plugin in `examples/DeckPlugin`, from `udptwo` (Monaco over UDP as type `'1'`, transport
-   `example/udp`). Built with Deck, shipped in the app's plugins folder on all three platforms, and CI checks it
-   loads from each package.
+   `example/udp`). Built with Deck, shipped in each package's `examples/DeckPlugin` (not loaded unless copied
+   into a plugins folder), and CI checks it loads from there.
 
 **Verify:** `make check` with the example plugin: a setup on its transport reaches `monaco_rx` over loopback,
 with mappings, parameters and telemetry, as the built-in UDP does today. (Done for `--transport`: "plugin load

@@ -16,8 +16,9 @@ A plugin never changes what Deck sends, or how: see "Safety".
 ## Quick start
 
 The example plugin, [`examples/DeckPlugin`](../../../examples/DeckPlugin), is where to start: Monaco over UDP under
-a protocol type of its own, with two settings, commented. Deck's build makes it, and it ships in the app's plugins
-folder, so every package shows that plugins load.
+a protocol type of its own, with two settings, commented. Deck's build makes it, and every package carries it in
+`examples/DeckPlugin`, built, with its source. Deck doesn't load it from there: copy it into your plugins folder
+(below) to try it.
 
 The test plugins in [`test/plugins`](../test/plugins) cover the rest:
 
