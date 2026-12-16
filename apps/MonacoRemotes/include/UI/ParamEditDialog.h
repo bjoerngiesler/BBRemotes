@@ -10,6 +10,7 @@ using namespace std;
 //! Edit a numeric or bool parameter (e.g. of another node): title, value, bounds, OK / Cancel.
 //! Left/Right move between value, OK and Cancel. Confirm on the value enters edit mode (value shown in brackets):
 //! Left/Right change it by one step, long press by ten steps, the encoder by one step per detent; bools toggle.
+//! Floats use fixed steps, not the parameter's: 0.001 per encoder detent, 0.01 per Left/Right, 0.1 per long press.
 //! Confirm leaves edit mode. The dialog hides itself before calling the OK callback.
 class ParamEditDialog: public MultiWidget {
 public:
@@ -29,7 +30,8 @@ protected:
     void updateLabels();
     void move(int dir);
     void confirm();
-    void change(int steps);
+    void change(int steps, double step);
+    double buttonStep() const;
     void encInput(float enc);
     String formatValue(double v);
 

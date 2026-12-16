@@ -161,6 +161,9 @@ struct State {
     AxisMix edit;
     bool editValid = false, dirty = false;
     std::map<int, std::string> textEdits; // parameter (group << 8 | index) -> text being edited
+    std::map<int, double> numEdits;       // parameter -> number being edited (slider or field in use)
+    struct Sent { double value, previous, time; };
+    std::map<int, Sent> numSent;          // parameter -> number sent, shown until the droid's copy changes (or 2 s)
 };
 State S;
 std::string pendingTab;
@@ -878,6 +881,56 @@ void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, flo
     ImGui::EndChild();
 }
 
+// A number parameter: a slider if it has a range, a field to type into (applied with Enter or on leaving it), and
+// - / + (one step, applied at once: 0.01 for floats, the parameter's step for integers). While the slider or the
+// field is in use, the value is kept here, so the droid's copy -- read back after every change -- can't overwrite it;
+// once sent, the new value shows until the droid's copy changes.
+static void numberParameter(Link& link, size_t g, size_t i, const RemoteParameter& p, int key, float scale) {
+    const bool isFloat = p.type == Parameter::TYPE_FLOAT;
+    const double cur = p.asDouble(), now = ImGui::GetTime();
+    auto sent = S.numSent.find(key);
+    if(sent != S.numSent.end() && (cur != sent->second.previous || now - sent->second.time > 2)) { S.numSent.erase(sent); sent = S.numSent.end(); }
+    auto ed = S.numEdits.find(key);
+    double v = ed != S.numEdits.end() ? ed->second : sent != S.numSent.end() ? sent->second.value : cur;
+    const double step = isFloat ? 0.01 : (p.step.i > 0 ? p.step.i : 1);
+    auto clamp = [&](double x) {
+        if(p.hasMin) x = std::max(x, Parameter::toDouble(p.type, p.min));
+        if(p.hasMax) x = std::min(x, Parameter::toDouble(p.type, p.max));
+        return isFloat ? x : double(llround(x));
+    };
+    const float bw = ImGui::GetFrameHeight(), sp = ImGui::GetStyle().ItemInnerSpacing.x, avail = ImGui::GetContentRegionAvail().x;
+    const bool range = p.hasMin && p.hasMax;
+    const float fieldW = range ? std::min(120 * scale, avail * 0.4f) : avail - 2 * (bw + sp);
+    bool active = false, commit = false;
+    auto track = [&] { active |= ImGui::IsItemActive(); commit |= ImGui::IsItemDeactivatedAfterEdit(); };
+    if(range) {
+        ImGui::SetNextItemWidth(avail - fieldW - 2 * (bw + sp) - sp);
+        if(isFloat) { float f = float(v); if(ImGui::SliderFloat("##s", &f, p.min.f, p.max.f, "%.4g", ImGuiSliderFlags_NoInput)) v = f; }
+        else { int n = int(llround(v)); if(ImGui::SliderInt("##s", &n, p.min.i, p.max.i, "%d", ImGuiSliderFlags_NoInput)) v = n; }
+        track();
+        ImGui::SameLine(0, sp);
+    }
+    ImGui::SetNextItemWidth(fieldW);
+    if(isFloat) ImGui::InputDouble("##t", &v, 0, 0, "%.6g");
+    else { int n = int(llround(v)); if(ImGui::InputInt("##t", &n, 0, 0)) v = n; }
+    track();
+    ImGui::SameLine(0, sp);
+    bool stepped = false;
+    if(ImGui::Button("-", ImVec2(bw, bw))) { v -= step; stepped = true; }
+    ImGui::SameLine(0, sp);
+    if(ImGui::Button("+", ImVec2(bw, bw))) { v += step; stepped = true; }
+    if(isFloat) v = std::round(v * 1e6) / 1e6;   // no 0.30000000004 from adding steps
+    if(active) S.numEdits[key] = v;
+    else {
+        S.numEdits.erase(key);
+        if(commit || stepped) {
+            v = clamp(v);
+            link.requestSetParameter(uint8_t(g), uint8_t(i), v);
+            S.numSent[key] = {v, cur, now};
+        }
+    }
+}
+
 void parametersTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     driveInMenuToggle(prefs);
     if(!st.paired) { ImGui::TextColored(dimmed(), "Pair with a droid first (Droids)."); return; }
@@ -908,31 +961,18 @@ void parametersTab(Link& link, const LinkStatus& st, float scale, AppPrefs& pref
                 if(p.type == Parameter::TYPE_BOOL) {
                     bool v = p.value.i != 0;
                     if(ImGui::Checkbox("##v", &v)) link.requestSetParameter(g, i, v ? 1 : 0);
-                } else if(p.type == Parameter::TYPE_INT) {
-                    int v = p.value.i;
-                    bool done;
-                    if(p.hasMin && p.hasMax) { ImGui::SliderInt("##v", &v, p.min.i, p.max.i); done = ImGui::IsItemDeactivatedAfterEdit(); }
-                    else { ImGui::InputInt("##v", &v, p.step.i > 0 ? p.step.i : 1); done = ImGui::IsItemDeactivatedAfterEdit(); }
-                    static std::map<int, int> pending;
-                    if(ImGui::IsItemActive()) pending[key] = v;
-                    if(done) link.requestSetParameter(g, i, pending.count(key) ? pending[key] : v);
-                } else if(p.type == Parameter::TYPE_FLOAT) {
-                    float v = p.value.f;
-                    static std::map<int, float> pending;
-                    if(pending.count(key) && ImGui::IsItemActive()) v = pending[key];
-                    if(p.hasMin && p.hasMax) ImGui::SliderFloat("##v", &v, p.min.f, p.max.f, "%.4g");
-                    else ImGui::DragFloat("##v", &v, p.step.f > 0 ? p.step.f : 0.01f, 0, 0, "%.4g");
-                    if(ImGui::IsItemActive()) pending[key] = v;
-                    if(ImGui::IsItemDeactivatedAfterEdit()) { link.requestSetParameter(g, i, pending.count(key) ? pending[key] : v); pending.erase(key); }
+                } else if(p.type == Parameter::TYPE_INT || p.type == Parameter::TYPE_FLOAT) {
+                    numberParameter(link, g, i, p, key, scale);
                 } else if(p.type == Parameter::TYPE_STRING) {
-                    std::string& buf = S.textEdits[key];
+                    // the text being typed is kept while the field is in use (the droid's copy can't overwrite it)
+                    auto ed = S.textEdits.find(key);
                     char tmp[MAX_STRING_PARAM_LEN + 1];
-                    snprintf(tmp, sizeof(tmp), "%s", ImGui::IsItemActive() || !buf.empty() ? buf.c_str() : p.stringValue.c_str());
-                    if(!ImGui::IsAnyItemActive() && buf.empty()) snprintf(tmp, sizeof(tmp), "%s", p.stringValue.c_str());
+                    snprintf(tmp, sizeof(tmp), "%s", ed != S.textEdits.end() ? ed->second.c_str() : p.stringValue.c_str());
                     ImGuiInputTextFlags flags = ImGuiInputTextFlags_EnterReturnsTrue | (p.secret ? ImGuiInputTextFlags_Password : 0);
                     bool enter = ImGui::InputTextWithHint("##v", p.secret ? "(hidden -- type a new value)" : "", tmp, p.maxLength() + 1, flags);
-                    if(ImGui::IsItemActive()) buf = tmp;
-                    if(enter || ImGui::IsItemDeactivatedAfterEdit()) { link.requestSetStringParameter(g, i, tmp); buf.clear(); }
+                    if(enter || ImGui::IsItemDeactivatedAfterEdit()) link.requestSetStringParameter(g, i, tmp);
+                    if(ImGui::IsItemActive() && !enter) S.textEdits[key] = tmp;
+                    else S.textEdits.erase(key);
                 }
                 ImGui::EndDisabled();
                 ImGui::PopID();
