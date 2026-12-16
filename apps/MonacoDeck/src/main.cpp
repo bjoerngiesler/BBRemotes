@@ -1375,11 +1375,23 @@ int main(int argc, char** argv) {
             }
             if(camTex != nullptr) SDL_UpdateTexture(camTex, nullptr, camPixels.data(), camW * 4);
         }
-        // Stage layout with the camera: the small view at the top right (below the telemetry chips), the large one
-        // in the room left of it, down to above the E-stop
-        const float insetW = stageW * 0.32f, insetH = insetW * 0.75f;
-        const float insetX = stageX + stageW - insetW - 4, insetY = 172;
+        // Stage layout with the camera. 3D view large: the camera small at the top right (below the telemetry chips).
+        // Camera large: it fills the stage (its aspect, top-aligned; the E-stop stays on top of it), the 3D view small
+        // in its top right corner, covering at most a tenth of it
         const bool camLarge = camOn && cameraBig;
+        float insetW = stageW * 0.32f, insetH = insetW * 0.75f;
+        float insetX = stageX + stageW - insetW - 4, insetY = 172;
+        float camX = 0, camY = 0, camBoxW = 0, camBoxH = 0;
+        if(camLarge) {
+            const float bw = stageW, bh = stageBottom - 108;
+            const float aspect = camW > 0 && camH > 0 ? float(camW) / camH : 4.0f / 3.0f;
+            camBoxW = fminf(bw, bh * aspect); camBoxH = camBoxW / aspect;
+            camX = stageX + (bw - camBoxW) / 2; camY = 108;
+            insetW = camBoxW * 0.28f; insetH = insetW * 0.75f;
+            const float maxArea = 0.1f * camBoxW * camBoxH;
+            if(insetW * insetH > maxArea) { float k = sqrtf(maxArea / (insetW * insetH)); insetW *= k; insetH *= k; }
+            insetX = camX + camBoxW - insetW - 8; insetY = camY + 8;
+        }
         auto drawCamera = [&](float x, float y, float w, float h, bool small) {
             c.rect(x, y, w, h, ui::PANEL, 12);
             bool haveFrame = camTex != nullptr && camW > 0 && camH > 0 && cameraFeed.live();
@@ -1397,11 +1409,8 @@ int main(int argc, char** argv) {
         // The 3D view: on the stage as always, or small in the inset while the camera is large
         float modelX = 640, modelY = 310, modelK = 1;
         if(camLarge) {
-            const float bx = stageX, by = insetY, bw = insetX - 12 - stageX, bh = estopY - 12 - insetY;
-            float aspect = camW > 0 && camH > 0 ? float(camW) / camH : 4.0f / 3.0f;
-            float w = fminf(bw, bh * aspect), h = w / aspect;
-            drawCamera(bx + (bw - w) / 2, by, w, h, false);
-            c.rect(insetX, insetY, insetW, insetH, ui::PANEL, 12);
+            drawCamera(camX, camY, camBoxW, camBoxH, false);
+            c.rect(insetX, insetY, insetW, insetH, ui::alpha(ui::PANEL, 230), 12);
             c.dl->PushClipRect(c.P(insetX, insetY), c.P(insetX + insetW, insetY + insetH), true);
             modelK = insetH / (stageBottom - 108);
             modelX = insetX + insetW / 2; modelY = insetY + insetH * 0.6f;
@@ -1525,12 +1534,13 @@ int main(int argc, char** argv) {
            io.MouseDragMaxDistanceSqr[ImGuiMouseButton_Left] <= tapSlop * tapSlop) cameraBig = !cameraBig;
         if(ImGui::IsItemHovered() && !inInset(io.MousePos) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left)) cam = camDefault;
         ImGui::End();
-        // link state and IMU: top left of the stage, level with the stick cards, or under the small 3D view while the
-        // camera is large; the telemetry chips right of them
+        // link state and IMU: top left of the stage, level with the stick cards, the telemetry chips right of them.
+        // While the camera is large: top left on the image, on a plate, the chips below them
         const char* linkState = live ? "Live" : (st.paired ? "Waiting for telemetry" : "Not connected");
-        const float infoW = camLarge ? 0 : fmaxf(24 + c.textWidth(22, linkState), 4 + c.textWidth(20, imuText)) + 16;
+        const float infoW = fmaxf(24 + c.textWidth(22, linkState), 4 + c.textWidth(20, imuText)) + 16;
         {
-            const float lx = camLarge ? insetX : stageX, ly = camLarge ? insetY + insetH + 8 : 108;
+            const float lx = camLarge ? camX + 14 : stageX, ly = camLarge ? camY + 12 : 108;
+            if(camLarge) c.rect(lx - 6, ly - 4, infoW, 64, ui::alpha(ui::PANEL, 200), 10);
             c.dl->AddCircleFilled(c.P(lx + 10, ly + 13), 6 * s, live ? ui::OK : ui::MUTED);
             c.text(lx + 24, ly, 22, ui::MUTED, linkState);
             c.text(lx + 4, ly + 32, 20, orientation.active ? ui::MUTED : ui::FAINT, imuText);
@@ -1541,10 +1551,19 @@ int main(int argc, char** argv) {
             snprintf(t2, sizeof t2, "Pitch %.1f", st.telemetry.imuPitch);
             snprintf(t3, sizeof t3, "Heading %.0f", st.telemetry.imuHeading);
             float ts = 26, total = c.textWidth(ts, t1) + c.textWidth(ts, t2) + c.textWidth(ts, t3) + 3 * 32 + 20;
+            if(camLarge) {   // a column under the link state, smaller
+                float y = camY + 84;
+                for(const char* t: {t1, t2, t3}) {
+                    float w = c.textWidth(20, t) + 24;
+                    c.rect(camX + 8, y, w, 36, ui::alpha(ui::PANEL, 200), 10);
+                    c.text(camX + 20, y + 18 - 12, 20, ui::TEXT, t);
+                    y += 42;
+                }
+            }
             const float room = stageW - infoW;
             if(total > room) { ts *= room / total; total = room; }
             float x = stageX + stageW - total;
-            for(const char* t: {t1, t2, t3}) {
+            if(!camLarge) for(const char* t: {t1, t2, t3}) {
                 float w = c.textWidth(ts, t) + 32;
                 c.rect(x, 108, w, 54, ui::PANEL, 14); c.frame(x, 108, w, 54, ui::BORDER, 14);
                 c.text(x + 16, 135 - ts * 0.6f, ts, ui::TEXT, t);
@@ -1571,7 +1590,7 @@ int main(int argc, char** argv) {
         }
         if(st.inputStale || menuNeutral) {
             const char* m = menuNeutral ? "Menu open: sending neutral values" : "No input: sending neutral values";
-            if(haveImage) { float w = c.textWidth(24, m) + 32; c.rect(640 - w / 2, estopY - 40, w, 36, ui::PANEL, 10); }   // a plate over the image
+            if(haveImage || camLarge) { float w = c.textWidth(24, m) + 32; c.rect(640 - w / 2, estopY - 40, w, 36, ui::PANEL, 10); }   // a plate over the image
             c.textCentered(640, estopY - 34, 24, ui::NOTICE, m);
         }
 
