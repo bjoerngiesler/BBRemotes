@@ -58,7 +58,7 @@ public:
     virtual std::vector<uint8_t> availableChannels() override;
     virtual bool setChannel(uint8_t channel) override;
     //! Through the bridge ("~spectrum"), if it said with its address that it can (bridges from 1.1.1 on, on ESP-NOW
-    //! or XBee in API mode). Blocks for one to a few seconds; packets arriving meanwhile are handled.
+    //! or XBee). Blocks for one to a few seconds; packets arriving meanwhile are handled.
     virtual bool supportsSpectrumMeasurement() override { return bridgeSpectrum_; }
     virtual std::string channelInfo() override;
     virtual bool measureSpectrum(SpectrumMeasurement& result) override;

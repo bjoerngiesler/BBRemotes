@@ -2,6 +2,8 @@
 // use the system clock. Serial prints to stdout; Serial1 (XBee, Sat) is a dummy that never receives.
 // Only what the library itself needs -- not a general Arduino emulation.
 #pragma once
+#include <algorithm>
+#include <atomic>
 #include <cstring>
 #include <cstdio>
 #include <cstdint>
@@ -57,7 +59,11 @@ struct Print {
 // cable -- each one's writes become the other's input -- e.g. to test MSatProtocol and SatBridge. openDevice()
 // uses a real serial port instead (e.g. a SatBridge on USB). Thread-safe.
 struct HardwareSerial: public Print {
-    void begin(unsigned long) {}
+    void begin(unsigned long baud) { baud_ = baud; }
+    //! Host only: the baud rate of the last begin(), for a simulated device on the other end
+    unsigned long baud() const { return baud_; }
+    //! As on the ESP32; what doesn't fit is lost, as on the boards. Default here: unlimited.
+    size_t setRxBufferSize(size_t size) { std::lock_guard<std::mutex> l(m_); rxSize_ = size; return size; }
     void end();
     void flush() { fflush(stdout); }
     void connect(HardwareSerial* peer) { peer_ = peer; peer->peer_ = this; }
@@ -79,7 +85,8 @@ struct HardwareSerial: public Print {
         if(fd_ >= 0) return deviceWrite(data, len);
         if(peer_ == nullptr) { fwrite(data, 1, len, stdout); return len; }
         std::lock_guard<std::mutex> l(peer_->m_);
-        peer_->rx_.insert(peer_->rx_.end(), data, data + len);
+        size_t n = peer_->rxSize_ == 0 ? len : std::min(len, peer_->rxSize_ - std::min(peer_->rxSize_, peer_->rx_.size()));
+        peer_->rx_.insert(peer_->rx_.end(), data, data + n);
         return len;
     }
     operator bool() const { return true; }
@@ -88,6 +95,8 @@ private:
     int deviceRead();
     size_t deviceWrite(const uint8_t* data, size_t len);
     std::deque<uint8_t> rx_;
+    size_t rxSize_ = 0;
+    std::atomic<unsigned long> baud_{0};
     std::mutex m_;
     HardwareSerial* peer_ = nullptr;
     intptr_t fd_ = -1;   // the open device: a file descriptor, on Windows a HANDLE

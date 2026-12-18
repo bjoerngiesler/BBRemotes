@@ -451,7 +451,7 @@ public:
      */
     virtual bool supportsSpectrumMeasurement() { return false; }
     //! One short line for the user about channels on this link when it can't measure them, e.g. "Not available for
-    //! Bluetooth LE" or "Not available: XBee not in API mode". "": nothing to say (the app says "Not available").
+    //! Bluetooth LE" or "Not available: XBee doesn't answer". "": nothing to say (the app says "Not available").
     virtual std::string channelInfo() { return ""; }
     //! Measure all channels. Blocks for a few seconds; the link is interrupted meanwhile.
     virtual bool measureSpectrum(SpectrumMeasurement& result) { return false; }

@@ -193,7 +193,7 @@ std::string MSatProtocol::channelInfo() {
     case MONACO_BLE: return "Not available for Bluetooth LE";
     case MONACO_UDP: return "Not available for UDP";
     case MONACO_ESPNOW: if(!supportsChannelChange()) return "Not available: follows the bridge's Wi-Fi"; break;
-    case MONACO_XBEE: if(!supportsChannelChange()) return "Not available: XBee not in API mode"; break;
+    case MONACO_XBEE: if(!supportsChannelChange()) return "Not available: XBee doesn't answer"; break;
     default: break;
     }
     return "Not available: update the bridge (1.1.1+)";

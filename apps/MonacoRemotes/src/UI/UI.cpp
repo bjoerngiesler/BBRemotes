@@ -140,7 +140,7 @@ static const char* noChannelReason(Protocol* p) {
     switch(p->protocolType()) {
     case MONACO_ESPNOW: return "Channel follows\nthe Wi-Fi\nnetwork";
     case MONACO_UDP: return "No channels\non Wi-Fi (UDP)";
-    case MONACO_XBEE: return "XBee not in\nAPI mode";
+    case MONACO_XBEE: return "XBee doesn't\nanswer";
     default: return "No channel\nchange on\nthis link";
     }
 }

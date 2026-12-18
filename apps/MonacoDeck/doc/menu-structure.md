@@ -31,7 +31,7 @@ Monaco Deck's settings window (View/Back, or a click on the droid pill), the cou
 
 Channels window (Channels..., or `--channels`): one bar per channel of the link's radio, the current one in accent
 colour. Measure (pauses the link for about a second), click a bar, Switch to channel N (moves the paired droid along;
-if it doesn't arrive, both stay). Measures through a satellite transceiver on ESP-NOW or XBee in API mode, with
+if it doesn't arrive, both stay). Measures through a satellite transceiver on ESP-NOW or XBee, with
 SatBridge or Monaco Remotes firmware 1.1.1 or later. Stays open, in front of the settings, after they close.
 
 Notes
