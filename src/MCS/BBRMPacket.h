@@ -252,18 +252,19 @@ struct BBR_PACKED MControlPacket {
 			value = axis18; break;
 		}
 
+		if(unit != UNIT_RAW) value = rawToNormed(value, multiplier);
+
 		switch(unit) {
 		case UNIT_DEGREES:
-			value = (value / multiplier) * 360.0;
+			value = value * 360.0;
 			break;
 		case UNIT_DEGREES_CENTERED:
-			value = ((value / multiplier) * 360.0) - 180.0;
+			value = (value * 360.0) - 180.0;
 			break;
 		case UNIT_UNITY:
-			value = value / multiplier;
 			break;
 		case UNIT_UNITY_CENTERED:
-			value = ((value / multiplier) * 2.0) - 1.0;
+			value = (value * 2.0) - 1.0;
 			break;
 		case UNIT_RAW:
 		default:

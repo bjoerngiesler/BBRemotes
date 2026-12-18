@@ -149,6 +149,34 @@ static void checkGolden(const char* what, const MPacket& p, const char* expected
     if(got != expected) { failures++; ::printf("FAIL golden %s:\n  got      %s\n  expected %s\n", what, got.c_str(), expected); }
 }
 
+// A centred stick has to arrive as exactly 0: 10 and 8 bit have no step for it, and a droid crept on the rest.
+static void testAxisCentre() {
+    MControlPacket c;
+    AxisMix centred(AXIS_JOY_H, INTERP_LIN_CENTERED), inverted(AXIS_JOY_H, INTERP_LIN_CENTERED_INV);
+    for(int a = 0; a < 10; a++) {
+        memset((void*)&c, 0, sizeof(c));
+        c.setAxis(a, 0, UNIT_UNITY_CENTERED);
+        CHECK(c.getAxis(a, UNIT_UNITY_CENTERED) == 0);
+        CHECK(c.getAxis(a, UNIT_UNITY) == 0.5f);
+        CHECK(centred.compute(c.getAxis(a, UNIT_UNITY), 0, 1, 0, 0, 1) == 0);
+        CHECK(inverted.compute(c.getAxis(a, UNIT_UNITY), 0, 1, 0, 0, 1) == 0);
+        c.setAxis(a, -1, UNIT_UNITY_CENTERED); CHECK(c.getAxis(a, UNIT_UNITY_CENTERED) == -1);
+        c.setAxis(a, 1, UNIT_UNITY_CENTERED);  CHECK(c.getAxis(a, UNIT_UNITY_CENTERED) == 1);
+        float last = -2;                       // still strictly rising, one step at a time
+        for(int raw = 0; raw < (a < 5 ? 1024 : 256); raw++) {
+            c.setAxis(a, raw, UNIT_RAW);
+            float v = c.getAxis(a, UNIT_UNITY_CENTERED);
+            CHECK(v > last);
+            last = v;
+        }
+    }
+    for(int a = 10; a < 19; a++) {             // battery and buttons: 0 stays 0
+        memset((void*)&c, 0, sizeof(c));
+        CHECK(c.getAxis(a, UNIT_UNITY) == 0);
+        c.setAxis(a, 1, UNIT_UNITY); CHECK(c.getAxis(a, UNIT_UNITY) == 1);
+    }
+}
+
 static void testWireFormat() {
     CHECK(sizeof(MPacket) == 18);
     CHECK(sizeof(MControlPacket) == 14);
@@ -1656,6 +1684,7 @@ int main(int argc, char** argv) {
 #if BBR_HAS_COMMERCIAL_BLE
     testSpheroBB8Roll();
 #endif
+    testAxisCentre();
     testMixes();
     testRefuseWithoutFailsafe();
     testFailsafeAndArming();
