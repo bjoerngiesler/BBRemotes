@@ -902,6 +902,12 @@ void UI::drawGUI(int part) {
         droidSignal_->draw();   // the two signal bars in different cycles: a bar change is ~5 display commands
     }
     if(part < 0 || part == 2) {
+        // Redrawing the bar paints over what sits on it, and those only redraw themselves when they change
+        if(bottomLabel_->needsRedraw()) {
+            protocolIcon_->setNeedsFullRedraw();
+            rightSignal_->setNeedsFullRedraw();
+            droidSignal_->setNeedsFullRedraw();
+        }
         bottomLabel_->draw();
         if(RemoteSubsys::inst.currentProtocol() != nullptr) protocolIcon_->setType(RemoteSubsys::inst.currentProtocol()->protocolType());
         protocolIcon_->draw();
