@@ -10,6 +10,7 @@
 #include "TelemetryPlayback.h"
 #include <atomic>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -35,8 +36,15 @@ struct LinkOptions {
     std::string satCommand;          // sent to the bridge first, e.g. "rss satbridge espnow 6" for a Monaco remote
     std::string udpInterface;        // UDP: interface IP ("127.0.0.1" = this computer only); empty = LAN
     bool ble = false;                // Monaco over Bluetooth LE (instead of UDP)
-    bb::rmt::ProtocolType commercial = bb::rmt::INVALID_PROTOCOL;   // DROIDDEPOT_BLE / SPHERO_BLE: a commercial droid
-                                                                    // over Bluetooth LE (instead of Monaco)
+    //! Not INVALID_PROTOCOL: this protocol, made by ProtocolFactory (instead of satDevice / ble / UDP). The commercial
+    //! droids (DROIDDEPOT_BLE, SPHERO_BLE) or a type a plugin registered. Link goes by what the protocol says it
+    //! does (Monaco or not, connections, where mixing happens), not by the type.
+    bb::rmt::ProtocolType protocol = bb::rmt::INVALID_PROTOCOL;
+    //! With `protocol`: on the link thread, after the protocol is made and before its init() (a plugin transport's
+    //! settings, DeckTransport::configure). false: the link fails with the error.
+    std::function<bool(bb::rmt::Protocol*, std::string& error)> configure;
+    std::string protocolName;        // with `protocol`: what the status line calls it (a plugin transport's name)
+    std::string unavailable;         // non-empty: don't start, fail with this (a setup whose plugin is missing)
     std::string bleIdFile;           // BLE: our node ID is kept here (droids pair with it); created if missing
     std::string stateFile;           // non-empty: pairing kept in this file, so the droid is still paired after a restart
     bb::rmt::PairingKey pairingKey;  // Monaco: the password's key droids are paired with (the setup's own or the default)
@@ -72,8 +80,8 @@ struct DroidInfo {
     std::string droidVersion;        // e.g. "BBRemotes 1.0.0, firmware 0.9dev"; empty if the droid didn't say
     bool actionsLoaded = false;      // the droid's actions (doors, arms, ...), read with the model
     std::vector<bb::rmt::RemoteActionGroup> actions;
-    std::string modelColors;         // recolours the model by material, as a colors.txt ("name = #rrggbb" lines):
-                                     // e.g. a Sphero R2-Q5 on the R2 model
+    std::string modelVariant;        // what the protocol says the droid is, e.g. "R2-Q5" (a Sphero droid on the R2
+                                     // model): its colours from colors-<variant>.txt in the model's folder (no spaces)
     bool channelsLoaded = false;
     std::vector<bb::rmt::RemoteTelemetryChannel> channels;
 };
@@ -88,7 +96,7 @@ struct LinkStatus {
     std::vector<DiscoveredNode> discovered;
     bool paired = false;
     std::string pairedName;
-    std::string suggestedName;       // for a new setup: the paired name, or e.g. "R2-D2 (D2-A1A4)" for a Sphero droid
+    std::string suggestedName;       // for a new setup: the paired name, or with the variant: "R2-D2 (D2-A1A4)"
     bool haveTelemetry = false;
     bb::rmt::Telemetry telemetry;
     unsigned long telemetryAgeMs = 0;
@@ -123,12 +131,12 @@ struct LinkStatus {
     unsigned spectrumVersion = 0;    // bumped with every measurement, failed ones too
     unsigned channelChanges = 0;     // bumped when a channel change (requestChannel()) is committed
 
-    // The droid's battery, for the main screen: Monaco droids from their base telemetry, Sphero droids from their
-    // own answers (asked every 30 s). Droid Depot droids don't tell.
+    // The droid's battery, for the main screen, from its base telemetry (Sphero droids: what they answer about
+    // their battery, as telemetry). Droids that don't tell: none.
     enum BatteryLevel { BATTERY_NONE, BATTERY_OK, BATTERY_LOW, BATTERY_CRITICAL, BATTERY_CHARGING };
     BatteryLevel batteryLevel = BATTERY_NONE;   // NONE: nothing known (no reading, or a droid that doesn't say)
     float batteryVolts = 0;          // 0: unknown
-    std::string batteryText;         // in words, e.g. Sphero BB-8's limits and charge count
+    std::string batteryText;         // in words, e.g. "low, 7.1 V, 0.4 A"
 };
 
 class Link {
@@ -213,27 +221,29 @@ private:
     void stepModelQuery();           // ask the paired droid for its model, again if it didn't answer
     void stepTelemetryStream();
     void stepHold();
-    void stepCommercial();           // a commercial droid: reconnect, report a weak Sphero battery
+    void stepConnection();           // a protocol with connections: reconnect
     void refreshChannelStatus();     // canMeasure, channel, ... from the protocol
-    void updateBattery();            // status_.battery* from telemetry or the Sphero droid
+    void updateBattery();            // status_.battery* from telemetry
     void refreshPairedStatus();
     //! The droid we talk to when there are several paired nodes: the one whose telemetry came last, else the
     //! one paired last. Returns false if nothing is paired.
     bool currentDroid(bb::rmt::NodeDescription& node);
-    //! The current droid, if it is a Monaco one (configuration, actions): else false, and the message says why
-    bool currentMonacoDroid(bb::rmt::NodeDescription& node, const char* notPaired, const char* commercial);
+    //! The current droid; else false, and the message says so
+    bool currentDroidOr(bb::rmt::NodeDescription& node, const char* notPaired);
 
     // ---- link thread: setting up the protocol, one function per transport ----
     bool setupProtocol();
     bb::rmt::MProtocol* setupSat();
     bb::rmt::MProtocol* setupBLE();
     bb::rmt::MProtocol* setupUDP();
-    bool setupCommercial();
-    bool connectCommercial();        // a commercial droid paired before: (re)connect, with status
-    void setCommercialMixes(const bb::rmt::NodeAddr& addr);
-    void addNewCommercialMixes(const bb::rmt::NodeAddr& addr);   // mixes for inputs added since a setup was stored
-    //! Sphero: the left D-pad buttons' inputs (stance, lights) and axes
-    static const std::vector<std::pair<const char*, bb::rmt::AxisID>>& spheroButtons();
+    bb::rmt::Protocol* setupFactory();   // options_.protocol, through ProtocolFactory
+    void adoptDroidMixing();         // mixes on the droid: one half's axes (Monaco: both, as primary and secondary), telemetry frames
+    void adoptTransmitterMixing();   // mixes on our side: both halves' axes on one transmitter, default mixes
+    bool connectDroid();             // a protocol with connections, droid paired before: (re)connect, with status
+    void setupAxes();
+    void setLocalMixes(const bb::rmt::NodeAddr& addr);
+    void addNewLocalMixes(const bb::rmt::NodeAddr& addr);   // mixes for inputs added since a setup was stored
+    void applyLocalMixes(const bb::rmt::NodeAddr& addr, bool onlyNew);
     void applyInput(const ControlInput& in);
 
     // ---- link thread: commands, one handler each ----
@@ -296,15 +306,15 @@ private:
     static const int MODEL_RETRIES = 3;
     int heldGroup_ = -1, heldIndex_ = -1;   // the hold action being sent
     unsigned long heldRenewMs_ = 0;
-    int spheroReported_ = -1;        // the Sphero battery state / sleep we last told the user about (-1: none)
     unsigned long channelStatusMs_ = 0;   // when refreshChannelStatus() last ran
-    unsigned long connectTryMs_ = 0;      // when connectCommercial() last ran
+    unsigned long connectTryMs_ = 0;      // when connectDroid() last ran
     std::string bridgeLine_;         // the bridge's own text, collected into lines for the log
 
-    // proto_: the protocol in use; protocol_: the same if it is a Monaco one (droid configuration, telemetry,
-    // model), nullptr for a commercial droid
+    // proto_: the protocol in use. Link goes by what it says it does (receiverSideMixing(), requiresConnection(),
+    // the configuration calls' results), not by its class; fromFactory_: it belongs to ProtocolFactory.
     bb::rmt::Protocol* proto_ = nullptr;
-    bb::rmt::MProtocol* protocol_ = nullptr;
     bb::rmt::Transmitter* tx_ = nullptr;
+    bool fromFactory_ = false;
+    bool droidMixes_ = false;        // proto_->receiverSideMixing(): mixes on the droid, else here
     HardwareSerial satLink_;
 };

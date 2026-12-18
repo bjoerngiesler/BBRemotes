@@ -27,6 +27,15 @@ public:
 
     virtual bool pairWith(const NodeDescription& node) override;
 
+    //! Droid Depot droids all advertise "DROID" and don't tell R- from BB-unit: an R2 (differential), in Droid
+    //! Depot colours (variant "Droid Depot"), without asking.
+    virtual bool retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) override {
+        droidType = DROID_TYPE_DIFFERENTIAL;
+        modelName = "R2";
+        return true;
+    }
+    virtual std::string modelVariant(const NodeAddr& addr) override { return "Droid Depot"; }
+
     bool transmitCommand( uint8_t *payload, uint8_t len);
 
     virtual uint8_t numInputs(const NodeAddr& addr) override;

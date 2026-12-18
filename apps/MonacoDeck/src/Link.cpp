@@ -1,5 +1,4 @@
 #include "Link.h"
-#include "MCS/BBRMTransmitter.h"
 #include <cerrno>
 #include <cstring>
 #include <algorithm>
@@ -216,23 +215,28 @@ DroidInfo& Link::editDroid() {
 // Link thread: setting up the protocol
 // ================================================================================================
 
+// One path for every protocol: made by the transport's function, then set up by what the protocol says it does
+// (mixes on the droid or here, connections or not, what it answers), never by which protocol it is -- so a
+// protocol from a plugin gets the same treatment as the built-in ones.
 bool Link::setupProtocol() {
-    if(options_.commercial != INVALID_PROTOCOL) return setupCommercial();
-    protocol_ = !options_.satDevice.empty() ? setupSat() : options_.ble ? setupBLE() : setupUDP();
-    if(protocol_ == nullptr) return false;
+    if(!options_.unavailable.empty()) { fail(options_.unavailable); return false; }   // before touching the pairing file
+    if(options_.protocol != INVALID_PROTOCOL) proto_ = setupFactory();
+    else proto_ = !options_.satDevice.empty() ? setupSat() : options_.ble ? setupBLE() : setupUDP();
+    if(proto_ == nullptr) return false;
+    droidMixes_ = proto_->receiverSideMixing();
+    proto_->setPairingKey(options_.pairingKey);   // protocols without keys ignore it
 
-    proto_ = protocol_;
-    protocol_->setPairingKey(options_.pairingKey);
-    tx_ = protocol_->createTransmitter();
-    for(AxisID i = 0; i < NUM_AXES; i++) tx_->setAxisName(i, defaultAxisName(i));
-    if(!options_.stateFile.empty()) {
-        // The pairing (and our copies of the droid's mixes) survive a restart; the protocol saves them on changes.
-        useFileStorage(*protocol_, options_.stateFile);
-        protocol_->restore();
-        refreshPairedStatus();
-    }
-    protocol_->setTelemetryFrameCallback([this](const NodeAddr&, const TelemetryFrame& f) { onTelemetryFrame(f); });
-    protocol_->setTelemetryReceivedCB([this](Protocol*, const NodeAddr& from, uint8_t, const Telemetry& t) {
+    // what connecting is doing, for the status line (Bluetooth connects can take long)
+    proto_->setConnectionProgressCallback([this](const std::string& what) {
+        std::lock_guard<std::mutex> l(mutex_);
+        status_.busyText = what;
+    });
+    tx_ = proto_->createTransmitter();
+    if(tx_ == nullptr) { fail("The protocol has no transmitter"); return false; }
+    setupAxes();
+    if(droidMixes_) adoptDroidMixing();
+    else adoptTransmitterMixing();
+    proto_->setTelemetryReceivedCB([this](Protocol*, const NodeAddr& from, uint8_t, const Telemetry& t) {
         std::lock_guard<std::mutex> l(mutex_);
         telemetryFrom_ = from;
         status_.telemetry = t;
@@ -241,7 +245,63 @@ bool Link::setupProtocol() {
         // no sender clock in base telemetry: rebuilt from the (steady) arrivals (heading wraps at 360 degrees)
         basePlayback_.pushRegular(telemetryMs_, {t.speed, t.imuPitch, t.imuRoll, t.imuHeading});
     });
+    refreshPairedStatus();
+    if(proto_->requiresConnection() && !proto_->pairedNodes().empty()) connectDroid();   // the droid paired last time, if it is on
     return true;
+}
+
+// The handheld's axes on the transmitter, named as the Monaco remotes': 0..18 the left half, 19..37 the right half
+// ("R" + name), as far as the transmitter takes them. One that starts without axes gets them added; a Monaco
+// transmitter takes the right half as its secondary remote; one with a fixed set keeps it (applyInput() sends what
+// it has).
+void Link::setupAxes() {
+    for(AxisID i = 0; i < NUM_AXES; i++) if(!tx_->setAxisName(i, defaultAxisName(i))) tx_->addAxis(defaultAxisName(i), 8);
+    for(AxisID i = 0; i < NUM_AXES; i++) tx_->addAxis(std::string("R") + defaultAxisName(i), 8);
+}
+
+// Mixes live on the droid
+void Link::adoptDroidMixing() {
+    if(!options_.stateFile.empty()) {
+        // The pairing (and our copies of the droid's mixes) survive a restart; the protocol saves them on changes.
+        useFileStorage(*proto_, options_.stateFile);
+        proto_->restore();
+    }
+    proto_->setTelemetryFrameCallback([this](const NodeAddr&, const TelemetryFrame& f) { onTelemetryFrame(f); });
+}
+
+// Mixes live here, on our side (local mixing, kept in the pairing file): the handheld's default mapping for a
+// new droid, the inputs added since for a stored one
+void Link::adoptTransmitterMixing() {
+    if(!options_.stateFile.empty()) {
+        useFileStorage(*proto_, options_.stateFile);
+        proto_->restore();
+        for(auto& n: proto_->pairedNodes()) {
+            if(proto_->mixManager(n.addr).numMixes() == 0) setLocalMixes(n.addr);
+            else addNewLocalMixes(n.addr);
+        }
+    }
+}
+
+// A protocol by type, from ProtocolFactory: the commercial droids, or one a plugin registered
+Protocol* Link::setupFactory() {
+    const ProtocolType type = options_.protocol;
+    if(!ProtocolFactory::isProtocolTypeRegistered(type)) { fail(std::string("No protocol of type '") + char(type) + "' (plugin missing?)"); return nullptr; }
+    Protocol* p = ProtocolFactory::getOrCreateProtocol(type);
+    const std::string name = !options_.protocolName.empty() ? options_.protocolName : protocolTypeName(type);
+    std::string error;
+    if(p != nullptr && options_.configure && !options_.configure(p, error)) {
+        ProtocolFactory::destroyProtocol(&p);
+        fail(error.empty() ? std::string("Could not set up the protocol of type '") + char(type) + "'" : error);
+        return nullptr;
+    }
+    if(p == nullptr || !p->init(options_.name)) {
+        if(p != nullptr) ProtocolFactory::destroyProtocol(&p);
+        fail("Could not start " + name);
+        return nullptr;
+    }
+    fromFactory_ = true;
+    setTransport(name);
+    return p;
 }
 
 // Monaco through a SatBridge on a serial port (a SatBridge board, or a Monaco remote switched to bridge mode)
@@ -320,44 +380,7 @@ MProtocol* Link::setupUDP() {
     return udp;
 }
 
-// A commercial droid over BLE (Droid Depot, Sphero). Its mixes live here, on our side: the transmitter has both
-// halves' axes, 0..18 the left half (as for Monaco), 19..37 the right half ("R" + name).
-bool Link::setupCommercial() {
-    const bool sphero = options_.commercial == SPHERO_BLE;
-    Protocol* p = sphero ? (Protocol*)new SpheroProtocol : (Protocol*)new DroidDepotProtocol;
-    if(!p->init(options_.name)) {
-        delete p;
-        fail("Bluetooth LE for commercial droids is not available here (so far on Linux only)");
-        return false;
-    }
-    proto_ = p;
-    // what connecting is doing, for the status line (Bluetooth connects can take long)
-    ((BLEProtocol*)p)->setProgressCallback([this](const std::string& what) {
-        std::lock_guard<std::mutex> l(mutex_);
-        status_.busyText = what;
-    });
-    tx_ = p->createTransmitter();
-    // The commercial transmitters start without axes: add the left half's too (renaming only would fail, and
-    // the right half would land on 0..18).
-    for(AxisID i = 0; i < NUM_AXES; i++) if(!tx_->setAxisName(i, defaultAxisName(i))) tx_->addAxis(defaultAxisName(i), 8);
-    for(AxisID i = 0; i < NUM_AXES; i++) tx_->addAxis(std::string("R") + defaultAxisName(i), 8);
-    if(!options_.stateFile.empty()) {
-        useFileStorage(*p, options_.stateFile);
-        p->restore();
-        for(auto& n: p->pairedNodes()) {
-            if(p->mixManager(n.addr).numMixes() == 0) setCommercialMixes(n.addr);
-            else addNewCommercialMixes(n.addr);
-        }
-        refreshPairedStatus();
-        if(!p->pairedNodes().empty()) connectCommercial();   // the droid paired last time, if it is on
-    }
-    // no model query: refreshPairedStatus() picks the model (Sphero by the droid's name, Droid Depot: R2)
-    setTransport(sphero ? "Sphero (Bluetooth LE)" : "Droid Depot (Bluetooth LE)");
-    refreshPairedStatus();
-    return true;
-}
-
-bool Link::connectCommercial() {
+bool Link::connectDroid() {
     beginBusy("Connecting...");
     bool ok = proto_->connect();
     connectTryMs_ = millis();
@@ -365,55 +388,50 @@ bool Link::connectCommercial() {
     return ok;
 }
 
-// The handheld's default mapping for a commercial droid: left stick drives (up/down speed, left/right turn), the
-// right stick turns the dome, A/B/X/Y (and the right stick's click) play sounds / animations; on Droid Depot
-// A/B/X play the three sounds and Y is the accessory; on Sphero droids the left D-pad switches stance and lights
-void Link::setCommercialMixes(const NodeAddr& addr) {
-    const AxisID R = NUM_AXES;   // first axis of the right half
-    MixManager& mm = proto_->mixManager(addr);
-    auto set = [&](const char* input, AxisID axis, Interpolator ip) {
-        InputID in = proto_->inputWithName(addr, input);
-        if(in != INPUT_INVALID) mm.setMix(in, AxisMix(axis, ip));
+// The handheld's default mapping where the mixes live here (protocols without receiver-side mixing), by input
+// name, whichever protocol has the input: the left stick drives (up/down speed, left/right turn: turn rate is left
+// positive, so inverted), the right stick turns the dome (or, a ball droid, looks around), A/B/X/Y and the right
+// stick's click the emotes (or an accessory), the left D-pad stance and lights. Inputs a droid doesn't have are
+// skipped; of alternatives (e.g. DomeAngle, DomeRate) the first it has. `later`: added to stored setups too, made
+// before the droid had the input.
+struct LocalMix { std::vector<const char*> inputs; AxisID axis; Interpolator ip; bool later; };
+static const std::vector<LocalMix>& localMixes() {
+    const AxisID R = Link::NUM_AXES;   // first axis of the right half
+    static const std::vector<LocalMix> M = {
+        {{INPUT_NAME_SPEED}, AXIS_JOY_V, INTERP_LIN_CENTERED, false},
+        {{INPUT_NAME_TURN_RATE}, AXIS_JOY_H, INTERP_LIN_CENTERED_INV, false},
+        // the dome positions (Sphero; on BB-8 and BB-9E: looking around), or its rate (Droid Depot)
+        {{INPUT_NAME_DOME_ANGLE, INPUT_NAME_DOME_RATE}, AxisID(R + AXIS_JOY_H), INTERP_LIN_CENTERED, true},
+        {{INPUT_NAME_EMOTE_0}, AxisID(R + AXIS_BTN1), INTERP_LIN_POSITIVE, false},
+        {{INPUT_NAME_EMOTE_1}, AxisID(R + AXIS_BTN2), INTERP_LIN_POSITIVE, false},
+        {{INPUT_NAME_EMOTE_2}, AxisID(R + AXIS_BTN3), INTERP_LIN_POSITIVE, false},
+        {{INPUT_NAME_EMOTE_3, "Accessory"}, AxisID(R + AXIS_BTN4), INTERP_LIN_POSITIVE, false},
+        {{INPUT_NAME_EMOTE_4}, AxisID(R + AXIS_BTN_JOY), INTERP_LIN_POSITIVE, false},
+        // the left D-pad. Down: stance (R2: two or three legs); right: light colour; left: logic displays;
+        // up: holoprojector, or the back light (BB-8)
+        {{"Stance"}, AXIS_BTN1, INTERP_LIN_POSITIVE, true},
+        {{"LightColor"}, AXIS_BTN2, INTERP_LIN_POSITIVE, true},
+        {{"LightLogic"}, AXIS_BTN3, INTERP_LIN_POSITIVE, true},
+        {{"LightHolo", "LightBack"}, AXIS_BTN4, INTERP_LIN_POSITIVE, true},
     };
-    set(INPUT_NAME_SPEED, AXIS_JOY_V, INTERP_LIN_CENTERED);
-    // Droid Depot turns the other way round from the stick, Sphero doesn't (tested, as on Monaco Remotes)
-    set(INPUT_NAME_TURN_RATE, AXIS_JOY_H, options_.commercial == DROIDDEPOT_BLE ? INTERP_LIN_CENTERED_INV : INTERP_LIN_CENTERED);
-    // Sphero's dome only takes positions: the right stick sets the angle (and it springs back to the front). On BB-8
-    // and BB-9E it looks around: standing, the droid turns up to 90 degrees, and back. Inputs a droid doesn't have
-    // (BB-8, BB-9E: emotes) are skipped.
-    if(options_.commercial == SPHERO_BLE) set(INPUT_NAME_DOME_ANGLE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
-    else set(INPUT_NAME_DOME_RATE, R + AXIS_JOY_H, INTERP_LIN_CENTERED);
-    const char* fourth = options_.commercial == DROIDDEPOT_BLE ? "Accessory" : INPUT_NAME_EMOTE_3;
-    const char* emotes[] = {INPUT_NAME_EMOTE_0, INPUT_NAME_EMOTE_1, INPUT_NAME_EMOTE_2, fourth, INPUT_NAME_EMOTE_4};
-    const AxisID buttons[] = {AxisID(R + AXIS_BTN1), AxisID(R + AXIS_BTN2), AxisID(R + AXIS_BTN3), AxisID(R + AXIS_BTN4), AxisID(R + AXIS_BTN_JOY)};
-    for(int i = 0; i < 5; i++) set(emotes[i], buttons[i], INTERP_LIN_POSITIVE);
-    // Sphero: the left D-pad. Down: R2 stance; right: light colour; left: R2 logic displays; up: R2 holoprojector /
-    // BB-8 back light
-    for(auto& b: spheroButtons()) set(b.first, b.second, INTERP_LIN_POSITIVE);
+    return M;
 }
 
-// A stored Sphero setup from before inputs were added: map those, leave the user's other mixes alone
-void Link::addNewCommercialMixes(const NodeAddr& addr) {
-    if(options_.commercial != SPHERO_BLE) return;
+void Link::setLocalMixes(const NodeAddr& addr) { applyLocalMixes(addr, false); }
+void Link::addNewLocalMixes(const NodeAddr& addr) { applyLocalMixes(addr, true); }
+
+// onlyNew: the `later` rules, for inputs without a mix (a stored setup: the user's other mixes stay)
+void Link::applyLocalMixes(const NodeAddr& addr, bool onlyNew) {
     MixManager& mm = proto_->mixManager(addr);
-    // the stance and light buttons
-    for(auto& b: spheroButtons()) {
-        InputID in = proto_->inputWithName(addr, b.first);
-        if(in != INPUT_INVALID && !mm.mixForInput(in).isValid()) mm.setMix(in, AxisMix(b.second, INTERP_LIN_POSITIVE));
+    for(const LocalMix& m: localMixes()) {
+        if(onlyNew && !m.later) continue;
+        for(const char* name: m.inputs) {
+            InputID in = proto_->inputWithName(addr, name);
+            if(in == INPUT_INVALID) continue;
+            if(!onlyNew || !mm.mixForInput(in).isValid()) mm.setMix(in, AxisMix(m.axis, m.ip));
+            break;
+        }
     }
-    // BB-8 / BB-9E looking around: the right stick, as R2's dome
-    SpheroProtocol* sp = static_cast<SpheroProtocol*>(proto_);
-    InputID look = proto_->inputWithName(addr, INPUT_NAME_DOME_ANGLE);
-    if(SpheroProtocol::isBall(sp->model(addr)) && look != INPUT_INVALID && !mm.mixForInput(look).isValid())
-        mm.setMix(look, AxisMix(AxisID(NUM_AXES + AXIS_JOY_H), INTERP_LIN_CENTERED));
-}
-
-const std::vector<std::pair<const char*, AxisID>>& Link::spheroButtons() {
-    static const std::vector<std::pair<const char*, AxisID>> B = {
-        {SpheroProtocol::INPUT_NAME_STANCE, AXIS_BTN1}, {SpheroProtocol::INPUT_NAME_LIGHT_COLOR, AXIS_BTN2},
-        {SpheroProtocol::INPUT_NAME_LIGHT_LOGIC, AXIS_BTN3}, {SpheroProtocol::INPUT_NAME_LIGHT_HOLO, AXIS_BTN4},
-        {SpheroProtocol::INPUT_NAME_LIGHT_BACK, AXIS_BTN4}};
-    return B;
 }
 
 // ================================================================================================
@@ -451,7 +469,7 @@ void Link::run() {
         stepModelQuery();
         stepTelemetryStream();
         stepHold();
-        stepCommercial();
+        stepConnection();
         updateBattery();
 
         proto_->step();
@@ -459,9 +477,9 @@ void Link::run() {
     }
 
     if(!options_.stateFile.empty()) proto_->saveNow(); // a change from the last second may still be pending
-    delete proto_;
+    if(fromFactory_) ProtocolFactory::destroyProtocol(&proto_);
+    else delete proto_;
     proto_ = nullptr;
-    protocol_ = nullptr;
     tx_ = nullptr;
     satLink_.end();
 }
@@ -470,7 +488,7 @@ void Link::runCommand(const Command& c) {
     switch(c.type) {
     case DISCOVER:    cmdDiscover(); break;
     case PAIR:        cmdPair(c); break;
-    case SET_KEY:     if(protocol_ != nullptr) protocol_->setPairingKey(c.key); break;
+    case SET_KEY:     proto_->setPairingKey(c.key); break;
     case UNPAIR_ALL:  cmdUnpairAll(); break;
     case RESET_ESTOP: cmdResetEstop(); break;
     case GET_MODEL:   cmdGetModel(); break;
@@ -513,27 +531,22 @@ void Link::applyInput(const ControlInput& in) {
     // A remote pair: the primary packet from one half, the secondary one from the other (axisValues())
     float v[2 * NUM_AXES];
     axisValues(in, v);
-    if(protocol_ == nullptr) {   // a commercial droid: both halves on one transmitter
-        for(int i = 0; i < 2 * NUM_AXES; i++) tx_->setAxisValue(AxisID(i), v[i], UNIT_UNITY);
-        return;
-    }
-    for(int i = 0; i < NUM_AXES; i++) tx_->setAxisValue(AxisID(i), v[i], UNIT_UNITY);
-    MTransmitter* mtx = (MTransmitter*)tx_;
-    mtx->setSendsSecondary(true);
-    for(int i = 0; i < NUM_AXES; i++) mtx->setSecondaryAxisValue(AxisID(i), v[NUM_AXES + i]);
+    // as many as the transmitter has (setupAxes()): one half, or both
+    const int n = std::min<int>(tx_->numAxes(), 2 * NUM_AXES);
+    for(int i = 0; i < n; i++) tx_->setAxisValue(AxisID(i), v[i], UNIT_UNITY);
 }
 
 // Link quality, for the status line (from the droid's telemetry and replies)
 void Link::stepLinkStats() {
-    if(protocol_ == nullptr || protocol_->pairedNodes().empty()) return;
+    if(proto_->pairedNodes().empty()) return;
     NodeAddr from;
     { std::lock_guard<std::mutex> l(mutex_); from = telemetryFrom_; }
-    if(from.isZero()) from = protocol_->pairedNodes()[0].addr;
-    LinkStats ls = protocol_->linkStats(from);
-    MProtocol::PairingError ve = protocol_->versionError(from);
+    if(from.isZero()) from = proto_->pairedNodes()[0].addr;
+    LinkStats ls = proto_->linkStats(from);
+    Protocol::PairingError ve = proto_->versionError(from);
     std::lock_guard<std::mutex> l(mutex_);
     status_.link = ls;
-    status_.versionError = MProtocol::pairingErrorText(ve);
+    status_.versionError = Protocol::pairingErrorText(ve);
 }
 
 // Once paired (also from storage): ask for the model and the telemetry channels, then keep the stream up
@@ -548,7 +561,7 @@ void Link::stepModelQuery() {
         askRetry = waiting && telemetryFrom_ == modelFrom_ && modelFailedMs_ != 0 && telemetryMs_ > modelFailedMs_ &&
                    modelRetries_ < MODEL_RETRIES;
     }
-    if(protocol_ == nullptr || protocol_->pairedNodes().empty() || !(!modelRequested_ || askOther || askRetry)) return;
+    if(proto_->pairedNodes().empty() || !(!modelRequested_ || askOther || askRetry)) return;
     if(!modelRequested_ || askOther) modelRetries_ = 0;
     else modelRetries_++;
     modelRequested_ = true;
@@ -575,10 +588,10 @@ void Link::stepTelemetryStream() {
         status_.frameAgeMs = frameMs_ ? now - frameMs_ : 0;
     }
     NodeDescription droid;
-    if(protocol_ == nullptr || !currentDroid(droid) || !channels) return;
+    if(!currentDroid(droid) || !channels) return;
     if(rate == sent && (rate == 0 || now - telemRenewMs_ < 2000)) return;
     uint8_t ch = 0, parts = 0;
-    bool ok = protocol_->requestTelemetryStream(droid, uint8_t(rate > 255 ? 255 : rate), &ch, &parts);
+    bool ok = proto_->requestTelemetryStream(droid, uint8_t(rate > 255 ? 255 : rate), &ch, &parts);
     std::lock_guard<std::mutex> l(mutex_);
     telemRenewMs_ = now;
     if(ok) telemRateSent_ = rate;
@@ -612,36 +625,22 @@ void Link::stepHold() {
     { std::lock_guard<std::mutex> l(mutex_); g = holdGroup_; i = holdIndex_; ms = holdMs_; }
     bool wanted = g >= 0 && millis() - ms < 150;
     NodeDescription node;
-    if(protocol_ == nullptr || !currentDroid(node)) { heldGroup_ = heldIndex_ = -1; return; }
+    if(!currentDroid(node)) { heldGroup_ = heldIndex_ = -1; return; }
     if(heldGroup_ >= 0 && (!wanted || g != heldGroup_ || i != heldIndex_)) {
-        protocol_->performAction(node, heldGroup_, heldIndex_, ACTION_OFF);
+        proto_->performAction(node, heldGroup_, heldIndex_, ACTION_OFF);
         heldGroup_ = heldIndex_ = -1;
     }
     if(wanted && (heldGroup_ < 0 || millis() - heldRenewMs_ >= 100)) {
-        bool ok = protocol_->performAction(node, g, i, ACTION_ON);
+        bool ok = proto_->performAction(node, g, i, ACTION_ON);
         heldGroup_ = g; heldIndex_ = i; heldRenewMs_ = millis();
         if(!ok) setMessage("The droid refused the action (another remote drives, no link, or E-stop)");
     }
 }
 
-// A commercial droid: reconnect when it dropped the connection (switched off, out of range), now and then; and a
-// Sphero droid with a weak battery (BB-8 goes to sleep right away then): say so, once per change
-void Link::stepCommercial() {
-    if(protocol_ != nullptr) return;
-    if(!proto_->pairedNodes().empty() && !proto_->isConnected() && millis() - connectTryMs_ > 5000) connectCommercial();
-
-    if(options_.commercial != SPHERO_BLE) return;
-    SpheroProtocol* sp = static_cast<SpheroProtocol*>(proto_);
-    int key = proto_->isConnected() ? int(sp->batteryState()) * 2 + (sp->droidAsleep() ? 1 : 0) : -1;
-    if(key == spheroReported_) return;
-    spheroReported_ = key;
-    if(key < 0) return;
-    // e.g. "critical, 7.70 V (its limits: low 7.00 V, critical 6.50 V), 57 charges, last 1.2 h ago" (BB-8)
-    std::string battery = sp->batteryDescription();
-    if(sp->droidAsleep())
-        setMessage("The droid went to sleep -- battery " + battery + ". Charge it.");
-    else if(sp->batteryState() == SpheroProtocol::BATTERY_LOW || sp->batteryState() == SpheroProtocol::BATTERY_CRITICAL)
-        setMessage("The droid reports its battery as " + battery + ": it may ignore commands. Charge it.");
+// A protocol with connections: reconnect when the droid dropped it (switched off, out of range), now and then
+void Link::stepConnection() {
+    if(!proto_->requiresConnection()) return;
+    if(!proto_->pairedNodes().empty() && !proto_->isConnected() && millis() - connectTryMs_ > 5000) connectDroid();
 }
 
 // What the radio can do with channels, and if it can't measure, why (for the Channels window)
@@ -650,18 +649,9 @@ void Link::refreshChannelStatus() {
     uint8_t channel = proto_->currentChannel();
     std::vector<uint8_t> available = canChange ? proto_->availableChannels() : std::vector<uint8_t>();
     std::string why;
-    if(!canMeasure) {
-        if(protocol_ == nullptr || options_.ble) why = "Bluetooth LE hops between channels by itself: there is no channel to pick.";
-        else if(!options_.satDevice.empty()) {
-            ProtocolType radio = static_cast<MSatProtocol*>(protocol_)->bridgeRadio();
-            if(radio == INVALID_PROTOCOL) why = "The bridge hasn't reported in yet.";
-            else if(radio == MONACO_BLE) why = "The bridge's radio is Bluetooth LE, which hops between channels by itself.";
-            else if(radio == MONACO_UDP) why = "The bridge's radio is Wi-Fi (UDP): its network sets the channel.";
-            else if(radio == MONACO_ESPNOW && !canChange) why = "The bridge's ESP-NOW channel follows its Wi-Fi network.";
-            else if(radio == MONACO_XBEE && !canChange) why = "The bridge's XBee isn't in API mode: it can't measure.";
-            else why = "The bridge's firmware can't measure yet. Update it (SatBridge or Monaco Remotes 1.1.1 or later).";
-        } else why = "Over Wi-Fi (UDP) the computer's network sets the channel, and the Deck can't measure it. "
-                     "A satellite transceiver can.";
+    if(!canMeasure) {   // the protocol says why, if it can
+        why = proto_->channelInfo();
+        if(why.empty()) why = "Not available";
     }
     std::lock_guard<std::mutex> l(mutex_);
     status_.canMeasure = canMeasure;
@@ -671,29 +661,16 @@ void Link::refreshChannelStatus() {
     status_.availableChannels = available;
 }
 
-// The battery for the main screen. Monaco: base telemetry, if it is current; a droid without a battery sensor
-// sends status N/A, or OK with no voltage (3.0 V on the wire: the encoding's zero) -- shown as nothing. Sphero:
-// what the droid answers to the library's battery queries.
+// The battery for the main screen, from the droid's base telemetry if it is current. A droid without a battery
+// sensor sends status N/A, or OK with no voltage -- shown as nothing.
 void Link::updateBattery() {
     LinkStatus::BatteryLevel level = LinkStatus::BATTERY_NONE;
     float volts = 0;
     std::string text;
-    if(protocol_ == nullptr && options_.commercial == SPHERO_BLE && proto_->isConnected()) {
-        SpheroProtocol* sp = static_cast<SpheroProtocol*>(proto_);
-        switch(sp->batteryState()) {
-        case SpheroProtocol::BATTERY_OK: level = LinkStatus::BATTERY_OK; break;
-        case SpheroProtocol::BATTERY_LOW: level = LinkStatus::BATTERY_LOW; break;
-        case SpheroProtocol::BATTERY_CRITICAL: level = LinkStatus::BATTERY_CRITICAL; break;
-        case SpheroProtocol::BATTERY_CHARGING: level = LinkStatus::BATTERY_CHARGING; break;
-        default: break;
-        }
-        volts = sp->batteryVoltage();
-        if(level != LinkStatus::BATTERY_NONE || volts > 0) text = sp->batteryDescription();
-    }
     std::lock_guard<std::mutex> l(mutex_);
-    if(protocol_ != nullptr && status_.haveTelemetry && millis() - telemetryMs_ < 3000) {
+    if(status_.haveTelemetry && millis() - telemetryMs_ < 3000) {
         const Telemetry& t = status_.telemetry;
-        volts = t.batteryVoltage > 3.05f ? t.batteryVoltage : 0;
+        volts = t.batteryVoltage > 0 ? t.batteryVoltage : 0;
         level = t.batteryStatus == Telemetry::STATUS_ERROR ? LinkStatus::BATTERY_CRITICAL :
                 t.batteryStatus == Telemetry::STATUS_DEGRADED ? LinkStatus::BATTERY_LOW :
                 t.batteryStatus == Telemetry::STATUS_OK && volts > 0 ? LinkStatus::BATTERY_OK : LinkStatus::BATTERY_NONE;
@@ -721,8 +698,7 @@ bool Link::currentDroid(NodeDescription& node) {
     return true;
 }
 
-bool Link::currentMonacoDroid(NodeDescription& node, const char* notPaired, const char* commercial) {
-    if(protocol_ == nullptr) { setMessage(commercial); return false; }
+bool Link::currentDroidOr(NodeDescription& node, const char* notPaired) {
     if(!currentDroid(node)) { setMessage(notPaired); return false; }
     return true;
 }
@@ -734,31 +710,9 @@ void Link::refreshPairedStatus() {
     status_.pairedName = nodes.empty() ? "" : std::string(nodes[0].name);
     status_.suggestedName = status_.pairedName;
     if(nodes.size() > 1) status_.pairedName += " +" + std::to_string(nodes.size() - 1);
-    // Sphero: R2 class (R2-D2, R2-Q5) or ball (BB-8, BB-9E), by the name of the droid the transmitter drives (the
-    // first paired one). The models that come with the app: R2 and BB8.
-    // Droid Depot: the droids all advertise the same name and don't tell R- from BB-unit: R2, in Droid Depot colours
-    // (to tell it apart from a Sphero R2-D2; a builder recolours it with R2-colors.txt in the model folder)
-    if(protocol_ == nullptr && options_.commercial == DROIDDEPOT_BLE) {
-        DroidInfo& d = editDroid();
-        d.modelKnown = true;
-        d.droidType = DROID_TYPE_DIFFERENTIAL;
-        d.modelName = "R2";
-        d.modelColors = "blue = #b8322a\nsilver = #8d9299\ngrey = #3b3f45\n";
-    }
-    if(protocol_ == nullptr && options_.commercial == SPHERO_BLE && !nodes.empty()) {
-        const SpheroProtocol::Model m = SpheroProtocol::modelForName(std::string(nodes[0].name));
-        const bool ball = SpheroProtocol::isBall(m);
-        DroidInfo& d = editDroid();
-        d.modelKnown = true;
-        d.droidType = ball ? DROID_TYPE_BALANCING_2AXIS : DROID_TYPE_DIFFERENTIAL;
-        d.modelName = ball ? "BB8" : "R2";
-        // R2-D2 and BB-8 are what the models show; R2-Q5 is black and gold, BB-9E black and silver
-        // (materials: R2 white, blue, silver, grey, black; BB8 white, orange, grey, black)
-        d.modelColors = m == SpheroProtocol::MODEL_R2Q5 ? "white = #1d1e21\nblue = #b8913a\nsilver = #2b2c30\ngrey = #b8913a\n"
-                      : m == SpheroProtocol::MODEL_BB9E ? "white = #1d1e21\norange = #b4b8bf\ngrey = #6b6f75\n"
-                      : "";
-        status_.suggestedName = std::string(SpheroProtocol::modelDisplayName(m)) + " (" + std::string(nodes[0].name) + ")";
-    }
+    // A protocol that knows what the droid is (e.g. a Sphero "R2-Q5" from its name): "R2-Q5 (Q5-A1B2)"
+    std::string variant = nodes.empty() ? "" : proto_->modelVariant(nodes[0].addr);
+    if(!variant.empty() && variant != status_.suggestedName) status_.suggestedName = variant + " (" + status_.suggestedName + ")";
 }
 
 // ================================================================================================
@@ -768,7 +722,7 @@ void Link::refreshPairedStatus() {
 void Link::cmdDiscover() {
     beginBusy("Searching for droids...");
     { std::lock_guard<std::mutex> l(mutex_); status_.discovered.clear(); }
-    proto_->discoverNodes(protocol_ ? 3 : 5);   // BLE scans need longer
+    proto_->discoverNodes();   // as long as this protocol's search takes
     std::vector<DiscoveredNode> found;
     for(unsigned i = 0; i < proto_->numDiscoveredNodes(); i++) {
         const NodeDescription& d = proto_->discoveredNode(i);
@@ -782,52 +736,64 @@ void Link::cmdDiscover() {
 
 void Link::cmdPair(const Command& c) {
     beginBusy("Pairing with " + c.node.name + "...");
-    if(protocol_ != nullptr && c.key.valid) protocol_->setNextPairingKey(c.key);
+    if(c.key.valid) proto_->setNextPairingKey(c.key);
     bool ok = proto_->pairWith(c.node.descr);
     if(ok) modelRequested_ = false;   // ask the new droid for its model and channels
-    if(ok && protocol_ == nullptr) setCommercialMixes(c.node.descr.addr);   // the handheld's mapping
-    MProtocol::PairingError pe = protocol_ != nullptr ? protocol_->lastPairingError() : MProtocol::PAIRING_ERROR_NONE;
+    if(ok && !droidMixes_) setLocalMixes(c.node.descr.addr);   // the handheld's mapping
+    Protocol::PairingError pe = proto_->lastPairingError();
     std::string msg = ok ? "Paired with " + c.node.name : "Pairing with " + c.node.name + " failed";
     // e.g. "Droid firmware too old" -- a droid with another Monaco protocol version
-    if(!ok && pe != MProtocol::PAIRING_ERROR_NONE) msg += std::string(": ") + MProtocol::pairingErrorText(pe);
+    if(!ok && pe != Protocol::PAIRING_ERROR_NONE) msg += std::string(": ") + Protocol::pairingErrorText(pe);
     std::lock_guard<std::mutex> l(mutex_);
     endBusyLocked(msg);
-    status_.passwordFor = !ok && (pe == MProtocol::PAIRING_ERROR_WRONG_PASSWORD || pe == MProtocol::PAIRING_ERROR_NO_KEY) ? c.node.name : "";
+    status_.passwordFor = !ok && (pe == Protocol::PAIRING_ERROR_WRONG_PASSWORD || pe == Protocol::PAIRING_ERROR_NO_KEY) ? c.node.name : "";
     status_.pairedKey = ok && c.key.valid ? c.key.toHex() : "";
 }
 
 void Link::cmdResetEstop() {
     NodeDescription droid;
-    bool ok = protocol_ != nullptr && currentDroid(droid) && protocol_->resetRemoteEstop(droid);
+    // the droid grants it only if it allows remote reset (Receiver::setRemoteEstopReset())
+    bool ok = currentDroid(droid) && proto_->requestEstopReset(droid);
     setMessage(ok ? "E-stop reset -- center the sticks to drive" : "E-stop reset refused (the droid must allow remote reset)");
 }
 
-// The droid's model, version, actions and telemetry channels (Monaco droids; commercial ones get theirs from
-// refreshPairedStatus())
+// The droid's model, version, actions and telemetry channels, if the protocol can ask for them. One that can't
+// (the commercial droids) answers none of the questions: the droid info stays as refreshPairedStatus() set it.
 void Link::cmdGetModel() {
     NodeDescription droid;
-    if(protocol_ == nullptr || !currentDroid(droid)) return;
+    if(!currentDroid(droid)) return;
     modelFrom_ = droid.addr;
     beginBusy("Reading the droid's model and telemetry...");
     uint8_t type = 0;
     std::string model;
-    bool okModel = protocol_->retrieveModel(droid, type, model);
+    bool okModel = proto_->retrieveModel(droid, type, model);
     NodeVersion version;
-    bool okVersion = protocol_->retrieveVersion(droid, version);
-    loadActions(droid);
+    bool okVersion = proto_->retrieveVersion(droid, version);
+    std::vector<RemoteActionGroup> groups;
+    bool okActions = proto_->retrieveActions(droid, groups);
     std::vector<RemoteTelemetryChannel> channels;
-    bool okChannels = protocol_->retrieveTelemetryChannels(droid, channels);
+    bool okChannels = proto_->retrieveTelemetryChannels(droid, channels);
+    if(!okModel && !okVersion && !okActions && !okChannels && !droidMixes_) {
+        modelRetries_ = MODEL_RETRIES;   // no use asking again
+        endBusy("");
+        return;
+    }
     modelFailedMs_ = okModel ? 0 : millis();
     std::lock_guard<std::mutex> l(mutex_);
+    {
+        DroidInfo& d = editDroid();
+        d.actionsLoaded = okActions;
+        d.actions = okActions ? groups : std::vector<RemoteActionGroup>();
+    }
     endBusyLocked(okModel ? "Droid model: " + (model.empty() ? std::string("none") : model) + ", " +
                             std::to_string(channels.size()) + " telemetry channels"
                           : "The droid doesn't tell its model (older firmware?)");
     DroidInfo& d = editDroid();
     d.modelKnown = okModel;
-    d.droidType = okModel ? type : protocol_->discoveredDroidType(droid.addr);
+    d.droidType = okModel ? type : proto_->discoveredDroidType(droid.addr);
     d.modelName = okModel ? model : "";
     d.droidVersion = okVersion ? version.toString() : "";
-    d.modelColors.clear();
+    d.modelVariant = proto_->modelVariant(droid.addr);
     d.channelsLoaded = okChannels;
     d.channels = channels;
     status_.channelValues.assign(channels.size(), 0.0f);
@@ -840,11 +806,10 @@ void Link::cmdGetModel() {
 
 void Link::cmdActions(const Command& c) {
     NodeDescription node;
-    const char* none = "Not paired with a droid that has actions";
-    if(!currentMonacoDroid(node, none, none)) return;
+    if(!currentDroidOr(node, "Not paired with a droid")) return;
     if(c.type == GET_ACTIONS) { loadActions(node); return; }
     bool state = false;
-    bool ok = protocol_->performAction(node, c.a, c.b, ActionValue(int(c.value)), &state);
+    bool ok = proto_->performAction(node, c.a, c.b, ActionValue(int(c.value)), &state);
     if(!ok) { setMessage("The droid refused the action (another remote drives, no link, or E-stop)"); return; }
     std::lock_guard<std::mutex> l(mutex_);
     if(c.a < droid_.actions.size() && c.b < droid_.actions[c.a].actions.size()) editDroid().actions[c.a].actions[c.b].state = state;
@@ -853,40 +818,41 @@ void Link::cmdActions(const Command& c) {
 // The droid's mappings and parameters: read, change, save
 void Link::cmdConfig(const Command& c) {
     NodeDescription node;
-    if(!currentMonacoDroid(node, "Not paired with a droid", "Droid Depot and Sphero droids have fixed mappings and no parameters")) return;
+    if(!currentDroidOr(node, "Not paired with a droid")) return;
+    if(!droidMixes_ && (c.type == GET_INPUTS || c.type == SET_MIX)) { setMessage("This droid's mappings are fixed (kept on the Deck)"); return; }
     static const char* busyTexts[] = {"Reading mappings...", "Sending mapping...", "Reading parameters...", "Setting parameter...", "Setting parameter...", "Saving on the droid..."};
     static_assert(SAVE_PARAMS - GET_INPUTS + 1 == sizeof busyTexts / sizeof busyTexts[0], "busyTexts: one per command");
     beginBusy(busyTexts[c.type - GET_INPUTS]);
     std::string msg;
     if(c.type == GET_INPUTS) {
-        bool ok = protocol_->retrieveInputs(node);
+        bool ok = proto_->retrieveInputs(node);
         if(ok) loadInputs(node);
         msg = ok ? "Mappings read" : "Could not read the mappings";
     } else if(c.type == SET_MIX) {
         // MProtocol::sendMixes() sends every mix without waiting for replies: read back to confirm.
-        protocol_->mixManager(node.addr).setMix(c.a, c.mix);
-        protocol_->sendMixes(node);
-        for(int i = 0; i < 20; i++) { protocol_->step(); delay(5); }
-        bool ok = protocol_->retrieveInputs(node);
-        bool confirmed = ok && protocol_->mixManager(node.addr).hasMixForInput(c.a);
+        proto_->mixManager(node.addr).setMix(c.a, c.mix);
+        proto_->sendMixes(node);
+        for(int i = 0; i < 20; i++) { proto_->step(); delay(5); }
+        bool ok = proto_->retrieveInputs(node);
+        bool confirmed = ok && proto_->mixManager(node.addr).hasMixForInput(c.a);
         if(confirmed) {
-            const AxisMix& m = protocol_->mixManager(node.addr).mixForInput(c.a);
+            const AxisMix& m = proto_->mixManager(node.addr).mixForInput(c.a);
             confirmed = m.axis1 == c.mix.axis1 && m.axis2 == c.mix.axis2 && m.mixType == c.mix.mixType &&
                         m.interp1 == c.mix.interp1 && m.interp2 == c.mix.interp2;
         }
         if(ok) loadInputs(node);
         msg = confirmed ? "Mapping applied" : "The droid did not confirm the mapping";
     } else if(c.type == GET_PARAMS) {
-        bool ok = protocol_->retrieveParameters(node);
+        bool ok = proto_->retrieveParameters(node);
         if(ok) copyParams(node);
-        msg = ok ? "Parameters read" : "Could not read the parameters";
+        msg = ok ? "Parameters read" : "Could not read the parameters (the droid may have none)";
     } else if(c.type == SET_PARAM || c.type == SET_STRING_PARAM) {
-        bool ok = c.type == SET_PARAM ? protocol_->setRemoteParameter(node, c.a, c.b, c.value)
-                                      : protocol_->setRemoteStringParameter(node, c.a, c.b, c.text);
+        bool ok = c.type == SET_PARAM ? proto_->setRemoteParameter(node, c.a, c.b, c.value)
+                                      : proto_->setRemoteStringParameter(node, c.a, c.b, c.text);
         copyParams(node); // the cache holds the droid's actual value either way
         msg = ok ? "Parameter set" : "The droid rejected the value (out of range or read-only?)";
     } else if(c.type == SAVE_PARAMS) {
-        msg = protocol_->saveRemoteParameters(node) ? "Saved on the droid" : "Saving on the droid failed";
+        msg = proto_->saveRemoteParameters(node) ? "Saved on the droid" : "Saving on the droid failed";
     }
     endBusy(msg);
 }
@@ -931,10 +897,10 @@ void Link::cmdUnpairAll() {
 // Our copy of the droid's inputs and their mixes
 void Link::loadInputs(const NodeDescription& node) {
     std::vector<DroidInput> list;
-    MixManager& mm = protocol_->mixManager(node.addr);
-    for(unsigned i = 0; i < protocol_->numInputs(node.addr); i++) {
+    MixManager& mm = proto_->mixManager(node.addr);
+    for(unsigned i = 0; i < proto_->numInputs(node.addr); i++) {
         DroidInput di;
-        di.name = protocol_->inputName(node.addr, i);
+        di.name = proto_->inputName(node.addr, i);
         di.hasMix = mm.hasMixForInput(i);
         if(di.hasMix) di.mix = mm.mixForInput(i);
         list.push_back(di);
@@ -947,7 +913,7 @@ void Link::loadInputs(const NodeDescription& node) {
 }
 
 void Link::copyParams(const NodeDescription& node) {
-    std::vector<RemoteParameterGroup> groups = protocol_->remoteParameters(node.addr);
+    std::vector<RemoteParameterGroup> groups = proto_->remoteParameters(node.addr);
     std::lock_guard<std::mutex> l(mutex_);
     DroidInfo& d = editDroid();
     d.params = groups;
@@ -958,7 +924,7 @@ void Link::copyParams(const NodeDescription& node) {
 // The actions as the droid tells them
 void Link::loadActions(const NodeDescription& node) {
     std::vector<RemoteActionGroup> groups;
-    bool ok = protocol_ != nullptr && protocol_->retrieveActions(node, groups);
+    bool ok = proto_->retrieveActions(node, groups);
     std::lock_guard<std::mutex> l(mutex_);
     DroidInfo& d = editDroid();
     d.actionsLoaded = ok;

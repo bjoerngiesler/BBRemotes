@@ -140,7 +140,7 @@ static const char* noChannelReason(Protocol* p) {
     switch(p->protocolType()) {
     case MONACO_ESPNOW: return "Channel follows\nthe Wi-Fi\nnetwork";
     case MONACO_UDP: return "No channels\non Wi-Fi (UDP)";
-    case MONACO_XBEE: return "XBee not in\nAPI mode";
+    case MONACO_XBEE: return "XBee doesn't\nanswer";
     default: return "No channel\nchange on\nthis link";
     }
 }
@@ -902,6 +902,12 @@ void UI::drawGUI(int part) {
         droidSignal_->draw();   // the two signal bars in different cycles: a bar change is ~5 display commands
     }
     if(part < 0 || part == 2) {
+        // Redrawing the bar paints over what sits on it, and those only redraw themselves when they change
+        if(bottomLabel_->needsRedraw()) {
+            protocolIcon_->setNeedsFullRedraw();
+            rightSignal_->setNeedsFullRedraw();
+            droidSignal_->setNeedsFullRedraw();
+        }
         bottomLabel_->draw();
         if(RemoteSubsys::inst.currentProtocol() != nullptr) protocolIcon_->setType(RemoteSubsys::inst.currentProtocol()->protocolType());
         protocolIcon_->draw();

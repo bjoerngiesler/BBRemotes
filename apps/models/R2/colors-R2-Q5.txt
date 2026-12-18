@@ -1,0 +1,5 @@
+# Sphero R2-Q5 on the R2 model: black and gold (Deck: the droid tells its variant)
+white = #1d1e21
+blue = #b8913a
+silver = #2b2c30
+grey = #b8913a

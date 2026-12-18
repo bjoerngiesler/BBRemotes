@@ -1,4 +1,5 @@
 #include "ChannelsUI.h"
+#include "Skin.h"
 #include "imgui_internal.h"   // BringWindowToDisplayFront: stay in front of the full-screen settings window
 
 #include <cmath>
@@ -9,12 +10,8 @@ using namespace bb::rmt;
 
 namespace {
 
-const ImVec4 MUTED(0.58f, 0.63f, 0.71f, 1);
-const ImU32 ACCENT_U = IM_COL32(255, 138, 61, 255);
-const ImU32 BLUE_U = IM_COL32(111, 182, 255, 255);
-const ImU32 TRACK_U = IM_COL32(40, 48, 60, 255);
-const ImU32 TEXT_U = IM_COL32(230, 235, 242, 255);
-const ImU32 MUTED_U = IM_COL32(148, 160, 181, 255);
+// The window colours of the skin in use (Skin.h)
+ImVec4 dimmed() { return ui::vec(ui::WIN_DIM); }
 
 struct State {
     bool open = false;
@@ -70,19 +67,19 @@ uint8_t bars(const LinkStatus& st, uint8_t sel, float u) {
         }
         ImGui::PopID();
         // track, bar, and a frame around the selected one
-        dl->AddRectFilled(ImVec2(cx - barW / 2, top), ImVec2(cx + barW / 2, bottom), TRACK_U, 3 * u);
+        dl->AddRectFilled(ImVec2(cx - barW / 2, top), ImVec2(cx + barW / 2, bottom), ui::WIN_RAISED, 3 * u);
         if(b.measured) {
             float l = level(st.spectrum, b.value), y = bottom - std::max(2 * u, l * (bottom - top));
-            dl->AddRectFilled(ImVec2(cx - barW / 2, y), ImVec2(cx + barW / 2, bottom), current ? ACCENT_U : BLUE_U, 3 * u);
+            dl->AddRectFilled(ImVec2(cx - barW / 2, y), ImVec2(cx + barW / 2, bottom), current ? ui::WIN_HL : ui::BLUE, 3 * u);
             std::string v = valueText(st.spectrum, b.value);
             v = v.substr(0, v.find(' '));   // the number only; the unit is in the note below
             ImVec2 ts = ImGui::GetFont()->CalcTextSizeA(small, FLT_MAX, 0, v.c_str());
-            dl->AddText(ImGui::GetFont(), small, ImVec2(cx - ts.x / 2, y - ts.y - 1 * u), MUTED_U, v.c_str());
+            dl->AddText(ImGui::GetFont(), small, ImVec2(cx - ts.x / 2, y - ts.y - 1 * u), ui::WIN_DIM, v.c_str());
         }
-        if(selected) dl->AddRect(ImVec2(x + 1 * u, o.y), ImVec2(x + slot - 1 * u, o.y + h), TEXT_U, 4 * u, 0, 1.5f * u);
+        if(selected) dl->AddRect(ImVec2(x + 1 * u, o.y), ImVec2(x + slot - 1 * u, o.y + h), ui::WIN_FG, 4 * u, 0, 1.5f * u);
         std::string label = std::to_string(b.ch);
         ImVec2 ls = ImGui::CalcTextSize(label.c_str());
-        dl->AddText(ImVec2(cx - ls.x / 2, bottom + (labelH - ls.y) / 2), current ? ACCENT_U : TEXT_U, label.c_str());
+        dl->AddText(ImVec2(cx - ls.x / 2, bottom + (labelH - ls.y) / 2), current ? ui::WIN_HL : ui::WIN_FG, label.c_str());
     }
     ImGui::SetCursorScreenPos(ImVec2(o.x, o.y + h));
     ImGui::Dummy(ImVec2(avail.x, 0));
@@ -90,10 +87,10 @@ uint8_t bars(const LinkStatus& st, uint8_t sel, float u) {
 }
 
 void content(Link& link, const LinkStatus& st, float u) {
-    if(!st.ready) { ImGui::TextColored(MUTED, "Not connected."); return; }
-    ImGui::TextColored(MUTED, "%s%s", st.transport.c_str(), st.channel ? (", channel " + std::to_string(st.channel)).c_str() : "");
+    if(!st.ready) { ImGui::TextColored(dimmed(), "Not connected."); return; }
+    ImGui::TextColored(dimmed(), "%s%s", st.transport.c_str(), st.channel ? (", channel " + std::to_string(st.channel)).c_str() : "");
     if(!st.canMeasure) {
-        ImGui::PushStyleColor(ImGuiCol_Text, MUTED);
+        ImGui::PushStyleColor(ImGuiCol_Text, dimmed());
         ImGui::TextWrapped("%s", st.noMeasureReason.c_str());
         ImGui::PopStyleColor();
         return;
@@ -123,10 +120,10 @@ void content(Link& link, const LinkStatus& st, float u) {
     if(st.measuring) {
         ImGui::SameLine();
         ImGui::AlignTextToFramePadding();
-        ImGui::TextColored(MUTED, "%s", st.busyText.c_str());
+        ImGui::TextColored(dimmed(), "%s", st.busyText.c_str());
     }
 
-    ImGui::PushStyleColor(ImGuiCol_Text, MUTED);
+    ImGui::PushStyleColor(ImGuiCol_Text, dimmed());
     if(!st.haveSpectrum) ImGui::TextWrapped("Measure pauses the link for about a second.");
     else if(st.spectrum.unit == SpectrumMeasurement::UNIT_DBM)
         ImGui::TextWrapped("Energy on each channel in dBm: about -100 is quiet, -40 very busy. Measuring pauses the link for about a second.");

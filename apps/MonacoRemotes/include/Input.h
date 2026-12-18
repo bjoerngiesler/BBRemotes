@@ -1,6 +1,7 @@
 #if !defined(INPUT_H)
 #define INPUT_H
 
+#include "StickCentre.h"
 #include "IncTranslation.h"
 #include <LibBB.h>
 #include <LibBBRemotes.h>
@@ -196,6 +197,8 @@ protected:
   unsigned long longPressThresh_;
   Button incrementalPos_, incrementalRot_; 
   unsigned int deadbandPercent_;
+  StickCentre hCentre_, vCentre_;
+  unsigned long lastCentreUS_ = 0;
   
   IncTranslation incTrans_;
   float incPosRange_ = 0.5f;            // m; parameter input.incPosRange

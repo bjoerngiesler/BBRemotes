@@ -1,0 +1,4 @@
+# Sphero BB-9E on the BB8 model: black and silver
+white = #1d1e21
+orange = #b4b8bf
+grey = #6b6f75

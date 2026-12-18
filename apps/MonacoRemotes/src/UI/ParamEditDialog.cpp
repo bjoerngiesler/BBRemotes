@@ -5,6 +5,8 @@
 using bb::rmt::Parameter;
 
 static const float ENC_STEP = 10.0;
+// Floats: fine steps, whatever the parameter's step -- the encoder for tuning, Left/Right for coarser moves
+static const double FLOAT_ENC_STEP = 0.001, FLOAT_BUTTON_STEP = 0.01;
 
 ParamEditDialog::ParamEditDialog() {
     titleLabel_ = make_shared<Label>();
@@ -93,26 +95,29 @@ void ParamEditDialog::updateLabels() {
 
 void ParamEditDialog::takeInputFocus() {
     Input::inst.clearCallbacks();
-    Input::inst.setLeftShortPressCallback([this]() { if(editing_) change(-1); else move(-1); });
-    Input::inst.setRightShortPressCallback([this]() { if(editing_) change(1); else move(1); });
+    Input::inst.setLeftShortPressCallback([this]() { if(editing_) change(-1, buttonStep()); else move(-1); });
+    Input::inst.setRightShortPressCallback([this]() { if(editing_) change(1, buttonStep()); else move(1); });
     // long press Left: ten steps while editing, otherwise back as in the menus
-    Input::inst.setLeftLongPressCallback([this]() { if(editing_) change(-10); else UI::ui.hideDialog(); });
-    Input::inst.setRightLongPressCallback([this]() { if(editing_) change(10); });
+    Input::inst.setLeftLongPressCallback([this]() { if(editing_) change(-10, buttonStep()); else UI::ui.hideDialog(); });
+    Input::inst.setRightLongPressCallback([this]() { if(editing_) change(10, buttonStep()); });
     Input::inst.setConfirmShortPressCallback([this]() { confirm(); });
     Input::inst.setEncTurnCallback([this](float enc) { encInput(enc); });
 }
+
+double ParamEditDialog::buttonStep() const { return type_ == Parameter::TYPE_FLOAT ? FLOAT_BUTTON_STEP : step_; }
 
 void ParamEditDialog::move(int dir) {
     focused_ = (focused_ + dir + NUM_ROWS) % NUM_ROWS;
     updateLabels();
 }
 
-void ParamEditDialog::change(int steps) {
+void ParamEditDialog::change(int steps, double step) {
     if(type_ == Parameter::TYPE_BOOL) {
         value_ = (value_ != 0) ? 0 : 1;
     } else {
-        value_ += steps * step_;
+        value_ += steps * step;
         if(type_ == Parameter::TYPE_INT) value_ = lround(value_);
+        else value_ = round(value_ / FLOAT_ENC_STEP) * FLOAT_ENC_STEP;   // no 0.30000000004 from adding steps
         if(hasMin_ && value_ < min_) value_ = min_;
         if(hasMax_ && value_ > max_) value_ = max_;
     }
@@ -125,7 +130,7 @@ void ParamEditDialog::encInput(float enc) {
     int steps = 0;
     while(currentEnc_ > ENC_STEP) { steps++; currentEnc_ -= ENC_STEP; }
     while(currentEnc_ < -ENC_STEP) { steps--; currentEnc_ += ENC_STEP; }
-    if(steps != 0) change(steps);
+    if(steps != 0) change(steps, type_ == Parameter::TYPE_FLOAT ? FLOAT_ENC_STEP : step_);
 }
 
 void ParamEditDialog::confirm() {

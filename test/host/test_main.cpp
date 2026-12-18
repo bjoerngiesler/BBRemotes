@@ -5,6 +5,7 @@
 //   make -C test/host check
 //   ./test/host/build/bbr_tests --print-golden     prints the current packet bytes (to update the golden values)
 #include <LibBBRemotes.h>
+#include "XBeeSim.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -147,6 +148,34 @@ static void checkGolden(const char* what, const MPacket& p, const char* expected
     if(printGolden) { ::printf("golden %-10s %s\n", what, got.c_str()); return; }
     checks++;
     if(got != expected) { failures++; ::printf("FAIL golden %s:\n  got      %s\n  expected %s\n", what, got.c_str(), expected); }
+}
+
+// A centred stick has to arrive as exactly 0: 10 and 8 bit have no step for it, and a droid crept on the rest.
+static void testAxisCentre() {
+    MControlPacket c;
+    AxisMix centred(AXIS_JOY_H, INTERP_LIN_CENTERED), inverted(AXIS_JOY_H, INTERP_LIN_CENTERED_INV);
+    for(int a = 0; a < 10; a++) {
+        memset((void*)&c, 0, sizeof(c));
+        c.setAxis(a, 0, UNIT_UNITY_CENTERED);
+        CHECK(c.getAxis(a, UNIT_UNITY_CENTERED) == 0);
+        CHECK(c.getAxis(a, UNIT_UNITY) == 0.5f);
+        CHECK(centred.compute(c.getAxis(a, UNIT_UNITY), 0, 1, 0, 0, 1) == 0);
+        CHECK(inverted.compute(c.getAxis(a, UNIT_UNITY), 0, 1, 0, 0, 1) == 0);
+        c.setAxis(a, -1, UNIT_UNITY_CENTERED); CHECK(c.getAxis(a, UNIT_UNITY_CENTERED) == -1);
+        c.setAxis(a, 1, UNIT_UNITY_CENTERED);  CHECK(c.getAxis(a, UNIT_UNITY_CENTERED) == 1);
+        float last = -2;                       // still strictly rising, one step at a time
+        for(int raw = 0; raw < (a < 5 ? 1024 : 256); raw++) {
+            c.setAxis(a, raw, UNIT_RAW);
+            float v = c.getAxis(a, UNIT_UNITY_CENTERED);
+            CHECK(v > last);
+            last = v;
+        }
+    }
+    for(int a = 10; a < 19; a++) {             // battery and buttons: 0 stays 0
+        memset((void*)&c, 0, sizeof(c));
+        CHECK(c.getAxis(a, UNIT_UNITY) == 0);
+        c.setAxis(a, 1, UNIT_UNITY); CHECK(c.getAxis(a, UNIT_UNITY) == 1);
+    }
 }
 
 static void testWireFormat() {
@@ -1647,6 +1676,49 @@ static void testProtocolRegistration() {
     PF::setMemoryWriteFunction([](uint8_t, const void*, size_t) { return false; });
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// The XBee's start, against a simulated one, with a droid that keeps sending
+static void testXBeeStart() {
+    MPacket packet;
+    memset(&packet, 0, sizeof(packet));
+    packet.type = MPacket::PACKET_TYPE_STATE;
+    packet.crc = packet.calculateCRC();
+    const std::vector<uint8_t> radio((uint8_t*)&packet, (uint8_t*)&packet + sizeof(packet));
+
+    struct { uint8_t bd, ap; const char* what; } cases[] = {{8, 0, "230400, transparent (set up by BBRemotes up to 1.1)"}, {3, 0, "new XBee"}};
+    for(auto& c: cases) {
+        ::printf("XBee: %s\n", c.what);
+        XBeeSim xbee(c.bd, c.ap, radio);
+        {
+            MXBProtocol p;
+            CHECK(p.init("A node name of over 20 characters", DEFAULT_RCHAN, DEFAULT_RPAN, &xbee.host));
+            CHECK(xbee.plusses == 1);
+            CHECK(xbee.saves == 1);
+        }
+        // from now on it starts in API mode, also after a power-up, without text mode and without saving again
+        xbee.powerUp();
+        MXBProtocol p;
+        unsigned long start = millis();
+        CHECK(p.init("Node", DEFAULT_RCHAN, DEFAULT_RPAN, &xbee.host));
+        CHECK(millis() - start < 1000);
+        CHECK(xbee.plusses == 1);
+        CHECK(xbee.saves == 1);
+        CHECK(p.hwAddress().addrHi() == 0x13a200 && p.hwAddress().addrLo() == 0x423e4b84);
+        start = millis();
+        while(millis() - start < 200) { p.step(); delay(5); }
+        CHECK(p.transmitRawBroadcast(packet));
+        CHECK(p.setChannel(uint8_t(0x0f)));
+        CHECK(p.currentChannel() == 0x0f);
+        CHECK(xbee.packetsSent > 0);
+        xbee.powerDown();
+        CHECK(xbee.saved().at("AP")[0] == 2 && xbee.saved().at("BD")[0] == 8 && xbee.saved().at("CH")[0] == DEFAULT_RCHAN);
+        CHECK(xbee.saved().at("NI").size() == 20);
+        CHECK(xbee.active().at("CH")[0] == 0x0f);
+        CHECK(xbee.active().at("MY") == (std::vector<uint8_t>{0xff, 0xfe}));
+        CHECK(xbee.active().at("NI") == (std::vector<uint8_t>{'N', 'o', 'd', 'e'}));
+    }
+}
+
 int main(int argc, char** argv) {
     printGolden = argc > 1 && std::string(argv[1]) == "--print-golden";
     testWireFormat();
@@ -1656,6 +1728,7 @@ int main(int argc, char** argv) {
 #if BBR_HAS_COMMERCIAL_BLE
     testSpheroBB8Roll();
 #endif
+    testAxisCentre();
     testMixes();
     testRefuseWithoutFailsafe();
     testFailsafeAndArming();
@@ -1671,6 +1744,7 @@ int main(int argc, char** argv) {
     testPairing();
     testPairingKeys();
     testChannels();
+    testXBeeStart();
     testParameters();
     testParameterStorage();
     std::string dir = argv[0];

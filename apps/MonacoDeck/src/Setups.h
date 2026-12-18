@@ -4,15 +4,19 @@
 // pairing in <id>.bin; the description also holds the model the builder chose for this droid; the id never changes, so renaming a setup only rewrites its .txt.
 #pragma once
 
+#include <map>
 #include <string>
 #include <vector>
 
 struct DroidSetup {
-    enum Transport { NETWORK, SATELLITE, BLUETOOTH, DROIDDEPOT, SPHERO };
+    enum Transport { NETWORK, SATELLITE, BLUETOOTH, DROIDDEPOT, SPHERO, PLUGIN };
     std::string id;            // file name in the setups folder, fixed
     std::string name;          // shown; unique among the setups
     int transport = NETWORK;   // NETWORK: Monaco over UDP; SATELLITE: Monaco through a satellite transceiver on USB;
-                               // BLUETOOTH: Monaco over BLE; DROIDDEPOT, SPHERO: those droids over BLE
+                               // BLUETOOTH: Monaco over BLE; DROIDDEPOT, SPHERO: those droids over BLE; PLUGIN: a
+                               // plugin's transport (doc/plugins.md)
+    std::string plugin;        // PLUGIN: the transport's id, "<plugin>/<transport>"
+    std::map<std::string, std::string> pluginSettings;   // PLUGIN: its settings (DeckSettingField keys), as entered
     std::string satDevice;     // SATELLITE: the USB serial port
     std::string satRadio;      // SATELLITE: empty = a SatBridge board (radio as flashed); else a Monaco remote as the
     int satChannel = 0;        // bridge, switched to this radio ("espnow", "xbee", "ble", "udp") and channel (0: default)
@@ -28,6 +32,7 @@ struct DroidSetup {
     // URL (MJPEG stream or JPEG snapshot); a USB frame grabber may come as another source.
     bool camera = false;
     std::string cameraUrl;
+    std::string skin;          // the skin's folder (Skin.h); empty: your default skin
     bool modelInherited = false;   // loaded from a setup file without a model line (made before models per droid):
                                    // main gives it the app's model choice once
 };
@@ -39,8 +44,11 @@ namespace Setups {
 
     //! "Wi-Fi", "Bluetooth", "Satellite, Monaco remote with XBee", ...
     std::string transportName(const DroidSetup& s);
-    //! A short badge for lists: "Wi-Fi", "BLE", "Sat XBee", "Droid Depot", "Sphero"
+    //! A short badge for lists: "Wi-Fi", "BLE", "Sat XBee", "Droid Depot", "Sphero", a plugin transport's badge
     std::string transportBadge(const DroidSetup& s);
+    //! A PLUGIN setup whose transport no loaded plugin offers (removed, or refused after an update). It stays, with
+    //! its pairing, and works again once the plugin is back.
+    bool pluginMissing(const DroidSetup& s);
 
     //! All setups in dir, sorted by name
     std::vector<DroidSetup> load(const std::string& dir);

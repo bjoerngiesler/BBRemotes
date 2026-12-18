@@ -1,0 +1,4 @@
+# Droid Depot droids on the R2 model, in Droid Depot colours (to tell them from a Sphero R2-D2)
+blue = #b8322a
+silver = #8d9299
+grey = #3b3f45

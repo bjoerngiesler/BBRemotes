@@ -47,6 +47,14 @@ enum Unit {
     UNIT_RAW              = 4  // dependent on wire interface
 };
 
+//! Axis value on the wire (0..maxval) to [0..1]. maxval is odd, so there is no step for the exact centre: a centred
+//! stick is sent as the step just below it. That step counts as the centre, otherwise a stick at rest gives -0.001
+//! (10 bit) or -0.004 (8 bit) instead of 0, and a droid creeps. Axes with few bits (buttons, battery) have no centre.
+inline float rawToNormed(uint32_t raw, uint32_t maxval) {
+    if(maxval >= 255 && raw == maxval/2) return 0.5f;
+    return float(double(raw)/double(maxval)); // double here because of potentially big numbers.
+}
+
 //! normed goes from 0 to 1, and gets transformed into [0..360], [-180..180], [-1..1] depending on Unit value.
 inline float normedToUnit(float normed, Unit unit) {
     normed = constrain(normed, 0.0f, 1.0f);

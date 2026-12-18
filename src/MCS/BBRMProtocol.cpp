@@ -1156,7 +1156,8 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 	telem.imuHeading = float(s.heading)*360.0f/1024.0f;
 
 	telem.batteryCurrent = float(s.battCurrent)*0.1;
-	telem.batteryVoltage = 3+float(s.battVoltage)*0.1;
+	// 0 on the wire: no voltage measured (it would be 3.0 V; nothing runs on that)
+	telem.batteryVoltage = s.battVoltage == 0 ? 0 : 3+float(s.battVoltage)*0.1;
 
 	telemetryReceived(addr, seqnum, telem);
 
@@ -1164,6 +1165,7 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 }
 
 bool MProtocol::discoverNodes(float timeout) {
+    if(timeout <= 0) timeout = 5;   // 0: this protocol's usual search
 	discoveredNodes_.clear();
 	MPacket packet;
 	packet.source = source_;
@@ -1639,26 +1641,10 @@ bool MProtocol::isPairedAsTransmitter(const NodeAddr& addr) {
 	return false;
 }
 
-bool MProtocol::resetRemoteEstop(const NodeDescription& node) {
+bool MProtocol::requestEstopReset(const NodeDescription& node) {
 	MConfigPacket req = {}, rep = {};
 	req.type = MConfigPacket::CONFIG_RESET_ESTOP;
 	return configRequest(node.addr, req, [](const MConfigPacket&) { return true; }, rep);
-}
-
-const char* MProtocol::pairingErrorText(PairingError e) {
-	switch(e) {
-	case PAIRING_ERROR_NONE: return "";
-	case PAIRING_ERROR_TIMEOUT: return "No answer";
-	case PAIRING_ERROR_REFUSED: return "Pairing refused";
-	case PAIRING_ERROR_PEER_TOO_OLD: return "Droid firmware too old -- update it to BBRemotes 1.0 or later";
-	case PAIRING_ERROR_PEER_TOO_NEW: return "Droid firmware too new -- update this remote";
-	case PAIRING_ERROR_WRONG_PASSWORD: return "The droid uses another password";
-	case PAIRING_ERROR_NO_KEY: return "No password set on this remote";
-	case PAIRING_ERROR_PEER_NO_KEY: return "The droid has no password set";
-	case PAIRING_ERROR_NOT_AUTHENTIC: return "The droid's answer doesn't prove the password -- not the real droid?";
-	case PAIRING_ERROR_TOO_MANY: return "The droid can't take another remote (encryption limit)";
-	}
-	return "";
 }
 
 bool MProtocol::isPairedAsConfigurator(const NodeAddr& addr) {

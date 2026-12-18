@@ -2,3 +2,6 @@ build/
 MonacoDeck
 *.app/
 src/models/
+libbbremotes.dylib
+libbbremotes.so
+bbremotes.dll

@@ -84,7 +84,7 @@ float Transmitter::axisValue(AxisID axis, Unit unit) {
 #endif
 
     uint32_t maxval = (1<<bitDepthForAxis(axis))-1;
-    float normed = float(double(raw)/double(maxval)); // double here because of potentially big numbers.
+    float normed = rawToNormed(raw, maxval);
     //Serial.printf("raw: %d maxval: %d normed: %f axis: %d bitdepth: %d\n", raw, maxval, normed, axis, bitDepthForAxis(axis));
     switch(unit) {
     case UNIT_DEGREES:

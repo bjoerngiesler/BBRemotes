@@ -20,18 +20,16 @@ public:
 
     /**
      * Remote pair mode, for a transmitter that is a whole Monaco pair (e.g. a handheld: left half = primary,
-     * right half = secondary): every transmit() then also sends a secondary packet (primary = false) with the
-     * values set here, as the right remote of a pair would. Receivers map its axes as SECONDARY_ADD + n.
+     * right half = secondary). It starts with the 19 axes of one remote. addAxis() takes the other half's, in
+     * order, each named "R" + the name of its counterpart (rename those first, then add): axis NUM_PRIMARY + n
+     * is axis n of the secondary remote, with that axis's bit depth. Once all 19 are there, every transmit()
+     * also sends a secondary packet (primary = false), as the right remote of a pair would; receivers map its
+     * axes as SECONDARY_ADD + n. Other axes can't be added.
      */
-    void setSendsSecondary(bool on) { sendsSecondary_ = on; }
-    bool sendsSecondary() const { return sendsSecondary_; }
-    //! Axis value of the secondary packet, 0..1 (UNIT_UNITY). Default 0.5.
-    void setSecondaryAxisValue(AxisID axis, float value) { if(axis < NUM_SECONDARY) secondary_[axis] = value; }
+    virtual AxisID addAxis(const std::string& name, uint8_t bitDepth) override;
+    bool sendsSecondary() const { return axes_.size() == 2 * NUM_PRIMARY; }
 
-protected:
-    static const uint8_t NUM_SECONDARY = 19;
-    bool sendsSecondary_ = false;
-    float secondary_[NUM_SECONDARY];
+    static const uint8_t NUM_PRIMARY = 19;
 };
 }; // rmt
 }; // bb

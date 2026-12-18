@@ -171,7 +171,7 @@ Input::Input(): joyHFilter_(100, 0.01), joyVFilter_(100, 0.01) {
   imu_.setRotationAroundZ(bb::IMU::ROTATE_180);
   pot1 = 0.5;
   pot2 = 0.5;
-  deadbandPercent_ = 5;
+  deadbandPercent_ = 6;    // the stick rests up to +-5 % off its middle (measured 2026-12-18)
 }
 
 bool Input::begin(const Pins& pins) {
@@ -191,6 +191,8 @@ bool Input::begin(const Pins& pins) {
   bb::printf("Calibration values: %f, %f\n", hval, vval);
 #define INITIAL_INSET 200
   hCalib.min = vCalib.min = INITIAL_INSET;
+  hCentre_.begin(hval);
+  vCentre_.begin(vval);
   hCalib.center = uint16_t(hval);
   vCalib.center = uint16_t(vval);
   hCalib.max = vCalib.max = 4096-INITIAL_INSET;
@@ -313,6 +315,14 @@ void Input::update() {
   float joyFilteredH = joyRawH;
   float joyFilteredV = joyRawV;
   unsigned int deadbandAbs = rint(4096*(deadbandPercent_/100.0f)/2.0f);
+
+  unsigned long nowUS = micros();
+  float dt = (nowUS - lastCentreUS_) / 1e6f;
+  lastCentreUS_ = nowUS;
+  hCentre_.update(joyRawH, deadbandAbs, dt);
+  vCentre_.update(joyRawV, deadbandAbs, dt);
+  hCalib.center = uint16_t(rint(hCentre_.centre()));
+  vCalib.center = uint16_t(rint(vCentre_.centre()));
 
   joyAtZero_ = true;
 

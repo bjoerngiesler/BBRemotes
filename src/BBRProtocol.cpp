@@ -686,3 +686,24 @@ LinkStats Protocol::linkStats(const NodeAddr& addr) const {
     if(s.ageMS > s.maxGapMS) s.maxGapMS = s.ageMS;
     return s;
 }
+
+const PairingKey& Protocol::pairingKey() const {
+    static const PairingKey none;
+    return none;
+}
+
+const char* Protocol::pairingErrorText(PairingError e) {
+	switch(e) {
+	case PAIRING_ERROR_NONE: return "";
+	case PAIRING_ERROR_TIMEOUT: return "No answer";
+	case PAIRING_ERROR_REFUSED: return "Pairing refused";
+	case PAIRING_ERROR_PEER_TOO_OLD: return "Droid firmware too old -- update it to BBRemotes 1.0 or later";
+	case PAIRING_ERROR_PEER_TOO_NEW: return "Droid firmware too new -- update this remote";
+	case PAIRING_ERROR_WRONG_PASSWORD: return "The droid uses another password";
+	case PAIRING_ERROR_NO_KEY: return "No password set on this remote";
+	case PAIRING_ERROR_PEER_NO_KEY: return "The droid has no password set";
+	case PAIRING_ERROR_NOT_AUTHENTIC: return "The droid's answer doesn't prove the password -- not the real droid?";
+	case PAIRING_ERROR_TOO_MANY: return "The droid can't take another remote (encryption limit)";
+	}
+	return "";
+}

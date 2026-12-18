@@ -48,6 +48,7 @@ void BLEProtocol::deinit() {
 }
 
 bool BLEProtocol::discoverNodes(float timeout) {
+    if(timeout <= 0) timeout = 5;   // 0: this protocol's usual search
     discoveredNodes_.clear();
     if(!initialized_) {
         Serial.printf("BLE protocol not initialized -- cannot discover\n");
@@ -70,7 +71,7 @@ bool BLEProtocol::discoverNodes(float timeout) {
     return true;
 }
 
-void BLEProtocol::setProgressCallback(std::function<void(const std::string&)> cb) {
+void BLEProtocol::setConnectionProgressCallback(std::function<void(const std::string&)> cb) {
     progressCB_ = cb;
     if(central_ != nullptr) central_->progress = cb;
 }

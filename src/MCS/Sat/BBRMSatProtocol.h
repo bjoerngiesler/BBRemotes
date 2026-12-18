@@ -43,7 +43,7 @@ public:
     //! The bridge's radio, as it said with its address (INVALID_PROTOCOL until then)
     ProtocolType bridgeRadio() const { return bridgeRadio_; }
     //! Bridge on XBee: searches and pairs as MXBProtocol does (unencrypted and with our key), through the bridge
-    virtual bool discoverNodes(float timeout = 5) override;
+    virtual bool discoverNodes(float timeout = 0) override;
     virtual bool pairWith(const NodeDescription& descr) override;
     virtual void overrideRadioKey(bool active, const PairingKey& key = PairingKey()) override;
 
@@ -58,8 +58,9 @@ public:
     virtual std::vector<uint8_t> availableChannels() override;
     virtual bool setChannel(uint8_t channel) override;
     //! Through the bridge ("~spectrum"), if it said with its address that it can (bridges from 1.1.1 on, on ESP-NOW
-    //! or XBee in API mode). Blocks for one to a few seconds; packets arriving meanwhile are handled.
+    //! or XBee). Blocks for one to a few seconds; packets arriving meanwhile are handled.
     virtual bool supportsSpectrumMeasurement() override { return bridgeSpectrum_; }
+    virtual std::string channelInfo() override;
     virtual bool measureSpectrum(SpectrumMeasurement& result) override;
 
     /**

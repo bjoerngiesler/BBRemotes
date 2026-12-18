@@ -156,6 +156,7 @@ void MESPProtocol::setForwardKey(const NodeAddr& addr, const PairingKey& key) {
 
 
 bool MESPProtocol::discoverNodes(float timeout) {
+    if(timeout <= 0) timeout = 5;   // 0: this protocol's usual search
     if(!broadcastAdded_) addBroadcastAddress();
     bool res = MProtocol::discoverNodes(timeout);
     removeBroadcastAddress();
