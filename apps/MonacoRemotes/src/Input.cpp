@@ -379,8 +379,8 @@ void Input::update() {
     pot2 = (float)(4095-pot2Raw) / 4096.0f;
   }
 
+  imu_.update();   // also looks for it again after a dropout
   if(imu_.available()) {
-    imu_.update();
 
     imu_.getGravCorrectedAccel(aX, aY, aZ);
     float absAccel = sqrt(sq(aX)+sq(aY)+sq(aZ));
@@ -746,12 +746,7 @@ Result Input::updateTransmitter(bb::rmt::Transmitter* trans) {
 
   // E-stop: both top buttons + Confirm. On the right remote too -- the left one forwards its packets unchanged,
   // E-stop bit included. The droid latches it until it is reset there (or from the Deck, if the droid allows).
-  // TEMPORARY (2026-12-13): E-stop disabled -- the droid latched it as soon as driving started. Put back:
-  // trans->setEstop(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]);
-  if(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]) {
-    static unsigned long lastMsg = 0;
-    if(millis() - lastMsg > 1000) { lastMsg = millis(); bb::printf("E-stop combo seen (E-stop disabled)\n"); }
-  }
+  trans->setEstop(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]);
   // Called once per main loop cycle: the droid treats a remote whose loop hangs (radio still sending) as lost.
   trans->heartbeat();
 

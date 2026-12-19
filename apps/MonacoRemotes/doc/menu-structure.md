@@ -24,7 +24,7 @@ on the selected (inverted) entry.
     * <Setup 1..n> [transport badge]      current one in green; select = switch to it
     * New droid... [plus]
         * <Transport> [transport badge]   XBee, ESP-NOW, UDP, Droid Depot, Sphero
-            * <Droid 1..n> [droid]        pair; then a name dialog (default: the droid's name, -2, -3 ... if taken)
+            * <Droid 1..n> [its droid type]  pair; then a name dialog (default: the droid's name, -2, -3 ... if taken)
     * Copy... [two sheets]                name dialog; the copy becomes the current setup
     * Delete... [bin]
         * <Setup 1..n> [transport badge]  all setups, current one in green; deleting it switches to "default"
