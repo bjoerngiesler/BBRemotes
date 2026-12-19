@@ -353,6 +353,7 @@ void SpheroProtocol::sendBatteryTelemetry() {
     telemetryMs_ = millis();
     if(pairedNodes().empty()) return;
     Telemetry t;
+    t.activeTransmitter = true;   // a Sphero droid takes one connection, and it's ours: nobody to take over from
     t.batteryVoltage = batteryVoltage_;
     switch(batteryState_) {
     case BATTERY_LOW: t.batteryStatus = Telemetry::STATUS_DEGRADED; break;

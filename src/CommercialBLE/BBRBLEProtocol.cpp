@@ -67,6 +67,9 @@ bool BLEProtocol::discoverNodes(float timeout) {
         descr.isTransmitter = false;
         descr.protoSpecific = d.randomAddress ? 1 : 0;   // the NimBLE address type (BLE_ADDR_RANDOM = 1), as stored before
         discoveredNodes_.push_back(descr);
+        uint8_t type = DROID_TYPE_UNKNOWN;
+        std::string modelName;
+        if(retrieveModel(descr, type, modelName)) discoveredTypes_[descr.addr] = type;   // known from the name, without connecting
     }
     return true;
 }
