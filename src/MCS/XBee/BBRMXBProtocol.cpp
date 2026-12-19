@@ -262,6 +262,8 @@ bool MXBProtocol::unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rss
 #endif
 	} else if(frame.data()[0] == APIFrame::MODEMSTATUS) { // e.g. after the XBee's start
 		return false;
+	} else if(frame.isATResponse()) { // too late for apiCommand()
+		return false;
 	} else {
 		printf("Unknown frame type 0x%x (%d):", frame.data()[0], frame.length());
 		for(int i = 0; i < frame.length() && i < 40; i++) printf(" %02x", frame.data()[i]);
@@ -484,11 +486,22 @@ std::vector<uint8_t> MXBProtocol::availableChannels() {
 
 bool MXBProtocol::setChannel(uint8_t channel) {
 	if(!ready_) return false;
-	bool valid = false;
-	for(uint8_t c: availableChannels()) if(c == channel) valid = true;
-	if(!valid) return false;
+	// Not only availableChannels(): the factory scan mask leaves out 26, our default, and the search has to get back
+	// there. The XBee refuses channels it can't use.
+	if(channel < 0x0B || channel > 0x1A) return false;
+	// The XBee finishes what it is sending first (broadcasts, retries), so its answer can take a while. Asking again
+	// is harmless, and needed: an unanswered command may have switched the channel or not.
 	std::vector<uint8_t> resp;
-	if(!apiCommand("CH", &channel, 1, resp)) return false;
+	bool ok = false;
+	for(int i=0; i<CHANNEL_TRIES && !ok; i++) ok = apiCommand("CH", &channel, 1, resp, CHANNEL_TIMEOUT_MS, i < CHANNEL_TRIES-1);
+	if(!ok) return false;
+	// Packets that came in meanwhile are from the old channel: handle them before chan_ changes, as discovery notes
+	// currentChannel() as the node's channel.
+	while(!pendingRX_.empty()) {
+		PendingPacket pp = pendingRX_.front();
+		pendingRX_.pop_front();
+		MProtocol::incomingPacket(pp.addr, pp.packet);
+	}
 	chan_ = channel;
 	return true;
 }

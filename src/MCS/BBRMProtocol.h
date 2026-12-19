@@ -203,6 +203,13 @@ protected:
     bool handleActionRequest(const NodeAddr& addr, MConfigPacket& packet);
     struct HeartbeatState { uint8_t value = 0; unsigned long changedMS = 0; bool valid = false; };
     std::map<NodeAddr, HeartbeatState> heartbeats_, secondaryHeartbeats_; // primary and secondary packets apart
+    bool controlPaused_ = false;
+    struct ControlPause {
+        ControlPause(MProtocol* p);
+        ~ControlPause() { p_->controlPaused_ = before_; }
+        MProtocol* p_;
+        bool before_;
+    };
     //! Takeover (see Protocol::activeTransmitter()): since when an inactive transmitter holds a button, in its
     //! primary and its secondary packets. True once it has been held for the takeover hold time.
     std::map<NodeAddr, unsigned long> holdStartPrimary_, holdStartSecondary_;
@@ -229,6 +236,7 @@ protected:
     bool pairWithOnCurrentChannel(const NodeDescription& descr);
     void discoverOnCurrentChannel(MPacket& discoveryPacket, float timeout);
     void sendComealiveNow();
+    void stepComealive();
     MPacket makeComealivePacket();
     //! Answers a parameter request (server side). Returns false for an ERROR reply.
     bool handleParameterRequest(const NodeAddr& addr, MConfigPacket& packet);
@@ -269,6 +277,12 @@ protected:
 	MPacket::PacketSource source_ = MPacket::PACKET_SOURCE_LEFT_REMOTE;
     bool primary_ = true;
     bool sentComealive_;
+    //! A droid that has lost its pairing (firmware upload) depends on its partner hearing the COMEALIVE, and a
+    //! broadcast can get lost, or the partner is switched on later. So it is repeated until somebody has paired,
+    //! with pauses that double up to COMEALIVE_MAX_MS. Not after an unpairing: that one was wanted.
+    static constexpr unsigned long COMEALIVE_MAX_MS = 30000;
+    bool repeatComealive_ = true;
+    unsigned long comealiveMS_ = 0, comealivePauseMS_ = 2000;
 };
 
 }; // rmt

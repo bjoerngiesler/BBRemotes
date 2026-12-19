@@ -161,7 +161,17 @@ Receiver* MProtocol::createReceiver() {
     return receiver_;
 }
 
+// No control packets (ours or forwarded) while searching or pairing on a radio with channels: if their receiver is
+// switched off or on another channel, the radio's retries hold up everything else, and searches find next to nothing.
+MProtocol::ControlPause::ControlPause(MProtocol* p): p_(p), before_(p->controlPaused_) {
+	p_->controlPaused_ = true;
+	// What is already queued goes out first, which can take 2 s: the radio answers this only afterwards
+	if(!before_) for(int i=0; i<3; i++) if(p_->setChannel(p_->currentChannel())) break;
+}
+
 bool MProtocol::sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpS) {
+	// See ControlPause. An E-stop still goes out.
+	if(controlPaused_ && packet.type == MPacket::PACKET_TYPE_CONTROL && !packet.payload.control.estop) return true;
 	stampPacket(packet);
 	if(!transmitRaw(addr, packet)) return false;
 	if(bumpS) bumpSeqnum();
@@ -1190,6 +1200,7 @@ bool MProtocol::discoverNodes(float timeout) {
 	// Search every channel: nodes may be on another one (after a channel change we missed, or new ones).
 	// Each discovered node remembers its channel (protoSpecific); pairWith() adopts it onto ours.
 	// Our own channel first and longest: that's where paired nodes and most others are.
+	ControlPause pause(this);
 	uint8_t home = currentChannel();
 	float evenShare = timeout / channels.size();
 	float homeDwell = timeout * 0.4f;
@@ -1203,8 +1214,10 @@ bool MProtocol::discoverNodes(float timeout) {
 		if(ch == home || !setChannel(ch)) continue;
 		discoverOnCurrentChannel(packet, perChannel);
 	}
-	setChannel(home);
-	return true;
+	// Back home, whatever it takes: on another channel we'd be cut off from all paired nodes.
+	for(int i=0; i<3; i++) if(setChannel(home)) return true;
+	printf("Could not switch back to channel %d\n", home);
+	return false;
 }
 
 void MProtocol::discoverOnCurrentChannel(MPacket& packet, float timeout) {
@@ -1257,7 +1270,9 @@ bool MProtocol::pairWith(const NodeDescription& descr) {
 	struct ClearNext { PairingKey& k; ~ClearNext() { k = PairingKey(); } } clearNext{nextKey_};
 	uint8_t home = currentChannel();
 	uint8_t nodeChannel = descr.protoSpecific;
-	if(!supportsChannelChange() || nodeChannel == 0 || nodeChannel == home) return pairWithOnCurrentChannel(descr);
+	if(!supportsChannelChange()) return pairWithOnCurrentChannel(descr);
+	ControlPause pause(this);
+	if(nodeChannel == 0 || nodeChannel == home) return pairWithOnCurrentChannel(descr);
 
 	// Discovered on another channel. With nothing else paired here (a new setup), we join it there: the node may
 	// be paired with others on its channel (a remote that drives it), and moving it would cut them off.
@@ -1577,9 +1592,7 @@ bool MProtocol::retrieveMixes(const NodeDescription& descr) {
 bool MProtocol::step() {
 	if(failsafeMissing()) return false;
 	if(channelState_ != CHANNEL_IDLE) stepChannelChange();
-	if(sentComealive_ == false && !isForwarding()) { // a bridge isn't a node of its own
-		sendComealive();
-	}
+	if(!isForwarding()) stepComealive(); // a bridge isn't a node of its own
 	if(!telemStreams_.empty() && !isForwarding()) stepTelemetryStreams();
 
     return Protocol::step();
@@ -1684,6 +1697,23 @@ void MProtocol::sendComealive() {
 	}
 	sentComealive_ = true;
 	bb::rmt::printf("Comealive sent!\n");
+}
+
+void MProtocol::stepComealive() {
+	if(sentComealive_ == false) {
+		sendComealive();
+		comealiveMS_ = millis();
+		return;
+	}
+	if(!repeatComealive_) return;
+	if(receiver_ == nullptr || !pairedNodes_.empty()) {
+		repeatComealive_ = false;
+		return;
+	}
+	if(channelState_ != CHANNEL_IDLE || millis() - comealiveMS_ < comealivePauseMS_) return;
+	sendComealiveNow();
+	comealiveMS_ = millis();
+	comealivePauseMS_ = comealivePauseMS_*2 < COMEALIVE_MAX_MS ? comealivePauseMS_*2 : COMEALIVE_MAX_MS;
 }
 
 void MProtocol::sendComealiveNow() {

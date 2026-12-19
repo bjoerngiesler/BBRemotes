@@ -50,6 +50,12 @@ public:
     // Pairing packets as broadcasts with a target (as ESP-NOW does), if set
     bool broadcastPairing = false;
     int keyChanges = 0;
+    void setComealivePause(unsigned long ms) { comealivePauseMS_ = ms; }
+    int comealives() const {
+        int n = 0;
+        for(auto& s: sent) if(s.broadcast && s.packet.type == MPacket::PACKET_TYPE_PAIRING && s.packet.payload.pairing.type == MPairingPacket::PAIRING_COMEALIVE) n++;
+        return n;
+    }
     virtual bool pairingByBroadcast() override { return broadcastPairing; }
     virtual bool isOwnAddressSuffix(const uint8_t s[3]) override { uint8_t o[3]; addressSuffix(self, o); return memcmp(o, s, 3) == 0; }
     virtual void linkKeysChanged() override { keyChanges++; }
@@ -289,7 +295,8 @@ struct RecordingCentral: BLECentral {
     std::vector<std::vector<uint8_t>> writes;
     bool begin(const std::string&) override { return true; }
     void end() override {}
-    bool scan(float, std::vector<Device>&) override { return true; }
+    std::vector<Device> devices;   // what a scan finds
+    bool scan(float, std::vector<Device>& found) override { found = devices; return true; }
     bool connect(const NodeAddr&, bool) override { return true; }
     void disconnect() override {}
     bool isConnected() override { return true; }
@@ -302,7 +309,50 @@ struct FakeBB8: SpheroProtocol {
         pairedNodes_.push_back(n);
         syncInputs(n);
     }
+    void poll() { answerChar_ = 1; pollAnswers(); }
 };
+}
+
+// Commercial droids don't announce a droid type: discovery takes it from the name.
+template<class P> struct ScanningBLE: P {
+    void use(BLECentral* c) { this->central_ = c; }
+};
+static void testBLEDiscoveredTypes() {
+    auto device = [](int i, const char* name) { BLECentral::Device d; d.addr = addr(i); d.name = name; return d; };
+    auto devices = {device(1, "D2-0001"), device(2, "Q5-0002"), device(3, "BB-0003"), device(4, "GB-0004"), device(5, "DROID"), device(6, "TV")};
+    ScanningBLE<SpheroProtocol> s;
+    RecordingCentral* c = new RecordingCentral;   // the protocol deletes it
+    c->devices = devices;
+    s.use(c);
+    CHECK(s.init("Remote") && s.discoverNodes());
+    CHECK(s.numDiscoveredNodes() == 4);
+    CHECK(s.discoveredDroidType(addr(1)) == DROID_TYPE_DIFFERENTIAL);
+    CHECK(s.discoveredDroidType(addr(2)) == DROID_TYPE_DIFFERENTIAL);
+    CHECK(s.discoveredDroidType(addr(3)) == DROID_TYPE_BALANCING_2AXIS);
+    CHECK(s.discoveredDroidType(addr(4)) == DROID_TYPE_BALANCING_2AXIS);
+    CHECK(s.discoveredDroidType(addr(6)) == DROID_TYPE_UNKNOWN);
+    ScanningBLE<DroidDepotProtocol> dd;
+    c = new RecordingCentral;
+    c->devices = devices;
+    dd.use(c);
+    CHECK(dd.init("Remote") && dd.discoverNodes());
+    CHECK(dd.numDiscoveredNodes() == 1 && dd.discoveredDroidType(addr(5)) == DROID_TYPE_DIFFERENTIAL);
+}
+
+// Its battery telemetry must not look like a droid that another remote drives (the "NOT ACTIVE" banner).
+static void testSpheroTelemetry() {
+    FakeBB8 p;
+    NodeDescription n = {};
+    n.addr = addr(42);
+    n.name = "GB-91CC";
+    p.connectTo(new RecordingCentral, n);   // the protocol deletes it
+    int received = 0;
+    Telemetry last;
+    p.setTelemetryReceivedCB([&](Protocol*, const NodeAddr&, uint8_t, const Telemetry& t) { received++; last = t; });
+    unsigned long start = millis();
+    while(received == 0 && millis() - start < 3000) { p.poll(); delay(10); }
+    CHECK(received == 1);
+    CHECK(last.activeTransmitter && !last.estopLatched);
 }
 
 static void testSpheroBB8Roll() {
@@ -948,6 +998,45 @@ struct RemoteAndDroid {
 static const NodeDescription* pairedEntry(Protocol& p, const NodeAddr& a) {
     for(auto& n: p.pairedNodes()) if(n.addr == a) return &n;
     return nullptr;
+}
+
+// A droid without pairings repeats its COMEALIVE until its remote hears one and pairs again
+static void testComealiveRepeat() {
+    RemoteAndDroid t;
+    CHECK(t.discoverAndPair());
+    t.droid.setCommTimeoutWatchdog(0.1f, [](Protocol*, float) {});
+    t.remote.setNodeCameAliveCB([&t](const NodeAddr& a, const MPairingPacket&) { if(t.remote.isPaired(a)) t.remote.pairWith(t.droidDescr); });
+    auto stepFor = [&t](unsigned long ms) { for(unsigned long s = millis(); millis() - s < ms; delay(1)) { t.droid.step(); t.bus.pump(); } };
+
+    // The droid's pairing is gone (firmware upload) and the first two COMEALIVEs get lost
+    t.droid.removePaired(t.remote.self);
+    t.droid.sent.clear();
+    t.droid.setComealivePause(20);
+    int lost = 0;
+    t.bus.tap = [&](Bus::Msg& m) { return !(m.from == t.droid.self && m.packet.type == MPacket::PACKET_TYPE_PAIRING && m.packet.payload.pairing.type == MPairingPacket::PAIRING_COMEALIVE && lost++ < 2); };
+    stepFor(200);   // due at 0, 20, 60 ms; without the pairing another one at 140 ms
+    CHECK(t.droid.comealives() == 3);
+    CHECK(pairedEntry(t.droid, t.remote.self) != nullptr);
+
+    // Unpaired on purpose: silent, although the remote would still answer
+    t.droid.removePaired(t.remote.self);
+    t.droid.sent.clear();
+    stepFor(200);
+    CHECK(t.droid.comealives() == 0);
+    CHECK(t.droid.pairedNodes().empty());
+
+    // Nobody there: the pauses double
+    TestProtocol alone;
+    alone.init("Alone"); alone.createReceiver(); alone.setComealivePause(20);
+    alone.setCommTimeoutWatchdog(0.1f, [](Protocol*, float) {});
+    for(unsigned long s = millis(); millis() - s < 220; delay(1)) alone.step();   // 0, 20, 60, 140 ms, next at 300
+    CHECK(alone.comealives() == 4);
+
+    // Transmitters (remotes, Deck) announce themselves once
+    TestProtocol tx;
+    tx.init("Tx"); tx.createTransmitter(); tx.setComealivePause(5);
+    for(unsigned long s = millis(); millis() - s < 50; delay(1)) tx.step();
+    CHECK(tx.comealives() == 1);
 }
 
 static void testPairing() {
@@ -1719,6 +1808,61 @@ static void testXBeeStart() {
     }
 }
 
+// The search visits every channel and must end on ours, even if the XBee answers late or a command gets lost.
+static void testXBeeSearch() {
+    MPacket packet;
+    memset(&packet, 0, sizeof(packet));
+    packet.type = MPacket::PACKET_TYPE_PAIRING;
+    MPairingPacket& d = packet.payload.pairing;
+    d.type = MPairingPacket::PAIRING_DISCOVERY_REPLY;
+    d.pairingPayload.discovery.isTransmitter = true;
+    d.pairingPayload.discovery.protocolVersion = MONACO_PROTOCOL_VERSION;
+    d.pairingPayload.discovery.name = "R Remote";
+    packet.crc = packet.calculateCRC();
+    // The scan mask: every channel, or the factory default 12..23, where our own channel (26) isn't in the list
+    struct { uint16_t mask; unsigned delay, lose, visited; } cases[] = {{0xffff, 300, 0, 0xffff}, {0xffff, 0, 2, 0xffff}, {0x1ffe, 0, 0, 0x9ffe}};
+    for(auto& c: cases) {
+        ::printf("XBee search: scan mask %04x, channel answers after %u ms, %u lost\n", c.mask, c.delay, c.lose);
+        XBeeSim xbee(8, 2, std::vector<uint8_t>((uint8_t*)&packet, (uint8_t*)&packet + sizeof(packet)), c.mask);
+        xbee.radioChannel = 0x15;   // the node is on another channel than we are
+        struct PairedXBee: MXBProtocol { void addPaired(const NodeDescription& n) { pairedNodes_.push_back(n); } } p;
+        CHECK(p.init("Node", DEFAULT_RCHAN, DEFAULT_RPAN, &xbee.host));
+        NodeDescription droid = {};
+        droid.addr.fromXBeeAddress(0x13a200, 0x41fee6ac);
+        droid.isReceiver = true;
+        p.addPaired(droid);
+        Transmitter* tx = p.createTransmitter();
+        xbee.channelDelay = c.delay;
+        xbee.loseChannel = c.lose;
+        xbee.channelsVisited = 0;
+        CHECK(p.discoverNodes());
+        CHECK(p.currentChannel() == DEFAULT_RCHAN);
+        CHECK(xbee.channel == DEFAULT_RCHAN);
+        ::printf("other packets to the droid: %u\n", (unsigned)xbee.otherUnicasts);
+        CHECK(xbee.otherUnicasts <= 3);          // "I'm here", once
+        CHECK(xbee.controlSent == 0);           // no control packets to the paired droid, which is switched off
+        CHECK(xbee.channelsVisited == c.visited);
+        CHECK(p.numDiscoveredNodes() == 1 && p.discoveredNode(0).protoSpecific == 0x15);
+        unsigned long start = millis();
+        while(xbee.controlSent == 0 && millis() - start < 1000) { p.step(); delay(5); }
+        CHECK(xbee.controlSent > 0);            // and afterwards they go out again
+        if(c.lose == 0) continue;
+        // nor while pairing
+        p.setNextPairingKey(PairingKey::fromPassword("password"));
+        NodeDescription other = p.discoveredNode(0);
+        xbee.controlSent = 0;
+        xbee.loseChannel = 4;                    // the radio is busy for a while: the request waits for it
+        CHECK(!p.pairWith(other));               // the simulated node doesn't answer
+        CHECK(xbee.loseChannel == 0);
+        CHECK(p.lastPairingError() == MProtocol::PAIRING_ERROR_TIMEOUT);
+        CHECK(xbee.controlSent == 0 && p.currentChannel() == DEFAULT_RCHAN);
+        xbee.controlSent = 0;
+        tx->setEstop(true);
+        CHECK(p.discoverNodes());
+        CHECK(xbee.controlSent > 0);            // an E-stop is never held back
+    }
+}
+
 int main(int argc, char** argv) {
     printGolden = argc > 1 && std::string(argv[1]) == "--print-golden";
     testWireFormat();
@@ -1727,6 +1871,8 @@ int main(int argc, char** argv) {
     testSpectrumLine();
 #if BBR_HAS_COMMERCIAL_BLE
     testSpheroBB8Roll();
+    testSpheroTelemetry();
+    testBLEDiscoveredTypes();
 #endif
     testAxisCentre();
     testMixes();
@@ -1742,9 +1888,11 @@ int main(int argc, char** argv) {
     testBuilderId();
     testLinkStats();
     testPairing();
+    testComealiveRepeat();
     testPairingKeys();
     testChannels();
     testXBeeStart();
+    testXBeeSearch();
     testParameters();
     testParameterStorage();
     std::string dir = argv[0];

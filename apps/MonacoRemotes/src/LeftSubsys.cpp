@@ -80,7 +80,6 @@ void LeftSubsys::setupCurrent(Protocol* p) {
         ((MProtocol*)p)->setPacketSource(MPacket::PACKET_SOURCE_LEFT_REMOTE);
         ((MProtocol*)p)->setTransmittersArePrimary(!RemoteSubsys::inst.rightIsPrimary());
         ((MProtocol*)p)->setNodeCameAliveCB([this](const NodeAddr& a, const MPairingPacket& p){nodeCameAlive(a,p);});
-        p->rePairWithConnected(true, false, false);
         break;
     default:
         break;
@@ -110,6 +109,11 @@ void LeftSubsys::setupCurrent(Protocol* p) {
     currentProto_ = p;
     bb::printf("Left remote now using new protocol of type %c\n", currentProto_->protocolType());
     bb::printf("Receiver: 0x%x, transmitter: 0x%x\n", receiver_, transmitter_);
+
+    // Last: the request carries our roles (transmitter, receiver), and packets that arrive meanwhile (a droid's
+    // COMEALIVE) need currentProto_
+    if(type == MONACO_XBEE || type == MONACO_UDP || type == MONACO_ESPNOW || type == MONACO_BLE)
+        p->rePairWithConnected(true, false, false);
 }
 
 void LeftSubsys::dataReceivedCB(const NodeAddr& addr, uint8_t seqnum, const void* data, uint8_t len) {

@@ -3,6 +3,7 @@
 // keeps sending. Real time, in its own thread.
 #pragma once
 #include <Arduino.h>
+#include <MCS/BBRMPacket.h>
 #include <atomic>
 #include <map>
 #include <string>
@@ -14,13 +15,20 @@ public:
     typedef std::map<std::string, std::vector<uint8_t>> Settings;
     HardwareSerial host;                    // the board's port
     std::atomic<unsigned> packetsSent{0};   // radio packets sent by the board
+    std::atomic<unsigned> controlSent{0};   // of these, control packets
+    std::atomic<unsigned> otherUnicasts{0}; // ... and others to a single node
     std::atomic<unsigned> saves{0};         // WR
     std::atomic<unsigned> plusses{0};       // times text mode was entered
+    std::atomic<unsigned> channelDelay{0};  // ms until CH is answered, as when it still has packets to send
+    std::atomic<unsigned> loseChannel{0};   // so many CH commands get lost
+    std::atomic<unsigned> channel{0};       // the last CH
+    std::atomic<unsigned> channelsVisited{0};   // bit 0: channel 11
+    std::atomic<unsigned> radioChannel{0};  // the sending node's channel, 0: heard on all
 
     //! bd: 3 = 9600 (factory default), 8 = 230400. ap: 0 transparent (factory default), 2 = API mode
-    XBeeSim(uint8_t bd, uint8_t ap, const std::vector<uint8_t>& radioPacket = {}): radioPacket_(radioPacket) {
+    XBeeSim(uint8_t bd, uint8_t ap, const std::vector<uint8_t>& radioPacket = {}, uint16_t scanMask = 0x1ffe): radioPacket_(radioPacket) {
         saved_ = { {"BD", {bd}}, {"AP", {ap}}, {"SH", {0, 0x13, 0xa2, 0}}, {"SL", {0x42, 0x3e, 0x4b, 0x84}}, {"VR", {0x20, 0x0d}},
-                   {"CH", {0x0c}}, {"ID", {0x33, 0x32}}, {"MY", {0, 0}}, {"MM", {0}}, {"RR", {0}}, {"EE", {0}}, {"SC", {0x1f, 0xfe}},
+                   {"CH", {0x0c}}, {"ID", {0x33, 0x32}}, {"MY", {0, 0}}, {"MM", {0}}, {"RR", {0}}, {"EE", {0}}, {"SC", {uint8_t(scanMask >> 8), uint8_t(scanMask)}},
                    {"NI", {' '}}, {"CT", {0x64}}, {"NT", {0x19}}, {"PP", {8}}, {"ED", {0x5c}} };
         host.setRxBufferSize(256);
         host.connect(&port_);
@@ -62,7 +70,7 @@ private:
             if(text_ && now - lastText_ >= 10000) { text_ = false; line_.clear(); }
             if(!radioPacket_.empty() && now - lastRadio_ >= 40) {
                 lastRadio_ = now;
-                if(!text_) {
+                if(!text_ && (radioChannel == 0 || radioChannel == active_["CH"][0])) {
                     std::vector<uint8_t> f = {0x80, 0, 0x13, 0xa2, 0, 0x41, 0xfe, 0xe6, 0xac, 40, 0};
                     f.insert(f.end(), radioPacket_.begin(), radioPacket_.end());
                     if(active_["AP"][0] == 2) sendFrame(f); else out(radioPacket_);
@@ -109,13 +117,28 @@ private:
         for(size_t i=2; i<frame_.size(); i++) sum += frame_[i];
         if(sum != 0xff || len == 0) return;
         std::vector<uint8_t> d(frame_.begin() + 2, frame_.end() - 1);
-        if(d[0] == 0x00) { packetsSent++; return; }
+        if(d[0] == 0x00) { packetsSent++;
+            bb::rmt::MPacket p;
+            if(d.size() != 11 + sizeof(p)) return;
+            memcpy(&p, d.data() + 11, sizeof(p));
+            if(p.type == bb::rmt::MPacket::PACKET_TYPE_CONTROL) controlSent++;
+            else if(d[8] != 0xff || d[9] != 0xff) otherUnicasts++;
+            return;
+        }
         if(d[0] != 0x08 || d.size() < 4) return;
         std::string c(d.begin() + 2, d.begin() + 4);
         std::vector<uint8_t> r = {0x88, d[1], d[2], d[3], 0};
         if(c == "WR") { saved_ = active_; saves++; }
         else if(active_.count(c) == 0) r[4] = 2;
-        else if(d.size() > 4) active_[c].assign(d.begin() + 4, d.end());
+        else if(d.size() > 4) {
+            if(c == "CH") {
+                if(loseChannel > 0) { loseChannel--; return; }
+                std::this_thread::sleep_for(std::chrono::milliseconds(channelDelay));
+                channel = d[4];
+                channelsVisited |= 1u << (d[4] - 11);
+            }
+            active_[c].assign(d.begin() + 4, d.end());
+        }
         else r.insert(r.end(), active_[c].begin(), active_[c].end());
         sendFrame(r);
     }

@@ -549,6 +549,11 @@ void RemoteSubsys::applyRadioParams() {
 
 Result RemoteSubsys::step() {
     if(interremote_ == nullptr) return RES_SUBSYS_HW_DEPENDENCY_MISSING;
+    if(useInterremote_) {
+        useInterremote_ = false;
+        Runloop::runloop.excuseOverrun();
+        loadCurrent(INTERREMOTE_PROTOCOL_NAME);
+    }
     // Protocols (re)start Wi-Fi at full power -- re-apply wifi.txPower once a second if it differs.
     if(lastTxPowerCheckMs_ == 0 || millis() - lastTxPowerCheckMs_ > 1000) {
         lastTxPowerCheckMs_ = millis();
@@ -1305,6 +1310,9 @@ void RemoteSubsys::protocolPairingChanged(Protocol* proto, const NodeDescription
         bb::printf("Node %s %s on interremote, storing\n", node.addr.toString().c_str(), what);
         storeInterremote();
         ProtocolFactory::commit();
+        // The right remote's inputs go to the left one from now on, not to an older setup (done in step(): this is
+        // called from within the protocol)
+        if(!isLeftRemote && paired && current_ != interremote_) useInterremote_ = true;
     } else if(proto == current_) {
         bb::printf("Node %s %s on current, storing\n", node.addr.toString().c_str(), what);
         if(current_->storageName() == "") {

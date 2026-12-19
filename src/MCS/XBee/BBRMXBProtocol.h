@@ -137,6 +137,8 @@ protected:
 	bool setParam(const char* cmd, uint32_t value, uint8_t numBytes);
 
 	bool receivePacket(NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet);
+	static const int CHANNEL_TRIES = 3;                  // setChannel()
+	static const unsigned long CHANNEL_TIMEOUT_MS = 500;
 	static const size_t MAX_NAME_LENGTH = 20; // NI; also the longest parameter apiCommand() takes
 	//! AT command as an API frame (no text mode, no guard times). Waits up to timeoutMS for its response and
 	//! returns the response's data bytes. Radio packets arriving meanwhile go to pendingRX_.
