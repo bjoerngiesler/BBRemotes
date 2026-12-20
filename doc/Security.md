@@ -15,7 +15,10 @@ withstand a determined attacker, BBRemotes alone is not enough.
 `bbr_password.txt` in the droid's project folder (next to platformio.ini; keep it out of git). The build
 ([scripts/bbr_pairing_key.py](../scripts/bbr_pairing_key.py), run automatically by PlatformIO) turns it into a 128-bit key with PBKDF2-HMAC-SHA256
 and compiles the key in; the password itself never reaches the droid. Without the file the build stops. Short
-passwords (under 10 characters) give a warning. Arduino IDE users run the script by hand; its header says how.
+passwords (under 10 characters) give a warning. Without PlatformIO (Arduino
+IDE), set the password in the sketch with `protocol.setPairingPassword()`, as
+[examples/MouseDroid](../examples/MouseDroid/) does, and don't publish the sketch with it. It is then in the firmware
+in clear text; to avoid that, run the script by hand (its header says how).
 
 **A default password on remotes and Monaco Deck.** You enter it once: on a Monaco remote under
 Remotes > Password... (or `rss password <password>` on the USB console), in Monaco Deck on the Droids tab, in the
