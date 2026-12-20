@@ -17,6 +17,10 @@ public:
     std::atomic<unsigned> packetsSent{0};   // radio packets sent by the board
     std::atomic<unsigned> controlSent{0};   // of these, control packets
     std::atomic<unsigned> otherUnicasts{0}; // ... and others to a single node
+    std::atomic<unsigned> controlAcked{0};  // control packets sent with a request for an acknowledgement
+    std::atomic<bool> absent{false};        // the receivers are switched off: 76 ms per packet that wants an ACK, else 12
+    std::atomic<unsigned> estopUnacked{0};  // E-stops sent without
+    std::atomic<unsigned long> estopMS{0};  // when the first E-stop went out
     std::atomic<unsigned> saves{0};         // WR
     std::atomic<unsigned> plusses{0};       // times text mode was entered
     std::atomic<unsigned> channelDelay{0};  // ms until CH is answered, as when it still has packets to send
@@ -121,8 +125,16 @@ private:
             bb::rmt::MPacket p;
             if(d.size() != 11 + sizeof(p)) return;
             memcpy(&p, d.data() + 11, sizeof(p));
-            if(p.type == bb::rmt::MPacket::PACKET_TYPE_CONTROL) controlSent++;
+            bool ack = d[10] == 0;
+            if(p.type == bb::rmt::MPacket::PACKET_TYPE_CONTROL) {
+                controlSent++;
+                if(ack) controlAcked++;
+                if(p.payload.control.estop && estopMS == 0) estopMS = millis();
+                if(p.payload.control.estop && !ack) estopUnacked++;
+            }
             else if(d[8] != 0xff || d[9] != 0xff) otherUnicasts++;
+            if(absent) std::this_thread::sleep_for(std::chrono::milliseconds(ack ? 75 : 10));   // sleeping takes 1-3 ms longer
+            if(d[1] != 0) sendFrame({0x89, d[1], uint8_t(absent && ack ? 1 : 0)});
             return;
         }
         if(d[0] != 0x08 || d.size() < 4) return;

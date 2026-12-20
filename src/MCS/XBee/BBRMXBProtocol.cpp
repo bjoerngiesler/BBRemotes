@@ -202,9 +202,11 @@ bool MXBProtocol::transmitRaw(const NodeAddr& dest, const MPacket& packet) {
 	// packets/s with gaps under ~100 ms even at 25 Hz telemetry. Telemetry is a periodic state, the newest
 	// value counts: an occasional lost packet doesn't matter.
 	bool ack = !(dest.addrHi() == 0 && dest.addrLo() == 0xffff) && packet.type != MPacket::PACKET_TYPE_STATE;
+	uint8_t frameID = 0;
+	if(ack && packet.type == MPacket::PACKET_TYPE_CONTROL) ack = controlAck(dest, packet.payload.control.estop, frameID);
 
 	buf[0] = 0x0;  // transmit request - 64bit frame. This is deprecated.
-	buf[1] = 0x0;  // no response frame
+	buf[1] = frameID;  // 0: no response frame
 	buf[2] = (dest.addrHi() >> 24) & 0xff;
 	buf[3] = (dest.addrHi() >> 16) & 0xff;
 	buf[4] = (dest.addrHi() >> 8) & 0xff;
@@ -226,6 +228,35 @@ bool MXBProtocol::transmitRaw(const NodeAddr& dest, const MPacket& packet) {
 
 	APIFrame frame(buf, 11+sizeof(packet));
 	return send(frame);
+}
+
+// A packet nobody acknowledges takes the XBee 76 ms instead of 12 (retries). With a droid switched off or out of range,
+// the control packets to it would queue up for 2 s: hardly anything from other nodes gets received, and an E-stop waits
+// at the end of the queue. So after GONE_AFTER missing acknowledgements in a row control packets go out without, except
+// one every GONE_PROBE_MS to see whether the receiver is back, and E-stops.
+bool MXBProtocol::controlAck(const NodeAddr& dest, bool estop, uint8_t& frameID) {
+	size_t i = 0;
+	while(i < ackStates_.size() && !(ackStates_[i].addr == dest)) i++;
+	if(i == ackStates_.size()) {
+		if(i >= 255) return true;
+		ackStates_.push_back({dest, 0, 0});
+	}
+	AckState& s = ackStates_[i];
+	if(s.missed >= GONE_AFTER && !estop) {
+		if(millis() - s.probeMS < GONE_PROBE_MS) return false;
+		s.probeMS = millis();
+	}
+	frameID = uint8_t(i + 1);
+	return true;
+}
+
+void MXBProtocol::handleTXStatus(const APIFrame& frame) {
+	if(frame.length() < 3) return;
+	uint8_t id = frame.data()[1], status = frame.data()[2];
+	if(id == 0 || id > ackStates_.size()) return;
+	AckState& s = ackStates_[id - 1];
+	if(status == 0) s.missed = 0;
+	else if(status == 1 && s.missed < GONE_AFTER && ++s.missed == GONE_AFTER) s.probeMS = millis();   // 1: no ACK
 }
 
 bool MXBProtocol::receivePacket(NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet) {
@@ -260,6 +291,9 @@ bool MXBProtocol::unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rss
 		printf("Source addr: 0x%0lx:%0lx \n", srcAddr.addrHi, srcAddr.addrLo);
 		printf("Source: %d Type: %d Seqnum: %d\n", packet.source, packet.type, packet.seqnum);
 #endif
+	} else if(frame.data()[0] == APIFrame::TXSTATUS) {
+		handleTXStatus(frame);
+		return false;
 	} else if(frame.data()[0] == APIFrame::MODEMSTATUS) { // e.g. after the XBee's start
 		return false;
 	} else if(frame.isATResponse()) { // too late for apiCommand()
@@ -347,6 +381,8 @@ bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t param
 			if(reply.isRXPacket() && unpackRXFrame(reply, pp.addr, rssi, pp.packet)) {
 				if(pendingRX_.size() >= 32) pendingRX_.pop_front();
 				pendingRX_.push_back(pp);
+			} else if(reply.length() > 0 && reply.data()[0] == APIFrame::TXSTATUS) {
+				handleTXStatus(reply);
 			}
 			continue;
 		}

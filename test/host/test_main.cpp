@@ -1863,6 +1863,49 @@ static void testXBeeSearch() {
     }
 }
 
+// Control packets to a droid that is switched off mustn't queue up in the XBee.
+static void testXBeeAbsentDroid() {
+    XBeeSim xbee(8, 2);
+    struct PairedXBee: MXBProtocol { void addPaired(const NodeDescription& n) { pairedNodes_.push_back(n); } } p;
+    CHECK(p.init("Node", DEFAULT_RCHAN, DEFAULT_RPAN, &xbee.host));
+    NodeDescription droid = {};
+    droid.addr.fromXBeeAddress(0x13a200, 0x41fee6ac);
+    droid.isReceiver = true;
+    p.addPaired(droid);
+    Transmitter* tx = p.createTransmitter();
+    unsigned wanted = 0;
+    // 50 control packets per second, as from a left remote: step() sends its own 25, the others are forwarded
+    auto run = [&](unsigned ms) {
+        unsigned long start = millis(), next = start;
+        xbee.controlSent = xbee.controlAcked = wanted = 0;
+        while(millis() - start < ms) {
+            if(millis() >= next) { next += 40; tx->transmit(); wanted += 2; }
+            p.step();
+            delay(1);
+        }
+    };
+    run(500);
+    CHECK(xbee.controlAcked == xbee.controlSent && xbee.controlSent > 15);   // droid there: all with ACK
+    xbee.absent = true;
+    run(4000);                               // notices it, and the queue built up until then goes out
+    run(2000);
+    ::printf("XBee, droid off: %u of %u control packets sent, %u with ACK\n", (unsigned)xbee.controlSent, wanted, (unsigned)xbee.controlAcked);
+    CHECK(xbee.controlSent + 8 >= wanted && xbee.controlSent <= wanted + 8);
+    CHECK(xbee.controlAcked >= 2 && xbee.controlAcked <= 6);
+    tx->setEstop(true);
+    unsigned long start = millis();
+    run(300);
+    ::printf("XBee, droid off: E-stop sent after %lu ms\n", xbee.estopMS == 0 ? 9999ul : xbee.estopMS - start);
+    CHECK(xbee.estopMS != 0 && xbee.estopMS - start < 250);
+    CHECK(xbee.estopUnacked == 0);
+    tx->setEstop(false);
+    run(3000);                               // the E-stop's queue goes out
+    xbee.absent = false;
+    run(1000);
+    run(500);
+    CHECK(xbee.controlAcked == xbee.controlSent && xbee.controlSent > 15);   // it's back: with ACK again
+}
+
 int main(int argc, char** argv) {
     printGolden = argc > 1 && std::string(argv[1]) == "--print-golden";
     testWireFormat();
@@ -1893,6 +1936,7 @@ int main(int argc, char** argv) {
     testChannels();
     testXBeeStart();
     testXBeeSearch();
+    testXBeeAbsentDroid();
     testParameters();
     testParameterStorage();
     std::string dir = argv[0];

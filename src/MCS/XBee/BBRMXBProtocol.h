@@ -185,6 +185,7 @@ protected:
 			RECEIVE64BIT    = 0x80,
 			RECEIVE16BIT	= 0x81,
 			ATRESPONSE		= 0x88,
+			TXSTATUS		= 0x89,
 			MODEMSTATUS		= 0x8a
 		};
 
@@ -194,6 +195,14 @@ protected:
 		uint16_t length_;
 		uint8_t checksum_;
 	};
+
+	//! Whether a control packet to dest asks for an acknowledgement. frameID: for the XBee's TX status, 0 = none
+	bool controlAck(const NodeAddr& dest, bool estop, uint8_t& frameID);
+	void handleTXStatus(const APIFrame& frame);
+	static const uint8_t GONE_AFTER = 3;
+	static const unsigned long GONE_PROBE_MS = 500;
+	struct AckState { NodeAddr addr; uint8_t missed; unsigned long probeMS; };   // missed: in a row, up to GONE_AFTER
+	std::vector<AckState> ackStates_;   // by destination; the TX status' frame ID is the index + 1
 
 	bool send(const APIFrame& frame);
 	bool receive(APIFrame& frame);
