@@ -425,6 +425,7 @@ void Input::update() {
     }
   }
 #endif // ARDUINO_ARCH_ESP32
+  chord_.update(buttons[BUTTON_LEFT], buttons[BUTTON_RIGHT], buttons[BUTTON_CONFIRM]);
   if(buttonsChanged[BUTTON_LEFT]) {
     if(buttons[BUTTON_LEFT]) btnLeftPressed();
     else btnLeftReleased();
@@ -560,13 +561,15 @@ bool Input::anyButtonPressed() {
 
 void Input::btnLeftPressed() {
   lms_ = millis();
-  if(lPressCB_ != nullptr && faceButtonsLocked_ == false) lPressCB_();
+  if(lPressCB_ != nullptr && faceButtonsLocked_ == false && !chord_.active(FaceChord::LEFT)) lPressCB_();
 }
 
 void Input::btnLeftReleased() {
+  bool chord = chord_.released(FaceChord::LEFT);
   if(faceButtonsLocked_ == true) return;
 
   if(lReleaseCB_ != nullptr) lReleaseCB_();
+  if(chord) return;
   
   if(millis() - lms_ < longPressThresh_ || lLongPressCB_ == nullptr) {
     if(lShortPressCB_ != nullptr) {
@@ -579,13 +582,15 @@ void Input::btnLeftReleased() {
 
 void Input::btnRightPressed() {
   rms_ = millis();
-  if(rPressCB_ != nullptr && faceButtonsLocked_ == false) rPressCB_();
+  if(rPressCB_ != nullptr && faceButtonsLocked_ == false && !chord_.active(FaceChord::RIGHT)) rPressCB_();
 }
 
 void Input::btnRightReleased() {
+  bool chord = chord_.released(FaceChord::RIGHT);
   if(faceButtonsLocked_ == true) return;
 
   if(rReleaseCB_ != nullptr) rReleaseCB_();
+  if(chord) return;
 
   if(millis() - rms_ < longPressThresh_ || rLongPressCB_ == nullptr) {
     if(rShortPressCB_ != nullptr) {
@@ -598,12 +603,14 @@ void Input::btnRightReleased() {
 
 void Input::btnConfirmPressed() {
   cms_ = millis();
-  if(cPressCB_ != nullptr && faceButtonsLocked_ == false) cPressCB_();
+  if(cPressCB_ != nullptr && faceButtonsLocked_ == false && !chord_.active(FaceChord::CONFIRM)) cPressCB_();
 }
 
 void Input::btnConfirmReleased() {
+  bool chord = chord_.released(FaceChord::CONFIRM);
   if(faceButtonsLocked_ == false) {
-    if(cReleaseCB_ != nullptr) cReleaseCB_();
+    if(cReleaseCB_ != nullptr) cReleaseCB_();   // also after a combination: it ends a held action
+    if(chord) return;
 
     if(millis() - cms_ < longPressThresh_ || cLongPressCB_ == nullptr) {
       if(cShortPressCB_ != nullptr) {
@@ -612,7 +619,7 @@ void Input::btnConfirmReleased() {
     } else if(cLongPressCB_ != nullptr){
       cLongPressCB_();
     }
-  } else if(millis() - cms_ >= longPressThresh_ && cLongPressCB_ != nullptr) {
+  } else if(!chord && millis() - cms_ >= longPressThresh_ && cLongPressCB_ != nullptr) {
     cLongPressCB_();
   }
 }
@@ -745,7 +752,8 @@ Result Input::updateTransmitter(bb::rmt::Transmitter* trans) {
   trans->setAxisValue(btnConfirmAxis, sendTop && buttons[BUTTON_CONFIRM], bb::rmt::UNIT_RAW);
 
   // E-stop: both top buttons + Confirm. On the right remote too -- the left one forwards its packets unchanged,
-  // E-stop bit included. The droid latches it until it is reset there (or from the Deck, if the droid allows).
+  // E-stop bit included. The droid latches it until it is reset there (or from the droid's menu or the Deck,
+  // if the droid allows).
   trans->setEstop(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]);
   // Called once per main loop cycle: the droid treats a remote whose loop hangs (radio still sending) as lost.
   trans->heartbeat();

@@ -68,7 +68,8 @@ Neutral inputs alone don't stop a droid that moves by itself, such as one that b
 running. Use the callback to stop it, in the way that is safe for your droid. One that stands without balancing can
 switch its drive off and brake; one that would fall over should stop driving but keep balancing.
 
-- Monaco Remotes: both top buttons + Confirm, on either remote of a pair.
+- Monaco Remotes: both top buttons + Confirm, on either remote of a pair. "Clear E-Stop" in the droid's menu
+  resets it.
 - Monaco Deck: the E-STOP button on the drive screen, or L1 + R1 + Start (the same buttons). Deck shows when
   the droid reports the E-stop latched, and offers the reset.
 - Your own transmitter: `tx->setEstop(true)`. A single call is enough: the bit is sent for at least 0.5 s, so a

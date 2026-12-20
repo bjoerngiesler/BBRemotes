@@ -378,6 +378,18 @@ void UI::populateDroidMenu(Menu* menu) {
             }, nullptr, &Icons::VARIABLES);
         }
     }
+    if(isMonaco(cur->protocolType()) && !droids.empty()) {
+        if(droids.size() == 1) {
+            NodeDescription n = droids[0];
+            menu->addEntry("Clear E-Stop", [this, n](Widget*) { clearEstop(n); }, false, &Icons::ESTOP);
+        } else {
+            menu->addSubmenu("Clear E-Stop...", [this, droids](Menu* m) {
+                m->clear();
+                m->setName("Clear E-Stop");
+                for(auto& n: droids) m->addEntry(String(n.name), [this, n](Widget*) { clearEstop(n); }, false, &Icons::DROID);
+            }, nullptr, &Icons::ESTOP);
+        }
+    }
     if(cur->supportsChannelChange()) {
         // A droid on the remotes' own link moves with them.
         String link = (cur == inter) ? "All" : "Droid";
@@ -412,6 +424,17 @@ void UI::populateDroidMenu(Menu* menu) {
             menu->back();   // the main menu offers "New droid..." now
         });
     }, false, &Icons::UNPAIR);
+}
+
+// The droid clears its latched E-stop only if it allows that (Receiver::setRemoteEstopReset()). Its sticks must be
+// centred once before they drive again.
+void UI::clearEstop(const NodeDescription& droid) {
+    Protocol* cur = RemoteSubsys::inst.currentProtocol();
+    if(cur == nullptr) return;
+    showMessage("Clearing...");
+    bb::Runloop::runloop.excuseOverrun();
+    if(cur->requestEstopReset(droid)) showMessage("E-Stop cleared", 1500, Display::LIGHTGREEN1);
+    else showMessage("Not cleared:\nno answer or\nnot allowed", 2500, Display::LIGHTRED1);
 }
 
 // Info: the setup, its transport and channel, and every node paired in it (R/T/C: receiver, transmitter,

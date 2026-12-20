@@ -40,6 +40,7 @@ public:
 
     void populateMainMenu(Menu* menu);
     void populateDroidMenu(Menu* menu);
+    void clearEstop(const bb::rmt::NodeDescription& droid);
     void populateDroidsMenu(Menu* menu);
     void populateDeleteMenu(Menu* menu);
     void populateNewDroidMenu(Menu* menu);

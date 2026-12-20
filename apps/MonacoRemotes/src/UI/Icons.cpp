@@ -258,6 +258,13 @@ const Icon Icons::TOGGLE_OFF = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg
     D.circle(x+5, y+8, 2, fg, false);
 }};
 
+const Icon Icons::ESTOP = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
+    uint8_t ring = acc(Display::YELLOW, fg, bg);
+    D.circle(x+7, y+8, 7, ring, true);
+    D.circle(x+7, y+8, 5, bg, true);
+    D.circle(x+7, y+8, 4, acc(Display::LIGHTRED1, fg, bg), true);
+}};
+
 const Icon Icons::HOLD = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
     D.line(x+7, y+1, x+7, y+10, fg);         // arrow
     D.line(x+8, y+1, x+8, y+10, fg);

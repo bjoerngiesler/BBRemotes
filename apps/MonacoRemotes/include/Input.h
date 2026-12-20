@@ -1,6 +1,7 @@
 #if !defined(INPUT_H)
 #define INPUT_H
 
+#include "FaceChord.h"
 #include "StickCentre.h"
 #include "IncTranslation.h"
 #include <LibBB.h>
@@ -187,6 +188,7 @@ protected:
   void btnConfirmReleased();
 
   unsigned long lms_, rms_, cms_;
+  FaceChord chord_;   // confirm + left/right (E-stop) isn't a menu key
   std::function<void(void)> lShortPressCB_, lLongPressCB_, lPressCB_, lReleaseCB_;
   std::function<void(void)> rShortPressCB_, rLongPressCB_, rPressCB_, rReleaseCB_;
   std::function<void(void)> cShortPressCB_, cLongPressCB_, cPressCB_, cReleaseCB_;
