@@ -204,6 +204,7 @@ public:
     typedef std::function<bool(const std::string& group, const void* data, size_t size)> WriteFunction;
     typedef std::function<int(const std::string& group, void* data, size_t maxSize)> ReadFunction;
     void setStorageFunctions(ReadFunction read, WriteFunction write) { readFn_ = read; writeFn_ = write; }
+    bool hasStorageFunctions() const { return readFn_ != nullptr || writeFn_ != nullptr; }
     //! The group name if it has at most 15 characters, otherwise its first 7 characters plus 8 hex digits of its CRC32.
     static std::string storageKey(const std::string& groupName);
 

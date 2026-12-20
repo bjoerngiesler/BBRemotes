@@ -340,10 +340,39 @@ void SpheroProtocol::pollAnswers() {
         rxBuf_.insert(rxBuf_.end(), data.begin(), data.end());
         got = true;
     }
-    if(!got) return;
-    if(isAPIv1(connectedModel_)) parseAnswersV1();
-    else parseAnswersV2();
-    if(rxBuf_.size() > 512) rxBuf_.clear();   // garbage
+    if(got) {
+        if(isAPIv1(connectedModel_)) parseAnswersV1();
+        else parseAnswersV2();
+        if(rxBuf_.size() > 512) rxBuf_.clear();   // garbage
+    }
+    if(isConnected() && millis() - telemetryMs_ >= 1000) sendBatteryTelemetry();
+}
+
+// The battery as telemetry; the details (charge count, the droid's limits) in the log, when they change
+void SpheroProtocol::sendBatteryTelemetry() {
+    telemetryMs_ = millis();
+    if(pairedNodes().empty()) return;
+    Telemetry t;
+    t.activeTransmitter = true;   // a Sphero droid takes one connection, and it's ours: nobody to take over from
+    t.batteryVoltage = batteryVoltage_;
+    switch(batteryState_) {
+    case BATTERY_LOW: t.batteryStatus = Telemetry::STATUS_DEGRADED; break;
+    case BATTERY_CRITICAL: t.batteryStatus = Telemetry::STATUS_ERROR; break;
+    case BATTERY_UNKNOWN: t.batteryStatus = batteryVoltage_ > 0 ? Telemetry::STATUS_OK : Telemetry::STATUS_NA; break;
+    default: t.batteryStatus = Telemetry::STATUS_OK; break;   // OK, charging
+    }
+    if(asleep_ && t.batteryStatus != Telemetry::STATUS_ERROR) t.batteryStatus = Telemetry::STATUS_DEGRADED;
+    t.overallStatus = t.batteryStatus == Telemetry::STATUS_NA ? Telemetry::STATUS_OK : t.batteryStatus;
+    std::string d = batteryDescription() + (asleep_ ? ", asleep" : "");
+    if(batteryState_ != BATTERY_UNKNOWN && d != loggedBattery_) { bb::rmt::printf("Sphero battery: %s\n", d.c_str()); loggedBattery_ = d; }
+    telemetryReceived(pairedNodes()[0].addr, 0, t);
+}
+
+bool SpheroProtocol::retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) {
+    bool ball = isBall(model(node.addr));
+    droidType = ball ? DROID_TYPE_BALANCING_2AXIS : DROID_TYPE_DIFFERENTIAL;
+    modelName = ball ? "BB8" : "R2";
+    return true;
 }
 
 // API v1: answers FF FF code seq dlen data... checksum; messages FF FE id dlen(16 bit) data... checksum.

@@ -15,6 +15,7 @@
 #include "BBRParameters.h"
 #include "BBRTelemetry.h"
 #include "BBRActions.h"
+#include "BBRCrypto.h"
 
 namespace bb {
 namespace rmt {
@@ -110,7 +111,9 @@ public:
     typedef std::function<bool(const void* data, size_t size)> BlockWriteFunction;
     static const unsigned long SAVE_DELAY_MS = 1000;
     void setStorageFunctions(BlockReadFunction readFn, BlockWriteFunction writeFn);
-    //! Load the stored state. Returns false if there is none, or it is invalid or of another protocol type.
+    //! Load the stored state, and the parameters if they are stored with the protocol (see
+    //! setParameterStorageFunctions(); useNVSStorage() does that). Returns false if there is no stored state, or it
+    //! is invalid or of another protocol type; the parameters are loaded in any case.
     bool restore();
     //! Save the state right away (also clears a pending delayed save). Returns false if it could not be written.
     bool saveNow();
@@ -165,7 +168,9 @@ public:
      * @{
      */
 
-    virtual bool discoverNodes(float timeout = 5) = 0;
+    //! Searches for nodes for `timeout` seconds; 0: as long as this protocol's search usually needs (a Bluetooth
+    //! scan longer than a broadcast). Callers that don't know the protocol pass 0.
+    virtual bool discoverNodes(float timeout = 0) = 0;
     virtual unsigned int numDiscoveredNodes();
     const NodeDescription& discoveredNode(unsigned int index);
     virtual bool isDiscovered(const NodeAddr& node);
@@ -196,6 +201,38 @@ public:
      */
 
     /**
+     * \defgroup pairing_keys Pairing keys and encryption
+     * @{
+     *
+     * Protocols that authenticate pairings and encrypt their links (Monaco, see BBRCrypto.h and doc/Security.md)
+     * take a pairing key -- a password's -- and say why a pairing failed. `supportsPairingKeys()` tells whether a
+     * protocol does; the others ignore the keys, and their pairings fail without a reason (PAIRING_ERROR_NONE).
+     */
+    virtual bool supportsPairingKeys() { return false; }
+    //! This node's key: pairings prove it, the links' encryption comes from it.
+    virtual void setPairingKey(const PairingKey& key) {}
+    virtual const PairingKey& pairingKey() const;
+    void setPairingPassword(const std::string& password) { setPairingKey(PairingKey::fromPassword(password)); }
+    //! The key for the next pairWith() only: another builder's droid.
+    virtual void setNextPairingKey(const PairingKey& key) {}
+    void setNextPairingPassword(const std::string& password) { setNextPairingKey(PairingKey::fromPassword(password)); }
+
+    //! Why the last pairWith() failed (PAIRING_ERROR_NONE if it succeeded, or the protocol doesn't say).
+    enum PairingError { PAIRING_ERROR_NONE, PAIRING_ERROR_TIMEOUT, PAIRING_ERROR_REFUSED, PAIRING_ERROR_PEER_TOO_OLD, PAIRING_ERROR_PEER_TOO_NEW,
+                        PAIRING_ERROR_WRONG_PASSWORD, PAIRING_ERROR_NO_KEY, PAIRING_ERROR_PEER_NO_KEY, PAIRING_ERROR_NOT_AUTHENTIC,
+                        PAIRING_ERROR_TOO_MANY };
+    virtual PairingError lastPairingError() const { return PAIRING_ERROR_NONE; }
+    static const char* pairingErrorText(PairingError e);
+    /**
+     * A paired node that announced another protocol version: its packets are ignored until the versions match
+     * again. PAIRING_ERROR_PEER_TOO_OLD / _TOO_NEW, or PAIRING_ERROR_NONE if it matches or isn't known.
+     */
+    virtual PairingError versionError(const NodeAddr& addr) const { return PAIRING_ERROR_NONE; }
+    /**
+     * @}
+     */
+
+    /**
      * \defgroup connection_handling Connection handling
      * @{
      * 
@@ -206,6 +243,9 @@ public:
     virtual bool requiresConnection() { return false; }
     virtual bool isConnected() { if(!requiresConnection()) return true; else return false; }
     virtual bool connect() { return false; }
+    //! Told what connecting is doing ("Connecting to D2-A1A4...", "Unlocking..."), for a status line. Called from
+    //! the thread that connects. Protocols that connect slowly (Bluetooth LE) call it; the others never do.
+    virtual void setConnectionProgressCallback(std::function<void(const std::string&)> cb) {}
     /**
      * @}
      */
@@ -290,6 +330,14 @@ public:
     uint8_t discoveredDroidType(const NodeAddr& addr) const { auto it = discoveredTypes_.find(addr); return it == discoveredTypes_.end() ? 0 : it->second; }
     virtual bool retrieveTelemetryChannels(const NodeDescription& node, std::vector<RemoteTelemetryChannel>& channels) { return false; }
     virtual bool retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) { return false; }
+    //! What the node is, in words, when the protocol knows it without asking, e.g. "R2-Q5" from a Sphero droid's
+    //! advertised name; "" if it doesn't. Apps use it for a name to suggest and for the model's colours (a variant
+    //! sharing a model: Deck reads colors-<variant>.txt in the model's folder, spaces left out).
+    virtual std::string modelVariant(const NodeAddr& addr) { return ""; }
+    //! Asks a paired droid to clear its latched E-stop. The droid decides: a Monaco receiver allows it only with
+    //! Receiver::setRemoteEstopReset(true), off by default (doc/Safety.md). False if refused or not answered, and
+    //! for protocols without such a request (the default).
+    virtual bool requestEstopReset(const NodeDescription& node) { return false; }
     //! The node's library, protocol and firmware version (see NodeVersion). False if it didn't answer.
     virtual bool retrieveVersion(const NodeDescription& node, NodeVersion& version) { return false; }
     //! This node's own firmware version, for others to read with retrieveVersion(): up to 10 characters, any.
@@ -355,18 +403,19 @@ public:
      * \defgroup remote_parameters Parameters of other nodes
      * @{
      *
-     * This node's own parameters are served from a ParameterRegistry (default: ParameterRegistry::global()).
+     * This node's own parameters -- a droid's as well as a remote's -- are in parameters():
+     *
+     *     protocol.parameters().group("Drive").add("maxSpeed", maxSpeed).range(0, 2);
+     *
+     * By default that is ParameterRegistry::global(), which all protocols of a node share.
      * Another node's parameters are retrieved into a per-node cache and set one by one. Only paired
      * configurators may set or save parameters on a node. Not every protocol supports this (Monaco does).
      */
     /**
-     * Actions (see BBRActions.h): this node's own come from an ActionRegistry (default: ActionRegistry::global()).
-     * Another node's: list them, perform one (only as its active transmitter, while the link is up and its E-stop
+     * Actions of another node (see BBRActions.h; a droid's own are in its receiver, see Receiver::actions()): list them, perform one (only as its active transmitter, while the link is up and its E-stop
      * isn't latched). A hold started with performAction() stops unless renewed (performAction(..., ACTION_ON)
      * again) within HOLD_RENEW_MS.
      */
-    void setActionRegistry(ActionRegistry* registry) { actionRegistry_ = registry; }
-    ActionRegistry* actionRegistry() { return actionRegistry_; }
     virtual bool retrieveActions(const NodeDescription& node, std::vector<RemoteActionGroup>& groups) { return false; }
     //! `state`, if given: the toggle's / hold's state after the request.
     virtual bool performAction(const NodeDescription& node, uint8_t group, uint8_t index, ActionValue value, bool* state = nullptr) { return false; }
@@ -376,6 +425,11 @@ public:
 
     void setParameterRegistry(ParameterRegistry* registry) { parameterRegistry_ = registry; }
     ParameterRegistry* parameterRegistry() { return parameterRegistry_; }
+    //! This node's own parameters (the global registry if none is set).
+    ParameterRegistry& parameters() { return parameterRegistry_ != nullptr ? *parameterRegistry_ : ParameterRegistry::global(); }
+    //! Storage for parameters(), which restore() then loads as well: add the parameters before calling it. They are
+    //! saved when a remote asks for it, or with parameters().save().
+    void setParameterStorageFunctions(ParameterRegistry::ReadFunction readFn, ParameterRegistry::WriteFunction writeFn);
     //! Retrieve all groups and parameters (names, info, values) of a node into the cache.
     virtual bool retrieveParameters(const NodeDescription& node) { return false; }
     //! Refresh only the values of the cached parameters.
@@ -404,6 +458,9 @@ public:
      * everyone to the old one. Discovery searches all channels.
      */
     virtual bool supportsSpectrumMeasurement() { return false; }
+    //! One short line for the user about channels on this link when it can't measure them, e.g. "Not available for
+    //! Bluetooth LE" or "Not available: XBee doesn't answer". "": nothing to say (the app says "Not available").
+    virtual std::string channelInfo() { return ""; }
     //! Measure all channels. Blocks for a few seconds; the link is interrupted meanwhile.
     virtual bool measureSpectrum(SpectrumMeasurement& result) { return false; }
     virtual bool supportsChannelChange() { return false; }
@@ -479,7 +536,7 @@ protected:
     std::map<NodeAddr,std::vector<RemoteParameterGroup>> remoteParameters_;
     ParameterRegistry* parameterRegistry_ = &ParameterRegistry::global();
     TelemetryRegistry* telemetryRegistry_ = &TelemetryRegistry::global();
-    ActionRegistry* actionRegistry_ = &ActionRegistry::global();
+    bool restoreParameters_ = false;   // restore() loads them too, see setParameterStorageFunctions()
     std::string modelName_, firmwareVersion_;
     std::map<NodeAddr, uint8_t> discoveredTypes_;
     std::function<void(const NodeAddr&, const TelemetryFrame&)> telemFrameCB_;

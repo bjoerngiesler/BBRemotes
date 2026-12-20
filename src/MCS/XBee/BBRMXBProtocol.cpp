@@ -1,50 +1,26 @@
-#include <limits.h> // for ULONG_MAX
-#include <inttypes.h> // for uint64_t format string
 #include <vector>
 
 #include "BBRMXBProtocol.h"
 #include "BBRTypes.h"
 
-// ACTION PLAN
-// 1. Remove all bb Subsystem dependencies - CHECK
-// 2. Make compile-able - CHECK
-// 3. make work - CHECK
-// 4. Remove non-API mode stuff
-
 using namespace bb;
 using namespace bb::rmt;
 
-static std::vector<unsigned int> baudRatesToTry = { 230400, 115200, 9600, 57600, 19200, 28800, 38400, 76800 }; // start with 115200, then try 9600
+// The XBee runs in API mode 2 at XBEE_BPS, saved in the XBee, so it starts that way. Everything, AT commands
+// included, goes through API frames. Only provision() uses the text mode ("+++"), for an XBee that isn't set up yet.
+static const unsigned long XBEE_BPS = 230400;
 
 bb::rmt::MXBProtocol::MXBProtocol() {
 	uart_ = &Serial1;
-	debug_ = (MXBProtocol::DebugFlags)(DEBUG_PROTOCOL);
-	timeout_ = 1000;
-	atmode_ = false;
-	atmode_millis_ = 0;
-	atmode_timeout_ = 10000;
-	currentBPS_ = 0;
-	memset(packetBuf_, 0, sizeof(packetBuf_));
-	packetBufPos_ = 0;
-	apiMode_ = false;
-	initialized_ = false;
-	stayInAT_ = false;
+	ready_ = false;
 	chan_ = DEFAULT_RCHAN;
 	pan_ = DEFAULT_RPAN;
 	hwAddress_.fromXBeeAddress(0, 0);
 }
 
-void bb::rmt::MXBProtocol::setChannel(uint16_t channel) {
-	chan_ = channel;
-}
-
-void bb::rmt::MXBProtocol::setPAN(uint16_t pan) {
-	pan_ = pan;
-}
-
 bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan, HardwareSerial *uart) {
 	if(!wireFormatOK()) return false; // see BBRMPacket.h
-	if(initialized_) {
+	if(ready_) {
 		printf("Already initialized\n");
 		return true;
 	}
@@ -53,65 +29,105 @@ bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan,
 		printf("UART is nullptr -- that won't work\n");
 		return false;
 	}
-	
+
 	uart_ = uart;
 	nodeName_ = nodeName;
 
-	// empty uart
-	while(uart_->available()) uart_->read();
-	printf("Initializing transmitter!\n");
+	bool save = false;
+	uart_->begin(XBEE_BPS);
+	ready_ = (probe(2000, save) || provision(save)) && configure(chan, pan, save);
+	pendingRX_.clear(); // what arrived meanwhile is old
+	if(!ready_) printf("XBee: not ready\n");
+	return ready_;
+}
 
-	currentBPS_ = 0;
-	if(currentBPS_ == 0) {
-		printf("Auto-detecting BPS: ");
-		
-		for(size_t i=0; i<baudRatesToTry.size(); i++) {
-			printf("%d... ", baudRatesToTry[i]); 
-			
-			delay(100);
-			uart_->begin(baudRatesToTry[i]);
-			
-			if(enterATModeIfNecessary() == true) {
-				printf("Success.\n");
-				currentBPS_ = baudRatesToTry[i];
-				break; 
-			}
-		}
+// A reply with the right frame ID, command and checksum proves the baud rate and the API mode. Radio packets that
+// arrive in between don't matter: they are frames, too. Retries, as the XBee may still be starting up.
+bool MXBProtocol::probe(unsigned long timeoutMS, bool& save) {
+	unsigned long start = millis();
+	std::vector<uint8_t> resp;
+	do {
+		if(!apiCommand("AP", nullptr, 0, resp, 100, true) || resp.empty()) continue;
+		if(resp.back() == 2) return true;
+		// API mode 1, without escaping. This command needs none, so it gets through; then ask again.
+		uint8_t ap = 2;
+		apiCommand("AP", &ap, 1, resp, 100, true);
+		save = true;
+	} while(millis() - start < timeoutMS);
+	return false;
+}
 
-		if(currentBPS_ == 0) {
-			printf("failed.\n");
-			return false;
-		}
-	} else {
-		printf("Using %dbps.", currentBPS_);
-		uart_->begin(currentBPS_);
-		if(enterATModeIfNecessary() != true) {
-			return false;
+// For a new XBee (9600 bps, transparent) or one set up differently: text mode, once. configure() saves the result.
+bool MXBProtocol::provision(bool& save) {
+	// 230400 twice: if its first "OK" got lost, the XBee stays in text mode for 10 s and ignores the other rates
+	static const unsigned long rates[] = { XBEE_BPS, 9600, 115200, 57600, 38400, 19200, XBEE_BPS };
+	for(unsigned long bps: rates) {
+		printf("XBee: no reply in API mode, trying +++ at %lu bps\n", bps);
+		uart_->begin(bps);
+		waitForOK(1100);	// the XBee wants 1 s of silence from us before and after the "+++"
+		uart_->write("+++");
+		if(!waitForOK(2200)) continue;
+		uart_->write("ATBD=8\r");
+		bool ok = waitForOK(1000);
+		uart_->write("ATAP=2\r");
+		ok = waitForOK(1000) && ok;
+		uart_->write("ATCN\r");	// leave text mode, which applies both
+		waitForOK(1000);
+		uart_->begin(XBEE_BPS);
+		if(ok && probe(2000, save)) {
+			save = true;
+			return true;
 		}
 	}
+	return false;
+}
 
-	String addrH = sendStringAndWaitForResponse("ATSH"); addrH.trim();
-	String addrL = sendStringAndWaitForResponse("ATSL"); addrL.trim();
-	String fw = sendStringAndWaitForResponse("ATVR"); fw.trim();
-	if(addrH == "" || addrL == "" || fw == "") return false;
-
-	hwAddress_.fromXBeeAddress(strtol(addrH.c_str(), 0, 16), strtol(addrL.c_str(), 0, 16));
-	printf("Found XBee at address: %s:%s (0x%lx:%lx) Firmware version: %s\n", addrH.c_str(), addrL.c_str(), hwAddress_.addrHi(), hwAddress_.addrLo(), fw.c_str());
-
-	// request command timeout
-	String retval = sendStringAndWaitForResponse("ATCT"); 
-	if(retval != "") {
-		atmode_timeout_ = strtol(retval.c_str(), 0, 16) * 100;
+// Keeps reading all the time: radio packets fill the UART's buffer (256 bytes) in a fraction of a second, and an "OK"
+// that doesn't fit any more is lost.
+bool MXBProtocol::waitForOK(unsigned long timeoutMS) {
+	static const char ok[] = "OK\r";
+	uint8_t matched = 0;
+	unsigned long start = millis();
+	while(millis() - start < timeoutMS) {
+		if(!uart_->available()) { delay(1); continue; }
+		char c = char(uart_->read());
+		matched = c == ok[matched] ? matched + 1 : (c == 'O' ? 1 : 0);
+		if(matched == 3) return true;
 	}
+	return false;
+}
 
-	// perform energy detect
-	retval = sendStringAndWaitForResponse("ATED"); 
-	if(retval != "") {
-		printf("Energy detect: %s\n", retval.c_str());
+bool MXBProtocol::getParam(const char* cmd, uint32_t& value) {
+	std::vector<uint8_t> resp;
+	for(int i=0; i<3; i++) {
+		if(!apiCommand(cmd, nullptr, 0, resp) || resp.empty()) continue;
+		value = 0;
+		for(uint8_t b: resp) value = (value << 8) | b;
+		return true;
 	}
+	return false;
+}
+
+bool MXBProtocol::setParam(const char* cmd, uint32_t value, uint8_t numBytes) {
+	uint32_t current;
+	if(getParam(cmd, current) && current == value) return true;
+	uint8_t param[4];
+	for(uint8_t i=0; i<numBytes; i++) param[i] = uint8_t(value >> (8 * (numBytes - 1 - i)));
+	std::vector<uint8_t> resp;
+	for(int i=0; i<3; i++) if(apiCommand(cmd, param, numBytes, resp)) return true;
+	printf("XBee: could not set %s\n", cmd);
+	return false;
+}
+
+// These settings are made at every start, so they needn't be saved in the XBee -- only baud rate and API mode do.
+bool MXBProtocol::configure(uint16_t chan, uint16_t pan, bool save) {
+	uint32_t addrH, addrL, fw = 0, sc = 0;
+	if(!getParam("SH", addrH) || !getParam("SL", addrL)) return false;
+	getParam("VR", fw);
+	hwAddress_.fromXBeeAddress(addrH, addrL);
+	printf("XBee: %lx:%lx, firmware %lx\n", (unsigned long)addrH, (unsigned long)addrL, (unsigned long)fw);
 
 	// FIXME Things to try for range:
-	// Play with MAC mode (MM - retries, ACKs, Digi header)
 	// Play with Clear Channel Assessment setting (CA)
 	// Play with energy detect, and possibly auto-channel association
 	// Play with transmit power (PL)
@@ -120,331 +136,54 @@ bool MXBProtocol::init(const std::string& nodeName, uint16_t chan, uint16_t pan,
 	// 0: the receiver acknowledges each unicast, the MAC retries up to 3 times if the acknowledgement is missing,
 	// and filters the duplicates a lost acknowledgement causes. (Was 3: every packet went out once, 2-23 % were
 	// lost.) Nodes with different MM don't understand each other: every XBee node needs this library version.
-	retval = sendStringAndWaitForResponse("ATMM=0");
-	if(retval != "OK") {
-		printf("MM=0 response: %s\n", retval.c_str());
-	}
+	setParam("MM", 0, 1);
 
 	// No extra retry rounds (RR) on top of the MAC's: if a receiver is gone, frames would pile up in the XBee and
 	// the latency grow -- for control data only the newest state matters. Config requests retry by themselves.
-	retval = sendStringAndWaitForResponse("ATRR=0");
-	if(retval != "OK") {
-		printf("RR=0 response: %s\n", retval.c_str());
-	}
+	setParam("RR", 0, 1);
 
-	if(setConnectionInfo(chan, pan, true) != true) {
-		printf("Setting connection info failed.\n");
-		return false;
-	}
-
-	// which channels the radio supports / scans (also used for the spectrum measurement)
-	retval = sendStringAndWaitForResponse("ATSC");
-	if(retval != "") {
-		uint16_t sc = strtol(retval.c_str(), 0, 16);
-		if(sc != 0) scanMask_ = sc;
-	}
-
-	// check output power
-	retval = sendStringAndWaitForResponse("ATPP");; 
-	if(retval != "") {
-		printf("Output power: %s\n", retval.c_str());
-	}
-
+	// MY = FFFE: 64 bit addresses
+	if(!setParam("CH", chan, 1) || !setParam("ID", pan, 2) || !setParam("MY", 0xfffe, 2)) return false;
 	chan_ = chan;
 	pan_ = pan;
 
-	if(nodeName.size() != 0) {
-		String str = String("ATNI") + nodeName.c_str();
-		if(sendStringAndWaitForOK(str) == false) {
-			printf("Error setting name \"%s\"\n", nodeName.c_str());
-			return false;
-		}
-	} else {
-		printf("Zero-length name, not setting\n");
-	} 
-
-	if(sendStringAndWaitForOK("ATNT=64") == false) {
-		printf("Error setting node discovery timeout\n");
-		return false;
-	} 
-
-	bool changedBPS = false;
-
-	int targetBPS = 230400;
-	if(currentBPS_ != targetBPS) {
-		printf("Changing BPS from current %d to %d...\n", currentBPS_, targetBPS);
-		if(changeBPSTo(targetBPS, true) != true) {
-			printf("Setting BPS failed.\n"); 
-			currentBPS_ = 0;
-			return false;
-		} else {
-			printf("Setting BPS to %d successful.\n", targetBPS); 
-			changedBPS = true;
-		}
-	}
+	// which channels the radio supports / scans (also used for the spectrum measurement)
+	if(getParam("SC", sc) && sc != 0) scanMask_ = sc;
 
 	// Unencrypted until paired (linkKeysChanged() switches it on): an XBee may still encrypt from before a restart
-	if(sendStringAndWaitForOK("ATEE=0") == false) printf("Couldn't switch encryption off (EE=0)\n");
-	encryptionKnown_ = true;
+	encryptionKnown_ = setParam("EE", 0, 1);
 	encrypting_ = false;
 
-	if(sendStringAndWaitForOK("ATWR") == false) {
-		printf("Couldn't write config!\n");
-		return false;
+	std::vector<uint8_t> resp;
+	std::string name = nodeName_.substr(0, MAX_NAME_LENGTH);
+	if(!name.empty()) apiCommand("NI", (const uint8_t*)name.c_str(), name.size(), resp);
+
+	if(save) {
+		if(apiCommand("WR", nullptr, 0, resp, 2000)) printf("XBee: API mode at %lu bps saved\n", XBEE_BPS);
+		else printf("XBee: could not save the settings\n"); // works until the next power-up, then provision() again
 	}
-
-	// we have changed the BPS successfully?
-	if(changedBPS) {
-		printf("Closing and reopening serial at %dbps\n", targetBPS);
-		leaveATMode();
-		uart_->end();
-		uart_->begin(targetBPS);
-		enterATModeIfNecessary();
-		if(sendStringAndWaitForOK("AT") == false) return false;
-		currentBPS_ = targetBPS;
-	}
-
-	setAPIMode(true);
-
-	leaveATMode();
-
-	initialized_ = true;
-
 	return true;
 }
 
 bool MXBProtocol::step() {
 	if(failsafeMissing()) return false;
-	if(encryptionPending_ && apiMode_) applyEncryption();
-	int packetsHandled = 0;
-	while(!pendingRX_.empty()) {
-		PendingPacket pp = pendingRX_.front();
-		pendingRX_.pop_front();
-		MProtocol::incomingPacket(pp.addr, pp.packet);
-	}
-	while(available()) {
-		if(apiMode_) {
+	if(ready_) {
+		if(encryptionPending_) applyEncryption();
+		while(!pendingRX_.empty()) {
+			PendingPacket pp = pendingRX_.front();
+			pendingRX_.pop_front();
+			MProtocol::incomingPacket(pp.addr, pp.packet);
+		}
+		while(uart_->available()) {
 			NodeAddr srcAddr;
 			uint8_t rssi;
 			MPacket packet;
-			if(receiveAPIMode(srcAddr, rssi, packet) == false) {
-				//printf("receiveAPIMode(): Failure\n");
-				continue;
-			}
-			//printf("Received packet from %lx:%lx type %d\n", srcAddr.addrHi(), srcAddr.addrLo(), packet.type);
-			MProtocol::incomingPacket(srcAddr, packet);
-			packetsHandled++;
-		} else {
-			printf("Stuff available but not in API mode\n");
+			if(receivePacket(srcAddr, rssi, packet)) MProtocol::incomingPacket(srcAddr, packet);
 		}
 	}
 
 	return MProtocol::step();
 }
-
-
-bool MXBProtocol::setAPIMode(bool onoff) {
-	if(onoff == true) {
-		if(apiMode_ == true) {
-			return false;
-		}
-
-		enterATModeIfNecessary();
-		if(sendStringAndWaitForOK("ATAP=2") == true) {
-			apiMode_ = true;
-			leaveATMode();
-			return true;
-		} else {
-			leaveATMode();
-		}
-	} else {
-		if(apiMode_ == false) {
-			printf("Not in API mode\n");
-			return false;			
-		}
-
-		uint32_t arg = 0;
-		if(sendAPIModeATCommand(1, "AP", arg) == true) {
-			apiMode_ = false;
-			return true;
-		}
-	}
-	return false;
-}
-
-bool MXBProtocol::enterATModeIfNecessary() {
-	if(isInATMode()) {
-		return true;
-	}
-
-	int numDiscardedBytes = 0;
-
-	for(int timeout = 0; timeout < 1000; timeout++) {
-		if(uart_->available()) {
-			printf("discarding ");
-			while(uart_->available())  {
-				uart_->read();
-				printf(".");
-				numDiscardedBytes++;
-			}
-		}
-		delay(1);
-	}
-
-	uart_->write("+++");
-	delay(1000);
-
-	bool success = false;
-
-	for(int timeout = 0; timeout < 1200 && !success; timeout++) {
-		unsigned char c;
-
-		while(uart_->available()) {
-			c = uart_->read();
-			if(c == 'O') {
-				if(!uart_->available()) delay(1);
-				if(!uart_->available()) continue;
-				c = uart_->read();
-				if(c == 'K') {
-					if(!uart_->available()) delay(1);
-					if(!uart_->available()) continue;
-					c = uart_->read();
-					if(c == '\r') {
-						success = true;
-						break;
-					} else {
-						numDiscardedBytes++;
-					}
-				} else {
-					numDiscardedBytes++;
-				}
-			} else {
-				numDiscardedBytes++;
-			}
-		}
-
-		if(!success) delay(1);
-	}
-
-
-	if(success) {
-		if(numDiscardedBytes) {
-			printf(" discarded %d bytes while entering AT mode...", numDiscardedBytes);
-		}
-		atmode_millis_ = millis();
-		atmode_ = true;
-				
-		return true;
-	}
-
-	printf("no response entering AT mode. ");
-	return false;
-}
-
-bool MXBProtocol::isInATMode() {
-	if(atmode_ == false) return false;
-	unsigned long m = millis();
-	if(atmode_millis_ < m) {
-		if(m - atmode_millis_ < atmode_timeout_) return true;
-	} else {
-		if(ULONG_MAX - m + atmode_millis_ < atmode_timeout_) return true;
-	}
-	atmode_ = false;
-	return false;
-}
-
-bool MXBProtocol::leaveATMode() {
-	if(!isInATMode()) {
-		return true;
-	}
-	if(debug_ & DEBUG_PROTOCOL) printf("Sending ATCN to leave AT Mode\n");
-	if(sendStringAndWaitForOK("ATCN") == true) {
-		if(debug_ & DEBUG_PROTOCOL) printf("Successfully left AT Mode\n");
-		atmode_ = false;
-		delay(1100);
-		return true;
-	}
-
-	if(debug_ & DEBUG_PROTOCOL) printf("no response to ATCN\n");
-	return false;
-}
-
-bool MXBProtocol::changeBPSTo(uint32_t bps, bool stayInAT) {
-	uint32_t paramVal;
-	switch(bps) {
-	case 1200:   paramVal = 0x0; break;
-	case 2400:   paramVal = 0x1; break;
-	case 4800:   paramVal = 0x2; break;
-	case 9600:   paramVal = 0x3; break;
-	case 19200:  paramVal = 0x4; break;
-	case 38400:  paramVal = 0x5; break;
-	case 57600:  paramVal = 0x6; break;
-	case 115200: paramVal = 0x7; break;
-	case 230400: paramVal = 0x8; break;
-	case 460800: paramVal = 0x9; break;
-	case 921600: paramVal = 0xa; break;
-	default:     paramVal = bps; break;
-	}
-
-	printf("Sending ATBD=%x\n", (unsigned int)paramVal);
-	if(sendStringAndWaitForOK(String("ATBD=")+String(paramVal, HEX)) == false) return false;
-
-	if(stayInAT == false) leaveATMode();
-	currentBPS_ = bps;
-
-	return true;
-}
-
-bool MXBProtocol::setConnectionInfo(uint8_t chan, uint16_t pan, bool stayInAT) {
-	chan_ = chan;
-	pan_ = pan;
-
-	enterATModeIfNecessary();
-
-	if(sendStringAndWaitForOK(String("ATCH=")+String(chan, HEX)) == false) {
-		if(debug_ & DEBUG_PROTOCOL) printf("ERROR: Setting channel to 0x%x failed!\n", chan);
-		if(!stayInAT) leaveATMode();
-		return false;
-	} 
-	if(sendStringAndWaitForOK(String("ATID=")+String(pan, HEX)) == false) {
-		if(debug_ & DEBUG_PROTOCOL) printf("ERROR: Setting PAN to 0x%x failed!\n", pan);
-		if(!stayInAT) leaveATMode();
-		return false;
-	}
-	if(sendStringAndWaitForOK("ATMY=FFFE") == false) {
-		if(debug_ & DEBUG_PROTOCOL) printf("ERROR: Setting MY to 0xfffe failed!\n");
-		if(!stayInAT) leaveATMode();
-		return false;
-	}
-
-	if(!stayInAT) leaveATMode();
-
-	return true;
-}
-
-bool MXBProtocol::getConnectionInfo(uint8_t& chan, uint16_t& pan, bool stayInAT) {
-	enterATModeIfNecessary();
-
-	String retval;
-
-	retval = sendStringAndWaitForResponse("ATCH");
-	if(retval == "") return false;
-	chan = strtol(retval.c_str(), 0, 16);
-	delay(1);
-
-	retval = sendStringAndWaitForResponse("ATID");
-	if(retval == "") return false;
-	pan = strtol(retval.c_str(), 0, 16);
-	delay(1);
-
-	if(!stayInAT) leaveATMode();
-	return true;
-}
-
-void MXBProtocol::setDebugFlags(DebugFlags debug) {
-	debug_ = debug;
-}
-
 
 bool MXBProtocol::transmitRawBroadcast(const MPacket& packet) {
 	NodeAddr addr;
@@ -453,6 +192,7 @@ bool MXBProtocol::transmitRawBroadcast(const MPacket& packet) {
 }
 
 bool MXBProtocol::transmitRaw(const NodeAddr& dest, const MPacket& packet) {
+	if(!ready_) return false;
 	uint8_t buf[11+sizeof(packet)];
 	// Unicasts with acknowledgement (MAC retries, see MM in init()); broadcasts can't be acknowledged.
 	// Telemetry (state packets) goes out without: with acknowledged traffic in both directions -- control packets
@@ -462,9 +202,11 @@ bool MXBProtocol::transmitRaw(const NodeAddr& dest, const MPacket& packet) {
 	// packets/s with gaps under ~100 ms even at 25 Hz telemetry. Telemetry is a periodic state, the newest
 	// value counts: an occasional lost packet doesn't matter.
 	bool ack = !(dest.addrHi() == 0 && dest.addrLo() == 0xffff) && packet.type != MPacket::PACKET_TYPE_STATE;
+	uint8_t frameID = 0;
+	if(ack && packet.type == MPacket::PACKET_TYPE_CONTROL) ack = controlAck(dest, packet.payload.control.estop, frameID);
 
 	buf[0] = 0x0;  // transmit request - 64bit frame. This is deprecated.
-	buf[1] = 0x0;  // no response frame
+	buf[1] = frameID;  // 0: no response frame
 	buf[2] = (dest.addrHi() >> 24) & 0xff;
 	buf[3] = (dest.addrHi() >> 16) & 0xff;
 	buf[4] = (dest.addrHi() >> 8) & 0xff;
@@ -488,24 +230,39 @@ bool MXBProtocol::transmitRaw(const NodeAddr& dest, const MPacket& packet) {
 	return send(frame);
 }
 
-bool MXBProtocol::available() {
-	if(isInATMode()) leaveATMode();
-	return uart_->available();
+// A packet nobody acknowledges takes the XBee 76 ms instead of 12 (retries). With a droid switched off or out of range,
+// the control packets to it would queue up for 2 s: hardly anything from other nodes gets received, and an E-stop waits
+// at the end of the queue. So after GONE_AFTER missing acknowledgements in a row control packets go out without, except
+// one every GONE_PROBE_MS to see whether the receiver is back, and E-stops.
+bool MXBProtocol::controlAck(const NodeAddr& dest, bool estop, uint8_t& frameID) {
+	if(!controlAcks_ && !estop) return false;
+	size_t i = 0;
+	while(i < ackStates_.size() && !(ackStates_[i].addr == dest)) i++;
+	if(i == ackStates_.size()) {
+		if(i >= 255) return true;
+		ackStates_.push_back({dest, 0, 0});
+	}
+	AckState& s = ackStates_[i];
+	if(s.missed >= GONE_AFTER && !estop) {
+		if(millis() - s.probeMS < GONE_PROBE_MS) return false;
+		s.probeMS = millis();
+	}
+	frameID = uint8_t(i + 1);
+	return true;
 }
 
-bool MXBProtocol::receiveAPIMode(NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet) {
-	if(!apiMode_) {
-		printf("Wrong mode.\n");
-		return false;
-	} 
+void MXBProtocol::handleTXStatus(const APIFrame& frame) {
+	if(frame.length() < 3) return;
+	uint8_t id = frame.data()[1], status = frame.data()[2];
+	if(id == 0 || id > ackStates_.size()) return;
+	AckState& s = ackStates_[id - 1];
+	if(status == 0) s.missed = 0;
+	else if(status == 1 && s.missed < GONE_AFTER && ++s.missed == GONE_AFTER) s.probeMS = millis();   // 1: no ACK
+}
 
+bool MXBProtocol::receivePacket(NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet) {
 	APIFrame frame;
-
-	if(receive(frame) != true) {
-		//printf("receive(): failure\n");
-		return false;
-	}
-	return unpackRXFrame(frame, srcAddr, rssi, packet);
+	return receive(frame) && unpackRXFrame(frame, srcAddr, rssi, packet);
 }
 
 bool MXBProtocol::unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet) {
@@ -535,6 +292,13 @@ bool MXBProtocol::unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rss
 		printf("Source addr: 0x%0lx:%0lx \n", srcAddr.addrHi, srcAddr.addrLo);
 		printf("Source: %d Type: %d Seqnum: %d\n", packet.source, packet.type, packet.seqnum);
 #endif
+	} else if(frame.data()[0] == APIFrame::TXSTATUS) {
+		handleTXStatus(frame);
+		return false;
+	} else if(frame.data()[0] == APIFrame::MODEMSTATUS) { // e.g. after the XBee's start
+		return false;
+	} else if(frame.isATResponse()) { // too late for apiCommand()
+		return false;
 	} else {
 		printf("Unknown frame type 0x%x (%d):", frame.data()[0], frame.length());
 		for(int i = 0; i < frame.length() && i < 40; i++) printf(" %02x", frame.data()[i]);
@@ -547,20 +311,13 @@ bool MXBProtocol::unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rss
 		printf("\n");
 	}
 
-	uint8_t crc = packet.calculateCRC();
-	if(packet.calculateCRC() != packet.crc) {
-		if(debug_ & DEBUG_XBEE_COMM) {
-			printf("Error: Wrong CRC 0x%x, expected 0x%x\n", crc, packet.crc);
-		}
-		return false;
-	}
-
-	return true;
+	return packet.calculateCRC() == packet.crc;
 }
 
 bool MXBProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAddr&)> fn, 
                                 NodeAddr& addr, MPacket& packet, 
                                 bool handleOthers, float timeout) {
+    if(!ready_) return false;
     bool retval = false;
 
     while(!pendingRX_.empty()) {
@@ -579,13 +336,13 @@ bool MXBProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAdd
     unsigned long start = millis(), timeoutMs = timeout > 0 ? (unsigned long)(timeout * 1000.0f) : 0;
     while(true) {
 		if(millis() - start > timeoutMs) break;
-		if(!available()) {
+		if(!uart_->available()) {
     	    delay(1);
 			continue;
 		}
 
 		uint8_t rssi;
-		if(receiveAPIMode(addr, rssi, packet) == false) {
+		if(receivePacket(addr, rssi, packet) == false) {
 			//printf("available, but Receive() failed\n");
 			continue;
 		}
@@ -600,144 +357,11 @@ bool MXBProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAdd
     return false;	
 }
 
-
-String MXBProtocol::sendStringAndWaitForResponse(const String& str, int predelay, bool cr) {
-  	if(debug_ & DEBUG_XBEE_COMM) {
-    	printf("Sending \"%s\"...", str.c_str());
-  	}
-
-    uart_->print(str);
-  	if(cr) {
-  		uart_->print("\r");
-  	}
-
-
-    if(predelay > 0) delay(predelay);
-
-    String retval;
-    if(readString(retval)) {
-    	if(debug_ & DEBUG_XBEE_COMM) {
-    		printf(retval.c_str());
-    		printf(" ");
-    	}
-    	return retval;
-    }
-
-    if(debug_ & DEBUG_PROTOCOL) {
-    	printf("Nothing.\n");
-    }
-    return "";
-}
-  
-bool MXBProtocol::sendStringAndWaitForOK(const String& str, int predelay, bool cr) {
-	printf("Sending \"%s\"\n", str.c_str());
-  	String result = sendStringAndWaitForResponse(str, predelay, cr);
-  	if(result.equals("OK\r")) return true;
-      
-  	if(debug_ & DEBUG_PROTOCOL) {
-    	printf("Expected \"OK\", got \"%s\"... \n", result.c_str());
-  	}
-  return false;
-}
-
-bool MXBProtocol::readString(String& str, unsigned char terminator) {
-	while(true) {
-		int to = 0;
-		while(!uart_->available()) {
-			delay(1);
-			to++;
-			if(debug_ & DEBUG_XBEE_COMM) printf(".");
-			if(to >= timeout_) {
-				if(debug_ & DEBUG_PROTOCOL) printf("Timeout!\n");
-				return false;
-			}
-		}
-		unsigned char c = (unsigned char)uart_->read();
-		str += (char)c;
-		if(c == terminator) return true;
-	}
-}
-
-bool MXBProtocol::sendAPIModeATCommand(uint8_t frameID, const char* cmd, uint32_t& argument, bool request) {
-	if(apiMode_ == false) return false;
-	if(strlen(cmd) != 2) return false;
-
-	uint8_t len = request ? 4 : 5;
-	uint8_t buf[5];
-	buf[0] = 0x08; // AT command
-	buf[1] = frameID;
-	buf[2] = cmd[0];
-	buf[3] = cmd[1];
-	if(!request)
-		buf[4] = uint8_t(argument);
-
-	APIFrame frame(buf, len);
-	
-	if(send(frame) != true) return false;
-
-	bool received = false;
-	for(int i=0; i<10 && received == false; i++) {
-		if(uart_->available()) {
-			if(receive(frame) != true) return false;
-			else if(!frame.isATResponse()) {
-				printf("Ignoring frame of type 0x%x while waiting for AT response\n", frame.data()[0]);
-				continue;
-			} 
-			received = true;
-		} else delay(1);
-	}
-	if(!received) {
-		printf("Timed out waiting for frame reply\n");
-		return false;
-	}
-
-	uint16_t length = frame.length();
-	const uint8_t *data = frame.data();
-
-	printf("API reply (%d bytes): ", length);
-	for(unsigned int i=0; i<length; i++) printf("%x ", data[i]);
-	printf("\n");
-
-	if(length < 5 || (request == true && length < 6)) return false;
-	if(data[0] != 0x88 || data[1] != frameID || data[2] != cmd[0] || data[3] != cmd[1]) return false;
-
-	switch(data[4]) {
-	case 0:
-		printf("API Response: OK.\n");
-		break;
-	case 1:
-		printf("API Response: ERROR.\n");
-		return false;
-		break;
-	case 2:
-		printf("API Response: Invalid Command.\n");
-		return false;
-		break;
-	case 3:
-		printf("API Response: Invalid Parameter.\n");
-		return false;
-		break;
-	default:
-		printf("API Response: Unknown error.\n");
-		return false;
-		break;
-	}
-
-	if(request) {
-		argument = 0;
-		for(unsigned int i=5; i<5+sizeof(argument)&&i<length; i++) {
-			argument <<= 8;
-			argument |= data[i];
-		}
-	}
-	return true;
-}
-
-bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t paramLen, std::vector<uint8_t>& response, unsigned long timeoutMS) {
-	if(!apiMode_ || strlen(cmd) != 2 || paramLen > 16) return false;
+bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t paramLen, std::vector<uint8_t>& response, unsigned long timeoutMS, bool quiet) {
+	if(strlen(cmd) != 2 || paramLen > MAX_NAME_LENGTH) return false;
 	static uint8_t frameID = 0;
 	frameID = (frameID % 250) + 1; // never 0: 0 means "no response"
-	uint8_t buf[4 + 16];
+	uint8_t buf[4 + MAX_NAME_LENGTH];
 	buf[0] = 0x08; // AT command
 	buf[1] = frameID;
 	buf[2] = cmd[0];
@@ -758,6 +382,8 @@ bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t param
 			if(reply.isRXPacket() && unpackRXFrame(reply, pp.addr, rssi, pp.packet)) {
 				if(pendingRX_.size() >= 32) pendingRX_.pop_front();
 				pendingRX_.push_back(pp);
+			} else if(reply.length() > 0 && reply.data()[0] == APIFrame::TXSTATUS) {
+				handleTXStatus(reply);
 			}
 			continue;
 		}
@@ -771,7 +397,7 @@ bool MXBProtocol::apiCommand(const char* cmd, const uint8_t* param, size_t param
 		response.assign(d + 5, d + len);
 		return true;
 	}
-	printf("XBee: no response to AT%s\n", cmd);
+	if(!quiet) printf("XBee: no response to AT%s\n", cmd);
 	return false;
 }
 
@@ -802,6 +428,7 @@ const PairingKey* MXBProtocol::radioKey() const {
 }
 
 bool MXBProtocol::setEncryption(const PairingKey* key) {
+	if(!ready_) return false; // step() catches up
 	if(encryptionKnown_ && !encrypting_ && key == nullptr) return true;
 	if(encryptionKnown_ && encrypting_ && key != nullptr && radioKey_ == *key) return true;
 	std::vector<uint8_t> resp;
@@ -849,6 +476,7 @@ void MXBProtocol::overrideRadioKey(bool active, const PairingKey& key) {
 }
 
 bool MXBProtocol::discoverNodes(float timeout) {
+    if(timeout <= 0) timeout = 5;   // 0: this protocol's usual search
 	if(!BBR_XBEE_ENCRYPTION) return MProtocol::discoverNodes(timeout);
 	PairingKey key = nextKey_.valid ? nextKey_ : ownKey_;
 	foundEncrypted_.clear();
@@ -894,16 +522,29 @@ std::vector<uint8_t> MXBProtocol::availableChannels() {
 }
 
 bool MXBProtocol::setChannel(uint8_t channel) {
-	bool valid = false;
-	for(uint8_t c: availableChannels()) if(c == channel) valid = true;
-	if(!valid) return false;
+	if(!ready_) return false;
+	// Not only availableChannels(): the factory scan mask leaves out 26, our default, and the search has to get back
+	// there. The XBee refuses channels it can't use.
+	if(channel < 0x0B || channel > 0x1A) return false;
+	// The XBee finishes what it is sending first (broadcasts, retries), so its answer can take a while. Asking again
+	// is harmless, and needed: an unanswered command may have switched the channel or not.
 	std::vector<uint8_t> resp;
-	if(!apiCommand("CH", &channel, 1, resp)) return false;
+	bool ok = false;
+	for(int i=0; i<CHANNEL_TRIES && !ok; i++) ok = apiCommand("CH", &channel, 1, resp, CHANNEL_TIMEOUT_MS, i < CHANNEL_TRIES-1);
+	if(!ok) return false;
+	// Packets that came in meanwhile are from the old channel: handle them before chan_ changes, as discovery notes
+	// currentChannel() as the node's channel.
+	while(!pendingRX_.empty()) {
+		PendingPacket pp = pendingRX_.front();
+		pendingRX_.pop_front();
+		MProtocol::incomingPacket(pp.addr, pp.packet);
+	}
 	chan_ = channel;
 	return true;
 }
 
 bool MXBProtocol::measureSpectrum(SpectrumMeasurement& result) {
+	if(!ready_) return false;
 	// ED with scan duration exponent 2: about 61 ms per channel. The reply has one byte per channel of the
 	// scan mask, in ascending order: the energy in -dBm.
 	uint8_t duration = 2;
@@ -1038,22 +679,6 @@ bool MXBProtocol::APIFrame::verifyChecksum(uint8_t checksum) {
 	return false;
 }
 
-MXBProtocol::APIFrame MXBProtocol::APIFrame::atRequest(uint8_t frameID, uint16_t command) {
-	APIFrame frame(4);
-
-	frame.data_[0] = ATREQUEST; // local AT request
-	frame.data_[1] = frameID;
-	frame.data_[2] = (command>>8) & 0xff;
-	frame.data_[3] = command & 0xff;
-	frame.calcChecksum();
-
-	return frame;
-}
-
-bool MXBProtocol::APIFrame::isATRequest() {
-	return data_[0] == ATREQUEST && length_ > 4;
-}
-
 bool MXBProtocol::APIFrame::isATResponse() {
 	return data_[0] == ATRESPONSE && length_ > 4;
 }
@@ -1064,30 +689,6 @@ bool MXBProtocol::APIFrame::is16BitRXPacket() {
 
 bool MXBProtocol::APIFrame::is64BitRXPacket() {
 	return data_[0] == RECEIVE64BIT && length_ > 11;
-}
-
-bool MXBProtocol::APIFrame::unpackATResponse(uint8_t &frameID, uint16_t &command, uint8_t &status, uint8_t** data, uint16_t &length) {
-	if(data_[0] != ATRESPONSE) {
-		return false;
-	} 
-	if(length_ < 5) {
-		printf("AT response too short (%d, need min 5)\n", length_);
-		return false;
-	}
-
-	frameID = data_[1];
-	command = (data_[2]<<8)|data_[3];
-	status = data_[4];
-
-	if(length_ > 5) {
-		*data = &(data_[5]);
-		length = length_-5;
-	} else {
-		*data = NULL;
-		length = 0;
-	}
-
-	return true;
 }
 
 static inline int writeEscapedByte(HardwareSerial* uart, uint8_t byte) {
@@ -1110,8 +711,6 @@ static inline uint8_t readEscapedByte(HardwareSerial* uart) {
 }
 
 bool MXBProtocol::send(const APIFrame& frame) {
-	if(apiMode_ == false) return false;
-	
 	uint16_t length = frame.length();
 	const uint8_t *data = frame.data();
 
@@ -1151,6 +750,13 @@ static bool waitfor(std::function<bool(void)> fn, uint8_t timeout) {
 }
 
 bool MXBProtocol::receive(APIFrame& frame) {
+	bool started = false;
+	if(receiveFrame(frame, started)) return true;
+	if(started) damagedFrames_++;
+	return false;
+}
+
+bool MXBProtocol::receiveFrame(APIFrame& frame, bool& started) {
 	uint8_t byte = 0xff;
 	unsigned long garbageBytes = 0;
 
@@ -1175,7 +781,7 @@ bool MXBProtocol::receive(APIFrame& frame) {
 		//printf("No start delimiter\n");
 		return false;
 	}
-	//printf("Start delimiter found\n");
+	started = true;
 
 	//if(!uart_->available()) delayMicroseconds(200);
 	//if(!uart_->available()) return false;	

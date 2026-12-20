@@ -24,7 +24,17 @@ MTransmitter::MTransmitter(MProtocol *proto):
     axes_.push_back({ "Axis 16", MControlPacket::BITDEPTH4, (1<<(MControlPacket::BITDEPTH4-1))-1 });
     axes_.push_back({ "Axis 17", MControlPacket::BITDEPTH4, (1<<(MControlPacket::BITDEPTH4-1))-1 });
     axes_.push_back({ "Axis 18", MControlPacket::BITDEPTH4, (1<<(MControlPacket::BITDEPTH4-1))-1 });
-    for(auto& v: secondary_) v = 0.5f;
+}
+
+// The other half of a remote pair: "R" + the counterpart's name, in order (see the header)
+AxisID MTransmitter::addAxis(const std::string& name, uint8_t bitDepth) {
+    if(axes_.size() < NUM_PRIMARY || axes_.size() >= 2 * NUM_PRIMARY) return AXIS_INVALID;
+    const Axis& twin = axes_[axes_.size() - NUM_PRIMARY];
+    if(name != "R" + twin.name) return AXIS_INVALID;
+    Axis axis = twin;      // its bit depth and resting value
+    axis.name = name;
+    axes_.push_back(axis);
+    return AxisID(axes_.size() - 1);
 }
 
 bool MTransmitter::transmit(){
@@ -32,7 +42,7 @@ bool MTransmitter::transmit(){
 
     packet.type = MPacket::PACKET_TYPE_CONTROL;
     MControlPacket& p = packet.payload.control;
-    for(uint8_t i=0; i<axes_.size(); i++) {
+    for(uint8_t i=0; i<NUM_PRIMARY && i<axes_.size(); i++) {
         p.setAxis(i, axes_[i].value, UNIT_RAW);
     }
     p.primary = primary_;
@@ -53,10 +63,10 @@ bool MTransmitter::transmit(){
     // One sequence number per control frame, the same for every receiver.
     protocol_->bumpSeqnum();
 
-    if(sendsSecondary_) { // remote pair mode: the right half's packet right after the left half's
+    if(sendsSecondary()) { // remote pair mode: the right half's packet right after the left half's
         MPacket packet2;
         packet2.type = MPacket::PACKET_TYPE_CONTROL;
-        for(uint8_t i=0; i<NUM_SECONDARY; i++) packet2.payload.control.setAxis(i, secondary_[i], UNIT_UNITY);
+        for(uint8_t i=0; i<NUM_PRIMARY; i++) packet2.payload.control.setAxis(i, axes_[NUM_PRIMARY + i].value, UNIT_RAW);
         packet2.payload.control.primary = false;
         packet2.payload.control.estop = p.estop;
         packet2.payload.control.heartbeatActive = p.heartbeatActive;

@@ -29,7 +29,7 @@ public:
     virtual uint8_t numTransmitterTypes() override { return 2; }
     virtual uint8_t numChannels(uint8_t transmitterType) override { return 19; }
 
-    virtual bool discoverNodes(float timeout = 5) override;
+    virtual bool discoverNodes(float timeout = 0) override;   // 0: 5 s
     //! Pairs; if the node was discovered on another channel, pairs there and then moves it to ours ("adopting" it).
     virtual bool pairWith(const NodeDescription& descr) override;
     virtual bool changeChannel(uint8_t channel, float timeout = 3.0f) override;
@@ -80,7 +80,8 @@ public:
      * setNextPairingKey() gave another one (another builder's droid). Compiled in with BBR_PAIRING_KEY (32 hex
      * digits, from scripts/bbr_pairing_key.py), else set here. Without a key the node can't pair.
      */
-    void setPairingKey(const PairingKey& key);
+    virtual bool supportsPairingKeys() override { return true; }
+    virtual void setPairingKey(const PairingKey& key) override;
     /**
      * The key new Monaco protocols start with: BBR_PAIRING_KEY if compiled in, else none until an application
      * sets one (a remote's default password, Monaco Deck's settings, the simulator's --password). Existing
@@ -88,11 +89,9 @@ public:
      */
     static void setDefaultPairingKey(const PairingKey& key) { defaultKey() = key; }
     static const PairingKey& defaultPairingKey() { return defaultKey(); }
-    void setPairingPassword(const std::string& password) { setPairingKey(PairingKey::fromPassword(password)); }
-    const PairingKey& pairingKey() const { return ownKey_; }
+    virtual const PairingKey& pairingKey() const override { return ownKey_; }
     //! The key for the next pairWith() only (and, on XBee, for discovery until then): another builder's droid.
-    void setNextPairingKey(const PairingKey& key) { nextKey_ = key; }
-    void setNextPairingPassword(const std::string& password) { setNextPairingKey(PairingKey::fromPassword(password)); }
+    virtual void setNextPairingKey(const PairingKey& key) override { nextKey_ = key; }
     //! The key ID the node announced in the last challenge (after PAIRING_ERROR_WRONG_PASSWORD: ask for its password)
     uint32_t lastChallengeKeyID() const { return lastChallengeKeyID_; }
     //! The key a paired node's link uses, or nullptr
@@ -157,21 +156,17 @@ public:
 
 
     //! Asks a droid to reset its latched E-stop (only works if the droid allows it, see Receiver::setRemoteEstopReset()).
-    bool resetRemoteEstop(const NodeDescription& node);
+    virtual bool requestEstopReset(const NodeDescription& node) override;
 
-    //! Why the last pairWith() failed (PAIRING_ERROR_NONE if it succeeded).
-    enum PairingError { PAIRING_ERROR_NONE, PAIRING_ERROR_TIMEOUT, PAIRING_ERROR_REFUSED, PAIRING_ERROR_PEER_TOO_OLD, PAIRING_ERROR_PEER_TOO_NEW,
-                        PAIRING_ERROR_WRONG_PASSWORD, PAIRING_ERROR_NO_KEY, PAIRING_ERROR_PEER_NO_KEY, PAIRING_ERROR_NOT_AUTHENTIC,
-                        PAIRING_ERROR_TOO_MANY };
-    PairingError lastPairingError() const { return lastPairingError_; }
-    static const char* pairingErrorText(PairingError e);
+    //! Why the last pairWith() failed (PAIRING_ERROR_NONE if it succeeded). The codes: Protocol::PairingError.
+    virtual PairingError lastPairingError() const override { return lastPairingError_; }
     /**
      * A paired node that announced another protocol version (in its came-alive or discovery packets, or a pairing
      * reply): e.g. the droid got new firmware, the remote didn't. Its packets are ignored (except pairing) until
      * the versions match again. PAIRING_ERROR_PEER_TOO_OLD / _TOO_NEW, or PAIRING_ERROR_NONE if it matches or
      * isn't known; pairingErrorText() says what to do.
      */
-    PairingError versionError(const NodeAddr& addr) const;
+    virtual PairingError versionError(const NodeAddr& addr) const override;
     //! The Monaco protocol version a node announced in discovery (MONACO_PROTOCOL_VERSION for BLE, which doesn't say).
     uint8_t discoveredProtocolVersion(const NodeAddr& addr) const { auto it = discoveredVersions_.find(addr); return it == discoveredVersions_.end() ? 0 : it->second; }
 
@@ -208,6 +203,13 @@ protected:
     bool handleActionRequest(const NodeAddr& addr, MConfigPacket& packet);
     struct HeartbeatState { uint8_t value = 0; unsigned long changedMS = 0; bool valid = false; };
     std::map<NodeAddr, HeartbeatState> heartbeats_, secondaryHeartbeats_; // primary and secondary packets apart
+    bool controlPaused_ = false;
+    struct ControlPause {
+        ControlPause(MProtocol* p);
+        ~ControlPause() { p_->controlPaused_ = before_; }
+        MProtocol* p_;
+        bool before_;
+    };
     //! Takeover (see Protocol::activeTransmitter()): since when an inactive transmitter holds a button, in its
     //! primary and its secondary packets. True once it has been held for the takeover hold time.
     std::map<NodeAddr, unsigned long> holdStartPrimary_, holdStartSecondary_;
@@ -234,6 +236,7 @@ protected:
     bool pairWithOnCurrentChannel(const NodeDescription& descr);
     void discoverOnCurrentChannel(MPacket& discoveryPacket, float timeout);
     void sendComealiveNow();
+    void stepComealive();
     MPacket makeComealivePacket();
     //! Answers a parameter request (server side). Returns false for an ERROR reply.
     bool handleParameterRequest(const NodeAddr& addr, MConfigPacket& packet);
@@ -274,6 +277,12 @@ protected:
 	MPacket::PacketSource source_ = MPacket::PACKET_SOURCE_LEFT_REMOTE;
     bool primary_ = true;
     bool sentComealive_;
+    //! A droid that has lost its pairing (firmware upload) depends on its partner hearing the COMEALIVE, and a
+    //! broadcast can get lost, or the partner is switched on later. So it is repeated until somebody has paired,
+    //! with pauses that double up to COMEALIVE_MAX_MS. Not after an unpairing: that one was wanted.
+    static constexpr unsigned long COMEALIVE_MAX_MS = 30000;
+    bool repeatComealive_ = true;
+    unsigned long comealiveMS_ = 0, comealivePauseMS_ = 2000;
 };
 
 }; // rmt

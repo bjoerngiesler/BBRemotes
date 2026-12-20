@@ -5,6 +5,8 @@
 //   make -C test/host check
 //   ./test/host/build/bbr_tests --print-golden     prints the current packet bytes (to update the golden values)
 #include <LibBBRemotes.h>
+#include "XBeeSim.h"
+#include "MCS/ESP/BBRESPSendQueue.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -49,6 +51,12 @@ public:
     // Pairing packets as broadcasts with a target (as ESP-NOW does), if set
     bool broadcastPairing = false;
     int keyChanges = 0;
+    void setComealivePause(unsigned long ms) { comealivePauseMS_ = ms; }
+    int comealives() const {
+        int n = 0;
+        for(auto& s: sent) if(s.broadcast && s.packet.type == MPacket::PACKET_TYPE_PAIRING && s.packet.payload.pairing.type == MPairingPacket::PAIRING_COMEALIVE) n++;
+        return n;
+    }
     virtual bool pairingByBroadcast() override { return broadcastPairing; }
     virtual bool isOwnAddressSuffix(const uint8_t s[3]) override { uint8_t o[3]; addressSuffix(self, o); return memcmp(o, s, 3) == 0; }
     virtual void linkKeysChanged() override { keyChanges++; }
@@ -147,6 +155,34 @@ static void checkGolden(const char* what, const MPacket& p, const char* expected
     if(printGolden) { ::printf("golden %-10s %s\n", what, got.c_str()); return; }
     checks++;
     if(got != expected) { failures++; ::printf("FAIL golden %s:\n  got      %s\n  expected %s\n", what, got.c_str(), expected); }
+}
+
+// A centred stick has to arrive as exactly 0: 10 and 8 bit have no step for it, and a droid crept on the rest.
+static void testAxisCentre() {
+    MControlPacket c;
+    AxisMix centred(AXIS_JOY_H, INTERP_LIN_CENTERED), inverted(AXIS_JOY_H, INTERP_LIN_CENTERED_INV);
+    for(int a = 0; a < 10; a++) {
+        memset((void*)&c, 0, sizeof(c));
+        c.setAxis(a, 0, UNIT_UNITY_CENTERED);
+        CHECK(c.getAxis(a, UNIT_UNITY_CENTERED) == 0);
+        CHECK(c.getAxis(a, UNIT_UNITY) == 0.5f);
+        CHECK(centred.compute(c.getAxis(a, UNIT_UNITY), 0, 1, 0, 0, 1) == 0);
+        CHECK(inverted.compute(c.getAxis(a, UNIT_UNITY), 0, 1, 0, 0, 1) == 0);
+        c.setAxis(a, -1, UNIT_UNITY_CENTERED); CHECK(c.getAxis(a, UNIT_UNITY_CENTERED) == -1);
+        c.setAxis(a, 1, UNIT_UNITY_CENTERED);  CHECK(c.getAxis(a, UNIT_UNITY_CENTERED) == 1);
+        float last = -2;                       // still strictly rising, one step at a time
+        for(int raw = 0; raw < (a < 5 ? 1024 : 256); raw++) {
+            c.setAxis(a, raw, UNIT_RAW);
+            float v = c.getAxis(a, UNIT_UNITY_CENTERED);
+            CHECK(v > last);
+            last = v;
+        }
+    }
+    for(int a = 10; a < 19; a++) {             // battery and buttons: 0 stays 0
+        memset((void*)&c, 0, sizeof(c));
+        CHECK(c.getAxis(a, UNIT_UNITY) == 0);
+        c.setAxis(a, 1, UNIT_UNITY); CHECK(c.getAxis(a, UNIT_UNITY) == 1);
+    }
 }
 
 static void testWireFormat() {
@@ -260,7 +296,8 @@ struct RecordingCentral: BLECentral {
     std::vector<std::vector<uint8_t>> writes;
     bool begin(const std::string&) override { return true; }
     void end() override {}
-    bool scan(float, std::vector<Device>&) override { return true; }
+    std::vector<Device> devices;   // what a scan finds
+    bool scan(float, std::vector<Device>& found) override { found = devices; return true; }
     bool connect(const NodeAddr&, bool) override { return true; }
     void disconnect() override {}
     bool isConnected() override { return true; }
@@ -273,7 +310,50 @@ struct FakeBB8: SpheroProtocol {
         pairedNodes_.push_back(n);
         syncInputs(n);
     }
+    void poll() { answerChar_ = 1; pollAnswers(); }
 };
+}
+
+// Commercial droids don't announce a droid type: discovery takes it from the name.
+template<class P> struct ScanningBLE: P {
+    void use(BLECentral* c) { this->central_ = c; }
+};
+static void testBLEDiscoveredTypes() {
+    auto device = [](int i, const char* name) { BLECentral::Device d; d.addr = addr(i); d.name = name; return d; };
+    auto devices = {device(1, "D2-0001"), device(2, "Q5-0002"), device(3, "BB-0003"), device(4, "GB-0004"), device(5, "DROID"), device(6, "TV")};
+    ScanningBLE<SpheroProtocol> s;
+    RecordingCentral* c = new RecordingCentral;   // the protocol deletes it
+    c->devices = devices;
+    s.use(c);
+    CHECK(s.init("Remote") && s.discoverNodes());
+    CHECK(s.numDiscoveredNodes() == 4);
+    CHECK(s.discoveredDroidType(addr(1)) == DROID_TYPE_DIFFERENTIAL);
+    CHECK(s.discoveredDroidType(addr(2)) == DROID_TYPE_DIFFERENTIAL);
+    CHECK(s.discoveredDroidType(addr(3)) == DROID_TYPE_BALANCING_2AXIS);
+    CHECK(s.discoveredDroidType(addr(4)) == DROID_TYPE_BALANCING_2AXIS);
+    CHECK(s.discoveredDroidType(addr(6)) == DROID_TYPE_UNKNOWN);
+    ScanningBLE<DroidDepotProtocol> dd;
+    c = new RecordingCentral;
+    c->devices = devices;
+    dd.use(c);
+    CHECK(dd.init("Remote") && dd.discoverNodes());
+    CHECK(dd.numDiscoveredNodes() == 1 && dd.discoveredDroidType(addr(5)) == DROID_TYPE_DIFFERENTIAL);
+}
+
+// Its battery telemetry must not look like a droid that another remote drives (the "NOT ACTIVE" banner).
+static void testSpheroTelemetry() {
+    FakeBB8 p;
+    NodeDescription n = {};
+    n.addr = addr(42);
+    n.name = "GB-91CC";
+    p.connectTo(new RecordingCentral, n);   // the protocol deletes it
+    int received = 0;
+    Telemetry last;
+    p.setTelemetryReceivedCB([&](Protocol*, const NodeAddr&, uint8_t, const Telemetry& t) { received++; last = t; });
+    unsigned long start = millis();
+    while(received == 0 && millis() - start < 3000) { p.poll(); delay(10); }
+    CHECK(received == 1);
+    CHECK(last.activeTransmitter && !last.estopLatched);
 }
 
 static void testSpheroBB8Roll() {
@@ -921,6 +1001,45 @@ static const NodeDescription* pairedEntry(Protocol& p, const NodeAddr& a) {
     return nullptr;
 }
 
+// A droid without pairings repeats its COMEALIVE until its remote hears one and pairs again
+static void testComealiveRepeat() {
+    RemoteAndDroid t;
+    CHECK(t.discoverAndPair());
+    t.droid.setCommTimeoutWatchdog(0.1f, [](Protocol*, float) {});
+    t.remote.setNodeCameAliveCB([&t](const NodeAddr& a, const MPairingPacket&) { if(t.remote.isPaired(a)) t.remote.pairWith(t.droidDescr); });
+    auto stepFor = [&t](unsigned long ms) { for(unsigned long s = millis(); millis() - s < ms; delay(1)) { t.droid.step(); t.bus.pump(); } };
+
+    // The droid's pairing is gone (firmware upload) and the first two COMEALIVEs get lost
+    t.droid.removePaired(t.remote.self);
+    t.droid.sent.clear();
+    t.droid.setComealivePause(20);
+    int lost = 0;
+    t.bus.tap = [&](Bus::Msg& m) { return !(m.from == t.droid.self && m.packet.type == MPacket::PACKET_TYPE_PAIRING && m.packet.payload.pairing.type == MPairingPacket::PAIRING_COMEALIVE && lost++ < 2); };
+    stepFor(200);   // due at 0, 20, 60 ms; without the pairing another one at 140 ms
+    CHECK(t.droid.comealives() == 3);
+    CHECK(pairedEntry(t.droid, t.remote.self) != nullptr);
+
+    // Unpaired on purpose: silent, although the remote would still answer
+    t.droid.removePaired(t.remote.self);
+    t.droid.sent.clear();
+    stepFor(200);
+    CHECK(t.droid.comealives() == 0);
+    CHECK(t.droid.pairedNodes().empty());
+
+    // Nobody there: the pauses double
+    TestProtocol alone;
+    alone.init("Alone"); alone.createReceiver(); alone.setComealivePause(20);
+    alone.setCommTimeoutWatchdog(0.1f, [](Protocol*, float) {});
+    for(unsigned long s = millis(); millis() - s < 220; delay(1)) alone.step();   // 0, 20, 60, 140 ms, next at 300
+    CHECK(alone.comealives() == 4);
+
+    // Transmitters (remotes, Deck) announce themselves once
+    TestProtocol tx;
+    tx.init("Tx"); tx.createTransmitter(); tx.setComealivePause(5);
+    for(unsigned long s = millis(); millis() - s < 50; delay(1)) tx.step();
+    CHECK(tx.comealives() == 1);
+}
+
 static void testPairing() {
     RemoteAndDroid t;
     // Discovery: the droid answers, with name and roles
@@ -1216,9 +1335,7 @@ static void testVersions(const std::string& dir) {
 // without renewal, on link loss and on an E-stop; buttons in control packets fire nothing
 static void testActions() {
     RemoteAndDroid t;
-    ActionRegistry reg, remoteReg;
-    t.droid.setActionRegistry(&reg);
-    t.remote.setActionRegistry(&remoteReg);
+    ActionRegistry& reg = t.rx->actions();
     static int waves = 0;
     static bool door = false, extend = false;
     waves = 0; door = extend = false;
@@ -1281,10 +1398,12 @@ static void testActions() {
     CHECK(t.remote.performAction(d, 0, 1, ACTION_OFF, &st));
     CHECK(!extend && !st);                                      // stopped on request
     // sendAction: the same request without waiting for the answer (a remote's loop renewing a hold); the
-    // answer reaches the remote later and is dropped there
+    // node doesn't answer
+    size_t before = t.droid.sent.size();
     CHECK(t.remote.sendAction(d, 0, 1, ACTION_ON));
     t.bus.pump();
     CHECK(extend);
+    CHECK(t.droid.sent.size() == before);
     t.remote.step();
     CHECK(t.remote.sendAction(d, 0, 1, ACTION_OFF));
     t.bus.pump();
@@ -1300,6 +1419,7 @@ static void testActions() {
     e.payload.control.estop = true;
     e.crc = e.calculateCRC();
     t.droid.deliver(t.remote.self, e);
+    CHECK(!extend);                                             // at once, not in the next step()
     t.droid.step();
     CHECK(!extend);
     CHECK(!t.remote.performAction(d, 0, 0, ACTION_ON));
@@ -1317,6 +1437,12 @@ static void testActions() {
     CHECK(door);
     CHECK(!t.remote.performAction(d, 0, 0, ACTION_ON));
     CHECK(waves == 2);
+
+    // A node without a receiver (a remote) has no actions, and says so
+    NodeDescription r = d;
+    r.addr = t.remote.self;
+    CHECK(t.droid.retrieveActions(r, gs));
+    CHECK(gs.empty());
 }
 
 // ParameterRegistry::save() / load(): values by name, and a group that lost parameters in a firmware update (its
@@ -1364,6 +1490,31 @@ static void testParameterStorage() {
     narrower.group("Drive").add("speed", speed3).range(0, 1);
     CHECK(narrower.load());
     CHECK_NEAR(speed3, 0.5f);
+
+    // Stored with the protocol: restore() loads them, also when the protocol itself has no stored state
+    float speed4 = 0;
+    ParameterRegistry own;
+    RemoteAndDroid t;
+    t.droid.setParameterRegistry(&own);
+    CHECK(&t.droid.parameters() == &own);
+    t.droid.parameters().group("Drive").add("speed", speed4).range(0, 2);
+    t.droid.restore();
+    CHECK_NEAR(speed4, 0);                                      // not without storage functions
+    CHECK(!own.hasStorageFunctions());
+    t.droid.setParameterStorageFunctions(read, write);
+    CHECK(own.hasStorageFunctions());
+    CHECK(!t.droid.restore());
+    CHECK_NEAR(speed4, 1.5f);
+
+    // A registry with its own storage functions is left to the app: restore() doesn't overwrite unsaved values
+    float speed5 = 0.7f;
+    ParameterRegistry apart;
+    apart.setStorageFunctions(read, write);
+    apart.group("Drive").add("speed", speed5).range(0, 2);
+    RemoteAndDroid t2;
+    t2.droid.setParameterRegistry(&apart);
+    t2.droid.restore();
+    CHECK_NEAR(speed5, 0.7f);
 }
 
 static void testParameters() {
@@ -1647,6 +1798,198 @@ static void testProtocolRegistration() {
     PF::setMemoryWriteFunction([](uint8_t, const void*, size_t) { return false; });
 }
 
+// ---------------------------------------------------------------------------------------------------------
+// The XBee's start, against a simulated one, with a droid that keeps sending
+static void testXBeeStart() {
+    MPacket packet;
+    memset(&packet, 0, sizeof(packet));
+    packet.type = MPacket::PACKET_TYPE_STATE;
+    packet.crc = packet.calculateCRC();
+    const std::vector<uint8_t> radio((uint8_t*)&packet, (uint8_t*)&packet + sizeof(packet));
+
+    struct { uint8_t bd, ap; const char* what; } cases[] = {{8, 0, "230400, transparent (set up by BBRemotes up to 1.1)"}, {3, 0, "new XBee"}};
+    for(auto& c: cases) {
+        ::printf("XBee: %s\n", c.what);
+        XBeeSim xbee(c.bd, c.ap, radio);
+        {
+            MXBProtocol p;
+            CHECK(p.init("A node name of over 20 characters", DEFAULT_RCHAN, DEFAULT_RPAN, &xbee.host));
+            CHECK(xbee.plusses == 1);
+            CHECK(xbee.saves == 1);
+        }
+        // from now on it starts in API mode, also after a power-up, without text mode and without saving again
+        xbee.powerUp();
+        MXBProtocol p;
+        unsigned long start = millis();
+        CHECK(p.init("Node", DEFAULT_RCHAN, DEFAULT_RPAN, &xbee.host));
+        CHECK(millis() - start < 1000);
+        CHECK(xbee.plusses == 1);
+        CHECK(xbee.saves == 1);
+        CHECK(p.hwAddress().addrHi() == 0x13a200 && p.hwAddress().addrLo() == 0x423e4b84);
+        start = millis();
+        while(millis() - start < 200) { p.step(); delay(5); }
+        CHECK(p.transmitRawBroadcast(packet));
+        CHECK(p.setChannel(uint8_t(0x0f)));
+        CHECK(p.currentChannel() == 0x0f);
+        CHECK(xbee.packetsSent > 0);
+        xbee.powerDown();
+        CHECK(xbee.saved().at("AP")[0] == 2 && xbee.saved().at("BD")[0] == 8 && xbee.saved().at("CH")[0] == DEFAULT_RCHAN);
+        CHECK(xbee.saved().at("NI").size() == 20);
+        CHECK(xbee.active().at("CH")[0] == 0x0f);
+        CHECK(xbee.active().at("MY") == (std::vector<uint8_t>{0xff, 0xfe}));
+        CHECK(xbee.active().at("NI") == (std::vector<uint8_t>{'N', 'o', 'd', 'e'}));
+    }
+}
+
+// The search visits every channel and must end on ours, even if the XBee answers late or a command gets lost.
+static void testXBeeSearch() {
+    MPacket packet;
+    memset(&packet, 0, sizeof(packet));
+    packet.type = MPacket::PACKET_TYPE_PAIRING;
+    MPairingPacket& d = packet.payload.pairing;
+    d.type = MPairingPacket::PAIRING_DISCOVERY_REPLY;
+    d.pairingPayload.discovery.isTransmitter = true;
+    d.pairingPayload.discovery.protocolVersion = MONACO_PROTOCOL_VERSION;
+    d.pairingPayload.discovery.name = "R Remote";
+    packet.crc = packet.calculateCRC();
+    // The scan mask: every channel, or the factory default 12..23, where our own channel (26) isn't in the list
+    struct { uint16_t mask; unsigned delay, lose, visited; } cases[] = {{0xffff, 300, 0, 0xffff}, {0xffff, 0, 2, 0xffff}, {0x1ffe, 0, 0, 0x9ffe}};
+    for(auto& c: cases) {
+        ::printf("XBee search: scan mask %04x, channel answers after %u ms, %u lost\n", c.mask, c.delay, c.lose);
+        XBeeSim xbee(8, 2, std::vector<uint8_t>((uint8_t*)&packet, (uint8_t*)&packet + sizeof(packet)), c.mask);
+        xbee.radioChannel = 0x15;   // the node is on another channel than we are
+        struct PairedXBee: MXBProtocol { void addPaired(const NodeDescription& n) { pairedNodes_.push_back(n); } } p;
+        CHECK(p.init("Node", DEFAULT_RCHAN, DEFAULT_RPAN, &xbee.host));
+        NodeDescription droid = {};
+        droid.addr.fromXBeeAddress(0x13a200, 0x41fee6ac);
+        droid.isReceiver = true;
+        p.addPaired(droid);
+        Transmitter* tx = p.createTransmitter();
+        xbee.channelDelay = c.delay;
+        xbee.loseChannel = c.lose;
+        xbee.channelsVisited = 0;
+        CHECK(p.discoverNodes());
+        CHECK(p.currentChannel() == DEFAULT_RCHAN);
+        CHECK(xbee.channel == DEFAULT_RCHAN);
+        ::printf("other packets to the droid: %u\n", (unsigned)xbee.otherUnicasts);
+        CHECK(xbee.otherUnicasts <= 3);          // "I'm here", once
+        CHECK(xbee.controlSent == 0);           // no control packets to the paired droid, which is switched off
+        CHECK(xbee.channelsVisited == c.visited);
+        CHECK(p.numDiscoveredNodes() == 1 && p.discoveredNode(0).protoSpecific == 0x15);
+        unsigned long start = millis();
+        while(xbee.controlSent == 0 && millis() - start < 1000) { p.step(); delay(5); }
+        CHECK(xbee.controlSent > 0);            // and afterwards they go out again
+        if(c.lose == 0) continue;
+        // nor while pairing
+        p.setNextPairingKey(PairingKey::fromPassword("password"));
+        NodeDescription other = p.discoveredNode(0);
+        xbee.controlSent = 0;
+        xbee.loseChannel = 4;                    // the radio is busy for a while: the request waits for it
+        CHECK(!p.pairWith(other));               // the simulated node doesn't answer
+        CHECK(xbee.loseChannel == 0);
+        CHECK(p.lastPairingError() == MProtocol::PAIRING_ERROR_TIMEOUT);
+        CHECK(xbee.controlSent == 0 && p.currentChannel() == DEFAULT_RCHAN);
+        xbee.controlSent = 0;
+        tx->setEstop(true);
+        CHECK(p.discoverNodes());
+        CHECK(xbee.controlSent > 0);            // an E-stop is never held back
+    }
+}
+
+// Control packets to a droid that is switched off mustn't queue up in the XBee.
+// One packet at a time; a lost result and a stuck Wi-Fi library
+static void testESPSendQueue() {
+    typedef ESPSendQueue Q;
+    auto pkt = [](MPacket::PacketType t, int mark, bool estop = false) { MPacket p(t, MPacket::PACKET_SOURCE_DROID, mark); if(t == MPacket::PACKET_TYPE_CONTROL) p.payload.control.estop = estop; return p; };
+    const auto CTRL = MPacket::PACKET_TYPE_CONTROL, STATE = MPacket::PACKET_TYPE_STATE, CONFIG = MPacket::PACKET_TYPE_CONFIG;
+    NodeAddr a, b; a.byte[0] = 1; b.byte[0] = 2;
+    Q q; Q::Entry e;
+    CHECK(q.idle() && !q.next(e, 0));
+    q.push(a, pkt(CONFIG, 1)); q.push(a, pkt(CONFIG, 2)); q.push(b, pkt(STATE, 3));
+    CHECK(q.next(e, 0) && e.packet.seqnum == 1);
+    CHECK(!q.next(e, 1));                                     // the first one isn't done yet
+    q.push(b, pkt(STATE, 4)); q.push(a, pkt(STATE, 5));       // 4 replaces 3, 5 goes to another node
+    q.finished(); CHECK(q.next(e, 2) && e.packet.seqnum == 2);
+    q.push(a, pkt(CTRL, 6, true)); q.push(a, pkt(CTRL, 7));   // an E-stop overtakes, and no later packet replaces it
+    q.finished(); CHECK(q.next(e, 3) && e.packet.seqnum == 6 && e.packet.payload.control.estop);
+    q.finished(); CHECK(q.next(e, 4) && e.packet.seqnum == 4 && e.addr == b);
+    q.finished(); CHECK(q.next(e, 5) && e.packet.seqnum == 5 && e.addr == a);
+    q.finished(); CHECK(q.next(e, 6) && e.packet.seqnum == 7);
+    q.finished(); CHECK(q.idle());
+
+    MPacket t0 = pkt(STATE, 1), t1 = pkt(STATE, 2);           // parts of extended telemetry don't replace each other
+    t0.extended = t1.extended = 1; t1.payload.telemetry.part = 1;
+    q.push(a, t0); q.push(a, t1);
+    CHECK(q.next(e, 10) && e.packet.seqnum == 1); q.finished();
+    CHECK(q.next(e, 10) && e.packet.seqnum == 2); q.finished();
+
+    for(size_t i=0; i<Q::MAX_LENGTH; i++) CHECK(q.push(a, pkt(CONFIG, i)));
+    CHECK(!q.push(a, pkt(CONFIG, 0)) && q.push(a, pkt(CTRL, 5, true)));   // full, but there's always room for an E-stop
+    CHECK(q.next(e, 20) && e.packet.payload.control.estop);
+
+    CHECK(!q.next(e, 20 + Q::LOST_MS - 1) && q.lost() == 0);  // a result that never comes
+    unsigned long t = 20;
+    for(int i=1; i<=5; i++) { t += Q::LOST_MS; CHECK(q.next(e, t) && q.lost() == unsigned(i)); CHECK(q.stuck(t) == (i == 5)); }
+    q.finished(); CHECK(!q.stuck(t));
+    q.next(e, t); q.failed(t); for(int i=0; i<3; i++) { q.next(e, t); q.failed(t); }   // refused
+    CHECK(!q.stuck(t + Q::STUCK_MS - 1) && q.stuck(t + Q::STUCK_MS));
+    q.clear(); CHECK(q.idle() && !q.stuck(t + Q::STUCK_MS));
+
+    q.push(a, pkt(CONFIG, 1)); CHECK(q.next(e, 0xFFFFFFF0ul)); // millis() wraps around: no trouble on 32 bits either
+    q.finished();
+}
+
+static void testXBeeAbsentDroid() {
+    XBeeSim xbee(8, 2);
+    struct PairedXBee: MXBProtocol { void addPaired(const NodeDescription& n) { pairedNodes_.push_back(n); } } p;
+    CHECK(p.init("Node", DEFAULT_RCHAN, DEFAULT_RPAN, &xbee.host));
+    NodeDescription droid = {};
+    droid.addr.fromXBeeAddress(0x13a200, 0x41fee6ac);
+    droid.isReceiver = true;
+    p.addPaired(droid);
+    Transmitter* tx = p.createTransmitter();
+    unsigned wanted = 0;
+    // 50 control packets per second, as from a left remote: step() sends its own 25, the others are forwarded
+    auto run = [&](unsigned ms) {
+        unsigned long start = millis(), next = start;
+        xbee.controlSent = xbee.controlAcked = wanted = 0;
+        while(millis() - start < ms) {
+            if(millis() >= next) { next += 40; tx->transmit(); wanted += 2; }
+            p.step();
+            delay(1);
+        }
+    };
+    run(500);
+    CHECK(xbee.controlAcked == xbee.controlSent && xbee.controlSent > 15);   // droid there: all with ACK
+    xbee.absent = true;
+    run(4000);                               // notices it, and the queue built up until then goes out
+    run(2000);
+    ::printf("XBee, droid off: %u of %u control packets sent, %u with ACK\n", (unsigned)xbee.controlSent, wanted, (unsigned)xbee.controlAcked);
+    CHECK(xbee.controlSent + 8 >= wanted && xbee.controlSent <= wanted + 8);
+    CHECK(xbee.controlAcked >= 2 && xbee.controlAcked <= 6);
+    tx->setEstop(true);
+    unsigned long start = millis();
+    run(300);
+    ::printf("XBee, droid off: E-stop sent after %lu ms\n", xbee.estopMS == 0 ? 9999ul : xbee.estopMS - start);
+    CHECK(xbee.estopMS != 0 && xbee.estopMS - start < 250);
+    CHECK(xbee.estopUnacked == 0);
+    tx->setEstop(false);
+    run(3000);                               // the E-stop's queue goes out
+    xbee.absent = false;
+    run(1000);
+    run(500);
+    CHECK(xbee.controlAcked == xbee.controlSent && xbee.controlSent > 15);   // it's back: with ACK again
+    CHECK(p.damagedFrames() == 0);
+
+    p.setControlAcks(false);                 // like the left remote: none, but E-stops still with
+    run(500);
+    CHECK(xbee.controlAcked == 0 && xbee.controlSent > 15);
+    xbee.estopUnacked = 0;
+    tx->setEstop(true);
+    run(300);
+    CHECK(xbee.estopUnacked == 0 && xbee.controlAcked > 5);
+}
+
 int main(int argc, char** argv) {
     printGolden = argc > 1 && std::string(argv[1]) == "--print-golden";
     testWireFormat();
@@ -1655,7 +1998,10 @@ int main(int argc, char** argv) {
     testSpectrumLine();
 #if BBR_HAS_COMMERCIAL_BLE
     testSpheroBB8Roll();
+    testSpheroTelemetry();
+    testBLEDiscoveredTypes();
 #endif
+    testAxisCentre();
     testMixes();
     testRefuseWithoutFailsafe();
     testFailsafeAndArming();
@@ -1669,8 +2015,13 @@ int main(int argc, char** argv) {
     testBuilderId();
     testLinkStats();
     testPairing();
+    testComealiveRepeat();
     testPairingKeys();
     testChannels();
+    testXBeeStart();
+    testXBeeSearch();
+    testXBeeAbsentDroid();
+    testESPSendQueue();
     testParameters();
     testParameterStorage();
     std::string dir = argv[0];

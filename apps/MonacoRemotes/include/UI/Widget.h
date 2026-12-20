@@ -25,6 +25,7 @@ public:
     virtual void setDrawsFrame(bool draws = true) { drawsFrame_ = draws; needsFullRedraw_ = true;}
 
     virtual void setNeedsFullRedraw(bool needs = true);
+    bool needsRedraw() const { return needsFullRedraw_ || needsContentsRedraw_; }   // the next draw() paints
     virtual void setNeedsContentsRedraw(bool needs = true);
 
     virtual void setBackgroundColor(uint8_t background);

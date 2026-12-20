@@ -135,7 +135,13 @@ void Protocol::setStorageFunctions(BlockReadFunction readFn, BlockWriteFunction 
     storageWriteFn_ = writeFn;
 }
 
+void Protocol::setParameterStorageFunctions(ParameterRegistry::ReadFunction readFn, ParameterRegistry::WriteFunction writeFn) {
+    parameters().setStorageFunctions(readFn, writeFn);
+    restoreParameters_ = true;
+}
+
 bool Protocol::restore() {
+    if(restoreParameters_) parameters().load();
     if(storageReadFn_ == nullptr) return false;
     StorageBlock* block = new (std::nothrow) StorageBlock();
     if(block == nullptr) {
@@ -366,7 +372,6 @@ bool Protocol::step() {
     if(secondsSinceLastComm > commTimeoutSeconds_) {
         if(commTimeoutWD_ != nullptr && commTimeoutWDCalled_ == false) {
             if(receiver_ != nullptr) receiver_->applyFailsafe(); // inputs first, then the user's callback
-            if(actionRegistry_ != nullptr) actionRegistry_->stopAll();
             commTimeoutWD_(this, secondsSinceLastComm);
             commTimeoutWDCalled_ = true;
         }
@@ -390,9 +395,9 @@ bool Protocol::step() {
     }
 
     // Actions: holds that weren't renewed stop; nothing runs while the E-stop is latched
-    if(actionRegistry_ != nullptr && receiver_ != nullptr) {
-        actionRegistry_->step();
-        if(receiver_->estopLatched()) actionRegistry_->stopAll();
+    if(receiver_ != nullptr) {
+        receiver_->actions().step();
+        if(receiver_->estopLatched()) receiver_->actions().stopAll();
     }
 
     if(storageDirty_ && WRAPPEDDIFF(millis(), storageDirtyMS_, ULONG_MAX) >= SAVE_DELAY_MS) {
@@ -685,4 +690,25 @@ LinkStats Protocol::linkStats(const NodeAddr& addr) const {
     s.maxGapMS = c.maxGap > c.prevMaxGap ? c.maxGap : c.prevMaxGap;
     if(s.ageMS > s.maxGapMS) s.maxGapMS = s.ageMS;
     return s;
+}
+
+const PairingKey& Protocol::pairingKey() const {
+    static const PairingKey none;
+    return none;
+}
+
+const char* Protocol::pairingErrorText(PairingError e) {
+	switch(e) {
+	case PAIRING_ERROR_NONE: return "";
+	case PAIRING_ERROR_TIMEOUT: return "No answer";
+	case PAIRING_ERROR_REFUSED: return "Pairing refused";
+	case PAIRING_ERROR_PEER_TOO_OLD: return "Droid firmware too old -- update it to BBRemotes 1.0 or later";
+	case PAIRING_ERROR_PEER_TOO_NEW: return "Droid firmware too new -- update this remote";
+	case PAIRING_ERROR_WRONG_PASSWORD: return "The droid uses another password";
+	case PAIRING_ERROR_NO_KEY: return "No password set on this remote";
+	case PAIRING_ERROR_PEER_NO_KEY: return "The droid has no password set";
+	case PAIRING_ERROR_NOT_AUTHENTIC: return "The droid's answer doesn't prove the password -- not the real droid?";
+	case PAIRING_ERROR_TOO_MANY: return "The droid can't take another remote (encryption limit)";
+	}
+	return "";
 }

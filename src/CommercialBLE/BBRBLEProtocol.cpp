@@ -48,6 +48,7 @@ void BLEProtocol::deinit() {
 }
 
 bool BLEProtocol::discoverNodes(float timeout) {
+    if(timeout <= 0) timeout = 5;   // 0: this protocol's usual search
     discoveredNodes_.clear();
     if(!initialized_) {
         Serial.printf("BLE protocol not initialized -- cannot discover\n");
@@ -66,11 +67,14 @@ bool BLEProtocol::discoverNodes(float timeout) {
         descr.isTransmitter = false;
         descr.protoSpecific = d.randomAddress ? 1 : 0;   // the NimBLE address type (BLE_ADDR_RANDOM = 1), as stored before
         discoveredNodes_.push_back(descr);
+        uint8_t type = DROID_TYPE_UNKNOWN;
+        std::string modelName;
+        if(retrieveModel(descr, type, modelName)) discoveredTypes_[descr.addr] = type;   // known from the name, without connecting
     }
     return true;
 }
 
-void BLEProtocol::setProgressCallback(std::function<void(const std::string&)> cb) {
+void BLEProtocol::setConnectionProgressCallback(std::function<void(const std::string&)> cb) {
     progressCB_ = cb;
     if(central_ != nullptr) central_->progress = cb;
 }

@@ -19,8 +19,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { board: seeed_xiao_esp32s3, platform: espressif32, examples: MCSReceiver MCSTransmitter XBeeReceiver }
-          - { board: seeed_xiao_esp32c3, platform: espressif32, examples: MCSReceiver MCSTransmitter XBeeReceiver }
+          - { board: seeed_xiao_esp32s3, platform: espressif32, examples: MCSReceiver MCSTransmitter XBeeReceiver MouseDroid }
+          - { board: seeed_xiao_esp32c3, platform: espressif32, examples: MCSReceiver MCSTransmitter XBeeReceiver MouseDroid }
           - { board: esp32dev, platform: espressif32, examples: MCSReceiver MCSTransmitter XBeeReceiver }
           # no Bluetooth on the S2: NimBLE left out, as its README says
           - { board: adafruit_qtpy_esp32s2, platform: espressif32, examples: MCSReceiver MCSTransmitter XBeeReceiver, extra: 'lib_ignore = NimBLE-Arduino' }
@@ -55,7 +55,12 @@ jobs:
           failed=""
           for ex in $EXAMPLES; do
             dir="$RUNNER_TEMP/$ex-$BOARD"
-            mkdir -p "$dir" && cp -R "examples/$ex/src" "$dir/"
+            if [ -d "examples/$ex/src" ]; then
+              mkdir -p "$dir" && cp -R "examples/$ex/src" "$dir/"
+            else   # an Arduino IDE sketch: it wants a password
+              mkdir -p "$dir/src"
+              sed 's/DROID_PASSWORD\[\] = ""/DROID_PASSWORD[] = "only for this build"/' "examples/$ex/$ex.ino" > "$dir/src/$ex.ino"
+            fi
             {
               echo "[env:$BOARD]"
               echo "platform = $PLATFORM"

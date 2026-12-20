@@ -72,6 +72,11 @@ public:
 
     virtual bool syncInputs(const NodeDescription& descr);
 
+    //! The model from the advertised name, without asking the droid: R2 class "R2", differential; ball class
+    //! "BB8", balancing on two axes. The variant is the droid's name ("R2-Q5"): it shares the model, in its colours.
+    virtual bool retrieveModel(const NodeDescription& node, uint8_t& droidType, std::string& modelName) override;
+    virtual std::string modelVariant(const NodeAddr& addr) override { return modelDisplayName(model(addr)); }
+
     // Sphero droids have a fixed set of inputs.
     virtual uint8_t numInputs(const NodeAddr& addr) override;
     virtual const std::string& inputName(const NodeAddr& addr, InputID input) override;
@@ -112,7 +117,10 @@ public:
     //! The droid said it is going to sleep (BB-8 does that right away with a critical battery) and hasn't
     //! answered since
     bool droidAsleep() { return asleep_; }
-    //! Handles the droid's answers and messages received so far. The transmitter calls it on every transmit.
+    //! Handles the droid's answers and messages received so far, and passes what it knows about the battery on as
+    //! telemetry (telemetryReceived(), about once a second while connected): voltage, and the state as the
+    //! battery status (low: degraded, critical: error; asleep: at least degraded). The rest of the telemetry
+    //! stays empty. The transmitter calls it on every transmit.
     void pollAnswers();
     //! Asks the droid for its battery state and waits up to `timeoutMs` for the answer.
     bool queryBattery(unsigned long timeoutMs = 1000);
@@ -166,6 +174,9 @@ protected:
     long secondsSinceCharge_;
     float lowLimit_, criticalLimit_;
     void resetBattery();
+    void sendBatteryTelemetry();
+    unsigned long telemetryMs_ = 0;   // when the battery telemetry last went out
+    std::string loggedBattery_;       // the battery description last logged
 };
 };
 };

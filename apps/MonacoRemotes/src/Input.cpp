@@ -171,7 +171,7 @@ Input::Input(): joyHFilter_(100, 0.01), joyVFilter_(100, 0.01) {
   imu_.setRotationAroundZ(bb::IMU::ROTATE_180);
   pot1 = 0.5;
   pot2 = 0.5;
-  deadbandPercent_ = 5;
+  deadbandPercent_ = 6;    // the stick rests up to +-5 % off its middle (measured 2026-12-18)
 }
 
 bool Input::begin(const Pins& pins) {
@@ -191,6 +191,8 @@ bool Input::begin(const Pins& pins) {
   bb::printf("Calibration values: %f, %f\n", hval, vval);
 #define INITIAL_INSET 200
   hCalib.min = vCalib.min = INITIAL_INSET;
+  hCentre_.begin(hval);
+  vCentre_.begin(vval);
   hCalib.center = uint16_t(hval);
   vCalib.center = uint16_t(vval);
   hCalib.max = vCalib.max = 4096-INITIAL_INSET;
@@ -314,6 +316,14 @@ void Input::update() {
   float joyFilteredV = joyRawV;
   unsigned int deadbandAbs = rint(4096*(deadbandPercent_/100.0f)/2.0f);
 
+  unsigned long nowUS = micros();
+  float dt = (nowUS - lastCentreUS_) / 1e6f;
+  lastCentreUS_ = nowUS;
+  hCentre_.update(joyRawH, deadbandAbs, dt);
+  vCentre_.update(joyRawV, deadbandAbs, dt);
+  hCalib.center = uint16_t(rint(hCentre_.centre()));
+  vCalib.center = uint16_t(rint(vCentre_.centre()));
+
   joyAtZero_ = true;
 
   if(joyFilteredH < hCalib.center - deadbandAbs) {
@@ -369,8 +379,8 @@ void Input::update() {
     pot2 = (float)(4095-pot2Raw) / 4096.0f;
   }
 
+  imu_.update();   // also looks for it again after a dropout
   if(imu_.available()) {
-    imu_.update();
 
     imu_.getGravCorrectedAccel(aX, aY, aZ);
     float absAccel = sqrt(sq(aX)+sq(aY)+sq(aZ));
@@ -415,6 +425,7 @@ void Input::update() {
     }
   }
 #endif // ARDUINO_ARCH_ESP32
+  chord_.update(buttons[BUTTON_LEFT], buttons[BUTTON_RIGHT], buttons[BUTTON_CONFIRM]);
   if(buttonsChanged[BUTTON_LEFT]) {
     if(buttons[BUTTON_LEFT]) btnLeftPressed();
     else btnLeftReleased();
@@ -445,6 +456,7 @@ void Input::update() {
 
   if(imu_.available()) {
     imu_.getFilteredPRH(rotP, rotR, rotH);
+    rotH -= 180.0f;   // the filter's heading is 0..360 and starts at 180; sent as -180..180, 0 = direction at startup
   }
 
   if(incrementalRot_ < buttons.size()) {
@@ -453,7 +465,7 @@ void Input::update() {
       if(effective_[incrementalRot_]) {
         if(imu_.available()) {
           float r = rotR; float p = rotP; float h = rotH;
-          imu_.getFilteredPRH(incRotP_, incRotR_, incRotH_);
+          incRotP_ = p; incRotR_ = r; incRotH_ = h;
           transformRotation(p, r, h, incRotP_, incRotR_, incRotH_, rotP, rotR, rotH, true);
         } else {
           Console::console.printfBroadcast("IMU not available!\n");
@@ -550,13 +562,15 @@ bool Input::anyButtonPressed() {
 
 void Input::btnLeftPressed() {
   lms_ = millis();
-  if(lPressCB_ != nullptr && faceButtonsLocked_ == false) lPressCB_();
+  if(lPressCB_ != nullptr && faceButtonsLocked_ == false && !chord_.active(FaceChord::LEFT)) lPressCB_();
 }
 
 void Input::btnLeftReleased() {
+  bool chord = chord_.released(FaceChord::LEFT);
   if(faceButtonsLocked_ == true) return;
 
   if(lReleaseCB_ != nullptr) lReleaseCB_();
+  if(chord) return;
   
   if(millis() - lms_ < longPressThresh_ || lLongPressCB_ == nullptr) {
     if(lShortPressCB_ != nullptr) {
@@ -569,13 +583,15 @@ void Input::btnLeftReleased() {
 
 void Input::btnRightPressed() {
   rms_ = millis();
-  if(rPressCB_ != nullptr && faceButtonsLocked_ == false) rPressCB_();
+  if(rPressCB_ != nullptr && faceButtonsLocked_ == false && !chord_.active(FaceChord::RIGHT)) rPressCB_();
 }
 
 void Input::btnRightReleased() {
+  bool chord = chord_.released(FaceChord::RIGHT);
   if(faceButtonsLocked_ == true) return;
 
   if(rReleaseCB_ != nullptr) rReleaseCB_();
+  if(chord) return;
 
   if(millis() - rms_ < longPressThresh_ || rLongPressCB_ == nullptr) {
     if(rShortPressCB_ != nullptr) {
@@ -588,12 +604,14 @@ void Input::btnRightReleased() {
 
 void Input::btnConfirmPressed() {
   cms_ = millis();
-  if(cPressCB_ != nullptr && faceButtonsLocked_ == false) cPressCB_();
+  if(cPressCB_ != nullptr && faceButtonsLocked_ == false && !chord_.active(FaceChord::CONFIRM)) cPressCB_();
 }
 
 void Input::btnConfirmReleased() {
+  bool chord = chord_.released(FaceChord::CONFIRM);
   if(faceButtonsLocked_ == false) {
-    if(cReleaseCB_ != nullptr) cReleaseCB_();
+    if(cReleaseCB_ != nullptr) cReleaseCB_();   // also after a combination: it ends a held action
+    if(chord) return;
 
     if(millis() - cms_ < longPressThresh_ || cLongPressCB_ == nullptr) {
       if(cShortPressCB_ != nullptr) {
@@ -602,7 +620,7 @@ void Input::btnConfirmReleased() {
     } else if(cLongPressCB_ != nullptr){
       cLongPressCB_();
     }
-  } else if(millis() - cms_ >= longPressThresh_ && cLongPressCB_ != nullptr) {
+  } else if(!chord && millis() - cms_ >= longPressThresh_ && cLongPressCB_ != nullptr) {
     cLongPressCB_();
   }
 }
@@ -735,13 +753,9 @@ Result Input::updateTransmitter(bb::rmt::Transmitter* trans) {
   trans->setAxisValue(btnConfirmAxis, sendTop && buttons[BUTTON_CONFIRM], bb::rmt::UNIT_RAW);
 
   // E-stop: both top buttons + Confirm. On the right remote too -- the left one forwards its packets unchanged,
-  // E-stop bit included. The droid latches it until it is reset there (or from the Deck, if the droid allows).
-  // TEMPORARY (2026-12-13): E-stop disabled -- the droid latched it as soon as driving started. Put back:
-  // trans->setEstop(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]);
-  if(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]) {
-    static unsigned long lastMsg = 0;
-    if(millis() - lastMsg > 1000) { lastMsg = millis(); bb::printf("E-stop combo seen (E-stop disabled)\n"); }
-  }
+  // E-stop bit included. The droid latches it until it is reset there (or from the droid's menu or the Deck,
+  // if the droid allows).
+  trans->setEstop(buttons[BUTTON_LEFT] && buttons[BUTTON_RIGHT] && buttons[BUTTON_CONFIRM]);
   // Called once per main loop cycle: the droid treats a remote whose loop hangs (radio still sending) as lost.
   trans->heartbeat();
 

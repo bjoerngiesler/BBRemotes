@@ -37,8 +37,8 @@ struct InputDef {
 static const InputDef INPUTS[] = {
     {"turn",       AXIS_JOY_H,                   INTERP_LIN_CENTERED},
     {"vel",        AXIS_JOY_V,                   INTERP_LIN_CENTERED},
-    {"headP",      AXIS_ROT_R,                   INTERP_LIN_CENTERED},
-    {"headR",      AXIS_ROT_P,                   INTERP_LIN_CENTERED},     // as NewDODroid (was inverted, which turned the
+    {"headP",      AXIS_ROT_P,                   INTERP_LIN_CENTERED},
+    {"headR",      AXIS_ROT_R,                   INTERP_LIN_CENTERED},     // as NewDODroid (was inverted, which turned the
     {"headH",      AXIS_ROT_H,                   INTERP_LIN_CENTERED},     // simulated head the other way than the droid's)
     {"nod",        AXIS_JOY_V + SECONDARY_ADD,   INTERP_LIN_CENTERED},
     {"vol",        AXIS_POT1,                    INTERP_LIN_POSITIVE},

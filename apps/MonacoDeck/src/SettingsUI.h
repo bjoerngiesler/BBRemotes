@@ -58,6 +58,12 @@ struct AppPrefs {
     // Labels on the main screen. They depend on the droid's mappings; empty: the control's own name.
     std::string stickTitle[2], stickY[2], stickX[2];   // [left, right]
     std::string buttonLabel[8];                         // D-pad down, right, left, up; A, B, X, Y
+    // Skins (Skin.h): which one the screen uses is the setup's skin, else this default skin, else Deck's own
+    std::string skin;          // your default skin's folder; empty: Deck's own (Default); saved
+    std::string skinOverride;  // --skin: used for every setup, not saved
+    std::string skinInUse, skinName;          // set by main: the skin in use, its folder and name
+    std::vector<std::string> skinWarnings;    // and what couldn't be read in it
+    bool reloadSkins = false;  // read the skins' files again ("Reload" in the settings)
     bool changed = false, openDialog = false;
 };
 

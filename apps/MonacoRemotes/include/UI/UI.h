@@ -40,6 +40,7 @@ public:
 
     void populateMainMenu(Menu* menu);
     void populateDroidMenu(Menu* menu);
+    void clearEstop(const bb::rmt::NodeDescription& droid);
     void populateDroidsMenu(Menu* menu);
     void populateDeleteMenu(Menu* menu);
     void populateNewDroidMenu(Menu* menu);
@@ -77,7 +78,9 @@ public:
     void showMessage(const String& str, unsigned int delayms=0, uint8_t color=Display::WHITE);
     //! A message that stays on the main screen, in place of the main visualization and the bars, until
     //! clearBanner(). Menus and dialogs are shown as usual meanwhile. For states that last, like the droid's E-stop being latched.
-    void setBanner(const String& str, uint8_t color);
+    //! With barText, the message makes room for the live main screen after BANNER_BOX_MS; barText then stays in the
+    //! top bar, in place of the title (9 characters at most).
+    void setBanner(const String& str, uint8_t color, const String& barText = "");
     void clearBanner();
     void showDialog(Widget* dialog);
     //! Flag everything on screen (bars, seqnum boxes, dialog, main widget) for a full redraw. Use after drawing
@@ -125,6 +128,11 @@ protected:
     shared_ptr<MessageWidget> banner_;
     String bannerText_;     // empty: no banner
     uint8_t bannerColor_ = 0;
+    static constexpr unsigned long BANNER_BOX_MS = 3000;
+    shared_ptr<Label> bannerLabel_;   // barText of setBanner()
+    String bannerBarText_;            // empty: the message stays
+    unsigned long bannerSinceMs_ = 0;
+    bool bannerBox_ = false;          // the message itself is showing (not just the bar)
     shared_ptr<Dialog> valueDialog_;
     shared_ptr<MixCurveDialog> mixCurveDialog_;
     shared_ptr<MixDiagramWidget> mixDiagram_;
@@ -144,6 +152,8 @@ protected:
     shared_ptr<RotaWidget> mainVis_;
     shared_ptr<RemoteVisWidget> remoteVisL_, remoteVisR_;
     shared_ptr<DroidVisWidget> droidVis_;
+    static constexpr unsigned long DROID_LOST_MS = 2000;
+    unsigned long lastDroidMs_ = 0;   // last telemetry; 0: none, or already shown as lost
     shared_ptr<Widget> titleWidget;
 
     Widget* mainWidget_;

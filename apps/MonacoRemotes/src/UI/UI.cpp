@@ -55,6 +55,14 @@ UI::UI() {
     lockedLabel_->setFrameColor(theme.accent);
     lockedLabel_->setBackgroundColor(Display::DARKBLUE);
     lockedLabel_->setTitle("LOCKED");
+
+    bannerLabel_ = make_shared<Label>();
+    bannerLabel_->setSize(Display::DISPLAY_WIDTH - BATTERY_W, Display::CHAR_HEIGHT);
+    bannerLabel_->setPosition(0, 0);
+    bannerLabel_->setFrameType(Label::FRAME_BOTTOM);
+    bannerLabel_->setFrameColor(theme.accent);
+    bannerLabel_->setBackgroundColor(Display::RED);
+    bannerLabel_->setTitle("");
   
     bottomLabel_ = make_shared<Label>();
     bottomLabel_->setSize(Display::DISPLAY_WIDTH, Display::CHAR_HEIGHT+4);
@@ -79,6 +87,7 @@ UI::UI() {
     }
     rightSignal_->setChar('R');
     droidSignal_->setChar('D');
+    droidSignal_->setStatus(Telemetry::STATUS_NA);   // until its telemetry comes
   
     valueDialog_ = make_shared<Dialog>();
     valueDialog_->setTitle("Hi! :-)");
@@ -140,7 +149,7 @@ static const char* noChannelReason(Protocol* p) {
     switch(p->protocolType()) {
     case MONACO_ESPNOW: return "Channel follows\nthe Wi-Fi\nnetwork";
     case MONACO_UDP: return "No channels\non Wi-Fi (UDP)";
-    case MONACO_XBEE: return "XBee not in\nAPI mode";
+    case MONACO_XBEE: return "XBee doesn't\nanswer";
     default: return "No channel\nchange on\nthis link";
     }
 }
@@ -369,6 +378,18 @@ void UI::populateDroidMenu(Menu* menu) {
             }, nullptr, &Icons::VARIABLES);
         }
     }
+    if(isMonaco(cur->protocolType()) && !droids.empty()) {
+        if(droids.size() == 1) {
+            NodeDescription n = droids[0];
+            menu->addEntry("Clear E-Stop", [this, n](Widget*) { clearEstop(n); }, false, &Icons::ESTOP);
+        } else {
+            menu->addSubmenu("Clear E-Stop...", [this, droids](Menu* m) {
+                m->clear();
+                m->setName("Clear E-Stop");
+                for(auto& n: droids) m->addEntry(String(n.name), [this, n](Widget*) { clearEstop(n); }, false, &Icons::DROID);
+            }, nullptr, &Icons::ESTOP);
+        }
+    }
     if(cur->supportsChannelChange()) {
         // A droid on the remotes' own link moves with them.
         String link = (cur == inter) ? "All" : "Droid";
@@ -403,6 +424,17 @@ void UI::populateDroidMenu(Menu* menu) {
             menu->back();   // the main menu offers "New droid..." now
         });
     }, false, &Icons::UNPAIR);
+}
+
+// The droid clears its latched E-stop only if it allows that (Receiver::setRemoteEstopReset()). Its sticks must be
+// centred once before they drive again.
+void UI::clearEstop(const NodeDescription& droid) {
+    Protocol* cur = RemoteSubsys::inst.currentProtocol();
+    if(cur == nullptr) return;
+    showMessage("Clearing...");
+    bb::Runloop::runloop.excuseOverrun();
+    if(cur->requestEstopReset(droid)) showMessage("E-Stop cleared", 1500, Display::LIGHTGREEN1);
+    else showMessage("Not cleared:\nno answer or\nnot allowed", 2500, Display::LIGHTRED1);
 }
 
 // Info: the setup, its transport and channel, and every node paired in it (R/T/C: receiver, transmitter,
@@ -584,13 +616,14 @@ void UI::populateDiscoveredDroids(Menu* menu, ProtocolType type) {
         const NodeDescription n = p->discoveredNode(i);
         if(!n.isReceiver) continue;
         num++;
+        const Icon* icon = Icons::droidIcon(p->discoveredDroidType(n.addr));
         if(p->isPaired(n.addr)) {
-            menu->addEntry(String("*") + n.name, [this](Widget*) { showMessage("Already paired", 2000); }, false, &Icons::DROID);
+            menu->addEntry(String("*") + n.name, [this](Widget*) { showMessage("Already paired", 2000); }, false, icon);
             continue;
         }
         menu->addEntry(String(n.name), [this, menu, p, inter, n, paired](Widget*) {
             pairDroid(menu, p, inter, n, paired, true);
-        }, false, &Icons::DROID);
+        }, false, icon);
     }
     if(num == 0) menu->addEntry("None found", [](Widget*) {}, false, &Icons::INFO);
 }
@@ -880,17 +913,29 @@ void UI::populateMenus() {
 }
 
 void UI::drawGUI(int part) {
+    // Droid not heard for a while: its last values and states aren't true any more
+    if(lastDroidMs_ != 0 && millis() - lastDroidMs_ > DROID_LOST_MS) {
+        lastDroidMs_ = 0;
+        setNoComm(PACKET_SOURCE_DROID, true);
+    }
+
     // part 0..3 draws a quarter (one per runloop cycle, so a single cycle doesn't carry the whole screen over
     // the display UART); -1 draws everything.
     // The banner on the main screen only: menus and dialogs must still work (unpair, reset, Actions...).
     // It may cover the bars: nothing else is drawn.
-    if(bannerText_.length() != 0 && dialog_ == nullptr && mainWidget_ == mainVis_.get()) {
+    if(bannerBox_ && bannerBarText_.length() != 0 && millis() - bannerSinceMs_ >= BANNER_BOX_MS) {
+        bannerBox_ = false;   // from now on the live screen, with the state in the top bar
+        setNeedsFullRedrawAll();
+    }
+    if(bannerBox_ && dialog_ == nullptr && mainWidget_ == mainVis_.get()) {
         if(part <= 0) banner_->draw();
         needsScreensaverRedraw_ = true;
         return;
     }
     if(part < 0 || part == 1) {
-        if(Input::inst.faceButtonsLocked()) {
+        if(bannerBarText_.length() != 0 && mainWidget_ == mainVis_.get()) {
+            bannerLabel_->draw();
+        } else if(Input::inst.faceButtonsLocked()) {
             lockedLabel_->draw();
         } else {
             topLabel_->draw();
@@ -902,6 +947,12 @@ void UI::drawGUI(int part) {
         droidSignal_->draw();   // the two signal bars in different cycles: a bar change is ~5 display commands
     }
     if(part < 0 || part == 2) {
+        // Redrawing the bar paints over what sits on it, and those only redraw themselves when they change
+        if(bottomLabel_->needsRedraw()) {
+            protocolIcon_->setNeedsFullRedraw();
+            rightSignal_->setNeedsFullRedraw();
+            droidSignal_->setNeedsFullRedraw();
+        }
         bottomLabel_->draw();
         if(RemoteSubsys::inst.currentProtocol() != nullptr) protocolIcon_->setType(RemoteSubsys::inst.currentProtocol()->protocolType());
         protocolIcon_->draw();
@@ -920,6 +971,7 @@ void UI::drawScreensaver() {
     if(needsScreensaverRedraw_) {
         Display::display.rect(0, 0, Display::DISPLAY_WIDTH, Display::DISPLAY_HEIGHT, Display::BLACK, true);
         topLabel_->setNeedsFullRedraw();
+        bannerLabel_->setNeedsFullRedraw();
         battery_->setNeedsFullRedraw();
         bottomLabel_->setNeedsFullRedraw();
         protocolIcon_->setNeedsFullRedraw();
@@ -949,8 +1001,13 @@ void UI::showMessage(const String& msg, unsigned int delayms, uint8_t color) {
     setNeedsFullRedrawAll();
 }
 
-void UI::setBanner(const String& str, uint8_t color) {
+void UI::setBanner(const String& str, uint8_t color, const String& barText) {
     if(str == bannerText_ && color == bannerColor_) return;
+    if(bannerText_.length() != 0) setNeedsFullRedrawAll();   // another message: the old one or its bar goes
+    bannerBarText_ = barText;
+    bannerLabel_->setTitle(barText);
+    bannerSinceMs_ = millis();
+    bannerBox_ = true;
     bannerText_ = str;
     bannerColor_ = color;
     banner_->setTitle(str);
@@ -962,6 +1019,8 @@ void UI::setBanner(const String& str, uint8_t color) {
 void UI::clearBanner() {
     if(bannerText_.length() == 0) return;
     bannerText_ = "";
+    bannerBarText_ = "";
+    bannerBox_ = false;
     setNeedsFullRedrawAll();
 }
 
@@ -970,6 +1029,7 @@ void UI::setNeedsFullRedrawAll() {
     topLabel_->setNeedsFullRedraw();
     battery_->setNeedsFullRedraw();
     lockedLabel_->setNeedsFullRedraw();
+    bannerLabel_->setNeedsFullRedraw();
     bottomLabel_->setNeedsFullRedraw();
     protocolIcon_->setNeedsFullRedraw();
     rightSignal_->setNeedsFullRedraw();
@@ -1116,14 +1176,22 @@ void UI::visualizeFromTelemetry(Protocol* proto, const NodeAddr& addr, uint8_t s
     // Bars from the timing, not from sequence gaps: a node numbers all its packets in one sequence, not per
     // recipient, so a droid that also talks to others (a second remote, Monaco Deck) shows gaps that aren't losses
     if(proto != nullptr) droidSignal_->packetReceivedWithGap(proto->linkStats(addr).maxGapMS);
+    lastDroidMs_ = millis();
     lastDroidAddr_ = addr;
     lastDroidSeqnum_ = seqnum;
 
     droidVis_->visualizeFromTelemetry(telem);
 
+    // The letter "D" shows the worst of the droid's states; a latched E-stop counts as an error
+    Telemetry::SubsysStatus worst = Telemetry::STATUS_OK;
+    for(auto s: {telem.overallStatus, telem.batteryStatus, telem.driveStatus, telem.servoStatus})
+        if(s != Telemetry::STATUS_NA && s > worst) worst = s;
+    if(telem.estopLatched) worst = Telemetry::STATUS_ERROR;
+    droidSignal_->setStatus(worst);
+
     // States that last stay on screen until they end (or the link drops, setNoComm): the droid's E-stop is
     // latched; another remote drives the droid, and we are ignored until we take over by holding any button (2 s)
-    if(telem.estopLatched) setBanner("E-STOP\nlatched", Display::LIGHTRED1);
+    if(telem.estopLatched) setBanner("E-STOP\nlatched", Display::LIGHTRED1, "E-STOP");
     else if(!telem.activeTransmitter) setBanner("Not active\nHold any\nbutton 2s", Display::YELLOW);
     else clearBanner();
 }

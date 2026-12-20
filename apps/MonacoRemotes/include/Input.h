@@ -1,6 +1,8 @@
 #if !defined(INPUT_H)
 #define INPUT_H
 
+#include "FaceChord.h"
+#include "StickCentre.h"
 #include "IncTranslation.h"
 #include <LibBB.h>
 #include <LibBBRemotes.h>
@@ -108,7 +110,7 @@ public:
   float secondsSinceLastMotion();
 
   float joyH, joyV; // range: -1.0 .. 1.0
-  float rotR, rotP, rotH; // range: 0..360
+  float rotR, rotP, rotH; // degrees, -180..180
   float aX, aY, aZ;
   float pot1, pot2; // range: 0 .. 1.0
   uint16_t pot1Raw, pot2Raw;
@@ -186,6 +188,7 @@ protected:
   void btnConfirmReleased();
 
   unsigned long lms_, rms_, cms_;
+  FaceChord chord_;   // confirm + left/right (E-stop) isn't a menu key
   std::function<void(void)> lShortPressCB_, lLongPressCB_, lPressCB_, lReleaseCB_;
   std::function<void(void)> rShortPressCB_, rLongPressCB_, rPressCB_, rReleaseCB_;
   std::function<void(void)> cShortPressCB_, cLongPressCB_, cPressCB_, cReleaseCB_;
@@ -196,6 +199,8 @@ protected:
   unsigned long longPressThresh_;
   Button incrementalPos_, incrementalRot_; 
   unsigned int deadbandPercent_;
+  StickCentre hCentre_, vCentre_;
+  unsigned long lastCentreUS_ = 0;
   
   IncTranslation incTrans_;
   float incPosRange_ = 0.5f;            // m; parameter input.incPosRange

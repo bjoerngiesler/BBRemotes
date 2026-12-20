@@ -134,6 +134,7 @@ protected:
     //! broadcast/multicast only at DTIM beacons and cost 2.5-4% UDP loss plus lost discovery replies in tests.
     int wifiPowerSave_ = 0;
     //! Last used protocol that couldn't be loaded at boot because Wi-Fi wasn't up (UDP); loaded once it is.
+    bool useInterremote_ = false;   // right remote: paired with the left one, switch to their link
     std::string pendingLoadName_;
     bool channelChangeInProgress_ = false;
     bool satBridgeActive_ = false;

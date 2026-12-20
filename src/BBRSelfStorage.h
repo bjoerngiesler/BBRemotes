@@ -8,7 +8,7 @@
  *
  *     protocol.init("MyDroid");
  *     rx = protocol.createReceiver();
- *     // ... addInput(), default setMix() ...
+ *     // ... addInput(), default setMix(), parameters().group("Drive").add(...) ...
  *     bb::rmt::useNVSStorage(protocol);
  *     protocol.restore();
  *
@@ -24,11 +24,12 @@ namespace bb {
 namespace rmt {
 
 #if defined(ESP32)
-//! Stores the state in the ESP32's NVS (Preferences namespace "bbremotes") under the given key (max. 15 chars).
+//! Stores the state in the ESP32's NVS (Preferences namespace "bbremotes") under the given key (max. 15 chars), and
+//! the protocol's parameters() in the namespace "bbrparams", unless they already have storage functions.
 void useNVSStorage(Protocol& protocol, const char* key = "self");
 /**
- * Stores a parameter registry's values in the ESP32's NVS, one entry per group, in the given Preferences
- * namespace (max. 15 chars). Then register the parameters and call `registry.load()`. The registry saves when a
+ * Only for parameters stored apart from a protocol, or in another namespace (then call it first). Stores a
+ * registry's values in the ESP32's NVS, one entry per group, in the given Preferences namespace (max. 15 chars). Then register the parameters and call `registry.load()`. The registry saves when a
  * remote asks it to (SAVE_PARAMS), or when the app calls `save()`:
  *
  *     bb::rmt::useNVSStorage(bb::rmt::ParameterRegistry::global());

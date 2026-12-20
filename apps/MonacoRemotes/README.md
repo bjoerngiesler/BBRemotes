@@ -149,7 +149,7 @@ If the new mix would move a drive input with the sticks at rest, the remote asks
 ## Actions
 
 Actions are the droid's functions that aren't driving: open a door, extend an arm, play a routine. The droid
-defines them (`bb::rmt::ActionRegistry`), the remote reads them when you open Actions...
+defines them (`bb::rmt::Receiver::actions()`), the remote reads them when you open Actions...
 
 - **Trigger** (lightning bolt): fires when OK goes down. **Toggle** (switch): OK switches it on or off; the
   icon shows its state. **Hold** (arrow on a button): runs while OK is held down, stops when you let go.

@@ -186,6 +186,8 @@ The Simulator lives in BBDroids, next to the droids it simulates: [BBDroids `Sim
   there yet)
 
 **Tools**
+- [`examples/MouseDroid`](examples/MouseDroid): a complete small droid as a sketch for the Arduino IDE: steering, drive,
+  actions, parameters and E-stop over ESP-NOW
 - [`apps/MonacoHostTools`](apps/MonacoHostTools): command-line receiver, transmitter and a bridge to
   the browser simulation and remote viewer
 - [`examples/MCSReceiver`](examples/MCSReceiver), [`examples/MCSTransmitter`](examples/MCSTransmitter):
@@ -210,7 +212,7 @@ void setup() {
   Receiver* rx = protocol.createReceiver();
   rx->addInput(INPUT_NAME_SPEED, speed, AXIS_JOY_V);      // default mapping; remotes can change it
   rx->addInput(INPUT_NAME_TURN_RATE, turn, AXIS_JOY_H);
-  useNVSStorage(protocol);                                // keep pairing and mixes across restarts
+  useNVSStorage(protocol);                                // keep pairing, mixes and parameters
   protocol.restore();
   protocol.setCommTimeoutWatchdog(0.25, [](Protocol*, float) { /* stop */ });  // required
 }
@@ -221,22 +223,22 @@ void loop() {
 ```
 
 Pair it from a Monaco remote or from Monaco Deck, and drive. The full example is in
-[`examples/MCSReceiver`](examples/MCSReceiver).
+[`examples/MCSReceiver`](examples/MCSReceiver); for the Arduino IDE, start with
+[`examples/MouseDroid`](examples/MouseDroid).
 
-Parameters that a remote can read and tune, stored on the droid when the remote saves them:
+Parameters that a remote can read and tune. Add them before `protocol.restore()`, which loads the saved values;
+they are saved on the droid when the remote asks for it:
 
 ```cpp
 float maxSpeed = 1.0;
-useNVSStorage(ParameterRegistry::global());
-ParameterRegistry::global().group("Drive").add("maxSpeed", maxSpeed).range(0, 2).help("Speed at full stick, m/s");
-ParameterRegistry::global().load();
+protocol.parameters().group("Drive").add("maxSpeed", maxSpeed).range(0, 2).help("Speed at full stick, m/s");
 ```
 
 Actions: the droid's other functions (doors, arms, routines), which remotes list and fire from a menu (Monaco
 Remotes) or from buttons on the screen (Monaco Deck):
 
 ```cpp
-ActionRegistry& actions = ActionRegistry::global();
+ActionRegistry& actions = rx->actions();
 actions.group("Doors").addToggle("Utility", [](bool open) { utilityArm.set(open); });
 actions.group("Arms").addHold("Extend", [](bool on) { armMotor.run(on); });
 actions.group("Arms").addTrigger("Wave", []() { startWave(); });

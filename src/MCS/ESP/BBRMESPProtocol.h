@@ -5,6 +5,7 @@
 #if BBR_HAS_ESPNOW
 
 #include "../BBRMProtocol.h"
+#include "BBRESPSendQueue.h"
 #include <esp_now.h>
 #include <WiFi.h>
 #include <vector>
@@ -27,9 +28,20 @@ public:
     virtual bool deserialize(StorageBlock& block) override;
 
 
-    virtual bool discoverNodes(float timeout = 5) override;
+    virtual bool discoverNodes(float timeout = 0) override;
 
-    static void onDataSent(const unsigned char *buf, esp_now_send_status_t status);
+#if ESP_IDF_VERSION >= ESP_IDF_VERSION_VAL(5, 5, 0)
+    static void onDataSent(const esp_now_send_info_t* info, esp_now_send_status_t status) { sendResult(info->des_addr, status); }
+#else
+    static void onDataSent(const uint8_t* mac, esp_now_send_status_t status) { sendResult(mac, status); }
+#endif
+    static void sendResult(const uint8_t* mac, esp_now_send_status_t status);
+    //! Whether a packet goes out: to a node that doesn't answer, control and state packets do only now and then
+    bool worthSending(const NodeAddr& addr, const MPacket& packet);
+    static const uint8_t GONE_AFTER = 3;
+    static const unsigned long GONE_PROBE_MS = 500;
+    struct SendState { uint8_t failed = 0; unsigned long probeMS = 0; };   // failed: in a row, up to GONE_AFTER
+    std::map<NodeAddr, SendState> sendStates_;   // guarded by packetQueueMutex_: the results come from the Wi-Fi task
     static void onDataReceived(const esp_now_recv_info_t *mac, const uint8_t *data, int len);
 
     virtual bool acceptsPairingRequests() override;
@@ -37,6 +49,7 @@ public:
     // Channels: the Wi-Fi channel, 1..13. Not changeable while Wi-Fi is connected to an access point (then
     // the access point decides the channel).
     virtual bool supportsSpectrumMeasurement() override { return supportsChannelChange(); }
+    virtual std::string channelInfo() override { return supportsChannelChange() ? "" : "Not available: follows the Wi-Fi network"; }
     //! Listens about 100 ms on each channel and reports the share of time used by received frames (percent).
     //! Takes about 1.5 s, during which ESP-NOW is off our channel.
     virtual bool measureSpectrum(SpectrumMeasurement& result) override;
@@ -91,6 +104,15 @@ protected:
     std::vector<TempPeer> tempPeers_; 
     bool broadcastAdded_;
     bool espNowInitialized_ = false;
+
+    bool startESPNow();
+    void sendNext();
+    void flushSendQueue(unsigned long timeoutMS = 50);
+    void restartRadio();
+    ESPSendQueue sendQueue_;                  // guarded by packetQueueMutex_, like the two below
+    bool restarting_ = false;
+    esp_err_t lastSendError_ = ESP_OK;
+    unsigned long lastRestartMS_ = 0;
 
     struct AddrAndPacket {
         NodeAddr addr;

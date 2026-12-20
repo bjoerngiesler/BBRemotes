@@ -258,6 +258,13 @@ const Icon Icons::TOGGLE_OFF = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg
     D.circle(x+5, y+8, 2, fg, false);
 }};
 
+const Icon Icons::ESTOP = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
+    uint8_t ring = acc(Display::YELLOW, fg, bg);
+    D.circle(x+7, y+8, 7, ring, true);
+    D.circle(x+7, y+8, 5, bg, true);
+    D.circle(x+7, y+8, 4, acc(Display::LIGHTRED1, fg, bg), true);
+}};
+
 const Icon Icons::HOLD = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
     D.line(x+7, y+1, x+7, y+10, fg);         // arrow
     D.line(x+8, y+1, x+8, y+10, fg);
@@ -265,6 +272,104 @@ const Icon Icons::HOLD = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {
     D.line(x+11, y+7, x+8, y+10, fg);
     D.rect(x+2, y+13, x+13, y+16, acc(Display::LIGHTBLUE1, fg, bg), true);   // the button
 }};
+
+// Droid types (DroidType), for droidIcon(). An unknown type gets DROID.
+static const uint8_t ORANGE = TWOBITRGB_TO_COLOR(3, 1, 0);
+
+static const Icon ICON_DIFFERENTIAL = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {   // R2
+    D.circle(x+7, y+4, 4, fg, false);                                // dome
+    D.rect(x+3, y+5, x+11, y+14, bg, true);
+    D.rect(x+3, y+5, x+11, y+14, fg, false);                         // body
+    D.rect(x+6, y+2, x+8, y+4, acc(Display::LIGHTBLUE1, fg, bg), true); // eye
+    D.plot(x+7, y+3, bg);
+    D.rect(x+6, y+8, x+8, y+11, acc(Display::LIGHTBLUE1, fg, bg), true);
+    D.rect(x, y+6, x+1, y+15, fg, true);                             // legs
+    D.rect(x+13, y+6, x+14, y+15, fg, true);
+    D.rect(x, y+16, x+3, y+17, fg, true);                            // feet
+    D.rect(x+11, y+16, x+14, y+17, fg, true);
+}};
+
+static const Icon ICON_BALANCING_1AXIS = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {   // D-O
+    D.circle(x+6, y+12, 5, fg, true);                                // wheel
+    D.circle(x+6, y+12, 3, bg, true);
+    D.circle(x+6, y+12, 1, acc(Display::LIGHTGREEN1, fg, bg), true); // hub
+    D.line(x+3, y, x+3, y+6, fg);                                    // head: a cone, the narrow end in front
+    D.line(x+3, y, x+14, y+2, fg);
+    D.line(x+3, y+6, x+14, y+4, fg);
+    D.line(x+14, y+2, x+14, y+4, fg);
+    D.rect(x+10, y+2, x+11, y+4, acc(Display::LIGHTGREEN1, fg, bg), true);
+    D.line(x+12, y+3, x+13, y+3, acc(Display::LIGHTGREEN1, fg, bg));
+}};
+
+static const Icon ICON_BALANCING_2AXIS = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {   // BB-8
+    D.circle(x+7, y+4, 4, fg, false);                                // head
+    D.rect(x+3, y+5, x+11, y+8, bg, true);
+    D.circle(x+7, y+11, 6, fg, false);                               // ball
+    D.circle(x+7, y+11, 3, acc(ORANGE, fg, bg), false);
+    D.rect(x+8, y+2, x+9, y+3, acc(Display::LIGHTBLUE1, fg, bg), true);
+}};
+
+static const Icon ICON_LEGGED_2 = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {   // 2-legged
+    D.rect(x+1, y+3, x+13, y+10, fg, false);                         // cabin
+    D.rect(x+9, y+5, x+11, y+6, acc(Display::YELLOW, fg, bg), true);
+    for(int i = 0; i < 2; i++) {                                     // legs, knees to the back
+        int dx = i * 7;
+        D.line(x+dx+3, y+11, x+dx+1, y+13, fg);
+        D.line(x+dx+1, y+13, x+dx+3, y+16, fg);
+        D.line(x+dx+2, y+17, x+dx+6, y+17, fg);
+    }
+}};
+
+static const Icon ICON_LEGGED_4 = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {   // 4-legged
+    D.rect(x, y+5, x+10, y+10, fg, false);                           // body
+    D.rect(x+10, y+2, x+14, y+6, fg, true);                          // head
+    D.rect(x+12, y+3, x+13, y+4, isLight(bg) ? bg : Display::RED, true);
+    for(int i = 0; i < 4; i++) D.rect(x+i*3, y+11, x+i*3+1, y+(i%2 ? 15 : 17), fg, true);
+}};
+
+static const Icon ICON_HUMANOID = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {   // humanoid
+    D.circle(x+7, y+2, 2, acc(Display::YELLOW, fg, bg), true);       // head
+    D.rect(x+4, y+6, x+10, y+11, fg, true);                          // torso
+    D.line(x+2, y+6, x+2, y+12, fg);                                 // arms
+    D.line(x+12, y+6, x+12, y+12, fg);
+    D.line(x+3, y+6, x+11, y+6, fg);
+    D.rect(x+4, y+12, x+5, y+17, fg, true);                          // legs
+    D.rect(x+9, y+12, x+10, y+17, fg, true);
+}};
+
+static const Icon ICON_VIRTUAL = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {   // simulator: a droid on a screen
+    uint8_t c = acc(Display::LIGHTGREEN1, fg, bg);
+    D.rect(x, y, x+14, y+13, fg, false);                             // screen
+    D.line(x+7, y+14, x+7, y+16, fg);
+    D.line(x+3, y+17, x+11, y+17, fg);
+    D.circle(x+7, y+5, 3, c, false);                                 // a droid on it
+    D.rect(x+4, y+5, x+10, y+11, bg, true);
+    D.rect(x+4, y+5, x+10, y+11, c, false);
+}};
+
+static const Icon ICON_STEERED = { 16, 18, [](int x, int y, uint8_t fg, uint8_t bg) {   // mouse droid
+    D.line(x+1, y+3, x+1, y+7, fg);                                  // top, sloping down to the front
+    D.line(x+1, y+3, x+10, y+3, fg);
+    D.line(x+10, y+3, x+14, y+7, fg);
+    D.rect(x, y+7, x+14, y+13, fg, false);                           // body
+    D.rect(x+11, y+9, x+12, y+10, acc(Display::YELLOW, fg, bg), true); // headlight
+    D.circle(x+3, y+15, 2, fg, true);                                // wheels
+    D.circle(x+11, y+15, 2, fg, true);
+}};
+
+const Icon* Icons::droidIcon(uint8_t droidType) {
+    switch(droidType) {
+    case bb::rmt::DROID_TYPE_DIFFERENTIAL: return &ICON_DIFFERENTIAL;
+    case bb::rmt::DROID_TYPE_BALANCING_1AXIS: return &ICON_BALANCING_1AXIS;
+    case bb::rmt::DROID_TYPE_BALANCING_2AXIS: return &ICON_BALANCING_2AXIS;
+    case bb::rmt::DROID_TYPE_LEGGED_2: return &ICON_LEGGED_2;
+    case bb::rmt::DROID_TYPE_LEGGED_4: return &ICON_LEGGED_4;
+    case bb::rmt::DROID_TYPE_HUMANOID: return &ICON_HUMANOID;
+    case bb::rmt::DROID_TYPE_VIRTUAL: return &ICON_VIRTUAL;
+    case bb::rmt::DROID_TYPE_STEERED: return &ICON_STEERED;
+    default: return &DROID;
+    }
+}
 
 // Transport badges for the menus: 20 wide (three letters), 14 high, in an 18 high icon.
 #define TRANSPORT_ICON(name, type) \

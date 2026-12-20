@@ -20,24 +20,7 @@ using namespace bb;
 using namespace bb::rmt;
 
 #if defined(ESP32)
-void bb::rmt::useNVSStorage(Protocol& protocol, const char* key) {
-    std::string k = key;
-    protocol.setStorageFunctions(
-        [k](void* data, size_t size) {
-            Preferences prefs;
-            if(!prefs.begin("bbremotes", true)) return false; // fails if the namespace doesn't exist yet
-            bool ok = prefs.getBytesLength(k.c_str()) == size && prefs.getBytes(k.c_str(), data, size) == size;
-            prefs.end();
-            return ok;
-        },
-        [k](const void* data, size_t size) {
-            Preferences prefs;
-            if(!prefs.begin("bbremotes", false)) return false;
-            bool ok = prefs.putBytes(k.c_str(), data, size) == size;
-            prefs.end();
-            return ok;
-        });
-}
+static const char* NVS_PARAMS = "bbrparams";
 
 // Keyed items in a Preferences namespace, for the parameter registry
 static std::function<int(const std::string&, void*, size_t)> nvsRead(const std::string& ns) {
@@ -59,6 +42,28 @@ static std::function<bool(const std::string&, const void*, size_t)> nvsWrite(con
         prefs.end();
         return ok;
     };
+}
+
+void bb::rmt::useNVSStorage(Protocol& protocol, const char* key) {
+    std::string k = key;
+    protocol.setStorageFunctions(
+        [k](void* data, size_t size) {
+            Preferences prefs;
+            if(!prefs.begin("bbremotes", true)) return false; // fails if the namespace doesn't exist yet
+            bool ok = prefs.getBytesLength(k.c_str()) == size && prefs.getBytes(k.c_str(), data, size) == size;
+            prefs.end();
+            return ok;
+        },
+        [k](const void* data, size_t size) {
+            Preferences prefs;
+            if(!prefs.begin("bbremotes", false)) return false;
+            bool ok = prefs.putBytes(k.c_str(), data, size) == size;
+            prefs.end();
+            return ok;
+        });
+    // Without storage of its own, the parameter registry is stored and restored with the protocol
+    if(!protocol.parameters().hasStorageFunctions())
+        protocol.setParameterStorageFunctions(nvsRead(NVS_PARAMS), nvsWrite(NVS_PARAMS));
 }
 
 void bb::rmt::useNVSStorage(ParameterRegistry& registry, const char* nameSpace) {

@@ -54,12 +54,13 @@ SpheroTransmitter::SpheroTransmitter(SpheroProtocol *proto): TransmitterBase<Sph
 }
 
 void SpheroTransmitter::setDefaultMixes(MixManager& mgr, SpheroProtocol::Model model) {
+    // Turn rate is left positive (INPUT_NAME_TURN_RATE): stick right turns right with the inverted mix
     if(SpheroProtocol::isBall(model)) {
-        mgr.setMix(SpheroProtocol::INPUT_TURN_RATE,   AxisMix(AXIS_JOY_H, INTERP_LIN_CENTERED));
+        mgr.setMix(SpheroProtocol::INPUT_TURN_RATE,   AxisMix(AXIS_JOY_H, INTERP_LIN_CENTERED_INV));
         mgr.setMix(SpheroProtocol::INPUT_SPEED,       AxisMix(AXIS_JOY_V, INTERP_LIN_CENTERED));
         return;
     }
-    mgr.setMix(SpheroProtocol::INPUT_TURN_RATE,   AxisMix(AXIS_JOY_H, INTERP_LIN_CENTERED));
+    mgr.setMix(SpheroProtocol::INPUT_TURN_RATE,   AxisMix(AXIS_JOY_H, INTERP_LIN_CENTERED_INV));
     mgr.setMix(SpheroProtocol::INPUT_SPEED,       AxisMix(AXIS_JOY_V, INTERP_LIN_CENTERED));
     mgr.setMix(SpheroProtocol::INPUT_DOME_ANGLE,  AxisMix(AXIS_ROT_R, INTERP_LIN_CENTERED));   // the remote's roll: the dome follows it
     mgr.setMix(SpheroProtocol::INPUT_EMOTE_0,     AxisMix(AXIS_BTN1, INTERP_LIN_POSITIVE));
@@ -156,10 +157,11 @@ void SpheroTransmitter::ballSpeedHeading(const MixManager& mgr, float& speed, ui
     // A centred stick isn't exactly 0 (8-bit axes: about -0.004). Negative means "turn round" on BB-8, so at rest it
     // faced backwards, and stick forward turned it round (seen 2026-12-10): below 1 % it's 0.
     if(fabsf(speed) < 0.01f) speed = 0;
+    // Turn angle and turn rate are left positive (BBRTypes.h); the droid's heading counts clockwise
     if((mix = mgr.mixForInput(SpheroProtocol::INPUT_TURN_ANGLE)).isValid()) {
-        heading_ = computeMix(mix) * 180.0f;
+        heading_ = -computeMix(mix) * 180.0f;
     } else if((mix = mgr.mixForInput(SpheroProtocol::INPUT_TURN_RATE)).isValid()) {
-        heading_ += computeMix(mix) * MAX_TURN_RATE * dt;   // positive turns right, as on the R2 class
+        heading_ -= computeMix(mix) * MAX_TURN_RATE * dt;
     }
     heading_ = fmodf(heading_, 360.0f);
     if(heading_ < 0) heading_ += 360.0f;
@@ -259,16 +261,17 @@ bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
     }
 
     if((mix = mgr.mixForInput(SpheroProtocol::INPUT_TURN_ANGLE)).isValid()) {
-        // Turn Angle: the droid holds an absolute heading, [-1, 1] is +-180 degrees
-        float heading = computeMix(mix) * 180.0f;
+        // Turn Angle: the droid holds an absolute heading, [-1, 1] is +-180 degrees, left positive (the droid's
+        // heading counts clockwise)
+        float heading = -computeMix(mix) * 180.0f;
         if(heading < 0) heading += 360.0f;
         uint16_t h = uint16_t(heading) % 360;
         uint8_t moveBuf[4] = {uint8_t(fabs(speed) * 255.0f), uint8_t(h >> 8), uint8_t(h & 0xff), uint8_t(speed < 0 ? 1 : 0)};
         protocol_->transmitCommand(CMD_MOVE, moveBuf, 4);
     } else {
-        // Turn Rate (or none): raw motors, mixed differentially like Droid Depot. Positive turn turns right.
+        // Turn Rate (or none): raw motors, mixed differentially like Droid Depot. Positive turns left.
         float turn = computeMix(mgr.mixForInput(SpheroProtocol::INPUT_TURN_RATE));
-        sendRaw(constrain(speed + turn, -1.0f, 1.0f), constrain(speed - turn, -1.0f, 1.0f));
+        sendRaw(constrain(speed - turn, -1.0f, 1.0f), constrain(speed + turn, -1.0f, 1.0f));
     }
 
     uint8_t emoteBuf[2];

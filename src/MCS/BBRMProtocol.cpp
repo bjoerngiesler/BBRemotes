@@ -161,7 +161,17 @@ Receiver* MProtocol::createReceiver() {
     return receiver_;
 }
 
+// No control packets (ours or forwarded) while searching or pairing on a radio with channels: if their receiver is
+// switched off or on another channel, the radio's retries hold up everything else, and searches find next to nothing.
+MProtocol::ControlPause::ControlPause(MProtocol* p): p_(p), before_(p->controlPaused_) {
+	p_->controlPaused_ = true;
+	// What is already queued goes out first, which can take 2 s: the radio answers this only afterwards
+	if(!before_) for(int i=0; i<3; i++) if(p_->setChannel(p_->currentChannel())) break;
+}
+
 bool MProtocol::sendPacket(const NodeAddr& addr, MPacket& packet, bool bumpS) {
+	// See ControlPause. An E-stop still goes out.
+	if(controlPaused_ && packet.type == MPacket::PACKET_TYPE_CONTROL && !packet.payload.control.estop) return true;
 	stampPacket(packet);
 	if(!transmitRaw(addr, packet)) return false;
 	if(bumpS) bumpSeqnum();
@@ -244,7 +254,6 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 					printf("Transmitter %s takes over from %s\n", addr.toString().c_str(), activeTx_.toString().c_str());
 					activeTx_ = addr;
 					receiver_->applyFailsafe();
-					if(actionRegistry_ != nullptr) actionRegistry_->stopAll();
 					releasePendingPrimary_ = releasePendingSecondary_ = true;
 				}
 				return true; // not for the inputs
@@ -301,6 +310,8 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 			res = incomingConfigPacket(addr, packet.source, packet.seqnum, packet2.payload.config);
 			if(!quiet) printf("Sending reply with %s flag set\n", res ? "OK" : "ERROR");
 		}
+		// sendAction() wants no answer: a held action's renewals, 10 per second, would double their load on the link
+		if(reply == MConfigPacket::CONFIG_TRANSMIT_NOREPLY && packet.payload.config.type == MConfigPacket::CONFIG_DO_ACTION) return res;
 		packet2.payload.config.reply = res ? MConfigPacket::CONFIG_REPLY_OK : MConfigPacket::CONFIG_REPLY_ERROR;
 
 		return sendPacket(addr, packet2);
@@ -1156,7 +1167,8 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 	telem.imuHeading = float(s.heading)*360.0f/1024.0f;
 
 	telem.batteryCurrent = float(s.battCurrent)*0.1;
-	telem.batteryVoltage = 3+float(s.battVoltage)*0.1;
+	// 0 on the wire: no voltage measured (it would be 3.0 V; nothing runs on that)
+	telem.batteryVoltage = s.battVoltage == 0 ? 0 : 3+float(s.battVoltage)*0.1;
 
 	telemetryReceived(addr, seqnum, telem);
 
@@ -1164,6 +1176,7 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 }
 
 bool MProtocol::discoverNodes(float timeout) {
+    if(timeout <= 0) timeout = 5;   // 0: this protocol's usual search
 	discoveredNodes_.clear();
 	MPacket packet;
 	packet.source = source_;
@@ -1188,6 +1201,7 @@ bool MProtocol::discoverNodes(float timeout) {
 	// Search every channel: nodes may be on another one (after a channel change we missed, or new ones).
 	// Each discovered node remembers its channel (protoSpecific); pairWith() adopts it onto ours.
 	// Our own channel first and longest: that's where paired nodes and most others are.
+	ControlPause pause(this);
 	uint8_t home = currentChannel();
 	float evenShare = timeout / channels.size();
 	float homeDwell = timeout * 0.4f;
@@ -1201,8 +1215,10 @@ bool MProtocol::discoverNodes(float timeout) {
 		if(ch == home || !setChannel(ch)) continue;
 		discoverOnCurrentChannel(packet, perChannel);
 	}
-	setChannel(home);
-	return true;
+	// Back home, whatever it takes: on another channel we'd be cut off from all paired nodes.
+	for(int i=0; i<3; i++) if(setChannel(home)) return true;
+	printf("Could not switch back to channel %d\n", home);
+	return false;
 }
 
 void MProtocol::discoverOnCurrentChannel(MPacket& packet, float timeout) {
@@ -1255,7 +1271,9 @@ bool MProtocol::pairWith(const NodeDescription& descr) {
 	struct ClearNext { PairingKey& k; ~ClearNext() { k = PairingKey(); } } clearNext{nextKey_};
 	uint8_t home = currentChannel();
 	uint8_t nodeChannel = descr.protoSpecific;
-	if(!supportsChannelChange() || nodeChannel == 0 || nodeChannel == home) return pairWithOnCurrentChannel(descr);
+	if(!supportsChannelChange()) return pairWithOnCurrentChannel(descr);
+	ControlPause pause(this);
+	if(nodeChannel == 0 || nodeChannel == home) return pairWithOnCurrentChannel(descr);
 
 	// Discovered on another channel. With nothing else paired here (a new setup), we join it there: the node may
 	// be paired with others on its channel (a remote that drives it), and moving it would cut them off.
@@ -1575,9 +1593,7 @@ bool MProtocol::retrieveMixes(const NodeDescription& descr) {
 bool MProtocol::step() {
 	if(failsafeMissing()) return false;
 	if(channelState_ != CHANNEL_IDLE) stepChannelChange();
-	if(sentComealive_ == false && !isForwarding()) { // a bridge isn't a node of its own
-		sendComealive();
-	}
+	if(!isForwarding()) stepComealive(); // a bridge isn't a node of its own
 	if(!telemStreams_.empty() && !isForwarding()) stepTelemetryStreams();
 
     return Protocol::step();
@@ -1639,26 +1655,10 @@ bool MProtocol::isPairedAsTransmitter(const NodeAddr& addr) {
 	return false;
 }
 
-bool MProtocol::resetRemoteEstop(const NodeDescription& node) {
+bool MProtocol::requestEstopReset(const NodeDescription& node) {
 	MConfigPacket req = {}, rep = {};
 	req.type = MConfigPacket::CONFIG_RESET_ESTOP;
 	return configRequest(node.addr, req, [](const MConfigPacket&) { return true; }, rep);
-}
-
-const char* MProtocol::pairingErrorText(PairingError e) {
-	switch(e) {
-	case PAIRING_ERROR_NONE: return "";
-	case PAIRING_ERROR_TIMEOUT: return "No answer";
-	case PAIRING_ERROR_REFUSED: return "Pairing refused";
-	case PAIRING_ERROR_PEER_TOO_OLD: return "Droid firmware too old -- update it to BBRemotes 1.0 or later";
-	case PAIRING_ERROR_PEER_TOO_NEW: return "Droid firmware too new -- update this remote";
-	case PAIRING_ERROR_WRONG_PASSWORD: return "The droid uses another password";
-	case PAIRING_ERROR_NO_KEY: return "No password set on this remote";
-	case PAIRING_ERROR_PEER_NO_KEY: return "The droid has no password set";
-	case PAIRING_ERROR_NOT_AUTHENTIC: return "The droid's answer doesn't prove the password -- not the real droid?";
-	case PAIRING_ERROR_TOO_MANY: return "The droid can't take another remote (encryption limit)";
-	}
-	return "";
 }
 
 bool MProtocol::isPairedAsConfigurator(const NodeAddr& addr) {
@@ -1698,6 +1698,23 @@ void MProtocol::sendComealive() {
 	}
 	sentComealive_ = true;
 	bb::rmt::printf("Comealive sent!\n");
+}
+
+void MProtocol::stepComealive() {
+	if(sentComealive_ == false) {
+		sendComealive();
+		comealiveMS_ = millis();
+		return;
+	}
+	if(!repeatComealive_) return;
+	if(receiver_ == nullptr || !pairedNodes_.empty()) {
+		repeatComealive_ = false;
+		return;
+	}
+	if(channelState_ != CHANNEL_IDLE || millis() - comealiveMS_ < comealivePauseMS_) return;
+	sendComealiveNow();
+	comealiveMS_ = millis();
+	comealivePauseMS_ = comealivePauseMS_*2 < COMEALIVE_MAX_MS ? comealivePauseMS_*2 : COMEALIVE_MAX_MS;
 }
 
 void MProtocol::sendComealiveNow() {
@@ -1903,8 +1920,13 @@ MProtocol::PairingError MProtocol::versionError(const NodeAddr& addr) const {
 }
 
 bool MProtocol::handleActionRequest(const NodeAddr& addr, MConfigPacket& packet) {
-	ActionRegistry* reg = actionRegistry_;
-	if(reg == nullptr || !isPaired(addr)) return false;
+	if(!isPaired(addr)) return false;
+	if(receiver_ == nullptr) {   // e.g. a remote: no actions
+		if(packet.type != MConfigPacket::CONFIG_GET_NUM_ACTION_GROUPS) return false;
+		packet.cfgPayload.count.count = 0;
+		return true;
+	}
+	ActionRegistry* reg = &receiver_->actions();
 	switch(packet.type) {
 	case MConfigPacket::CONFIG_GET_NUM_ACTION_GROUPS:
 		packet.cfgPayload.count.count = reg->numGroups();
@@ -1933,12 +1955,12 @@ bool MProtocol::handleActionRequest(const NodeAddr& addr, MConfigPacket& packet)
 	case MConfigPacket::CONFIG_DO_ACTION: {
 		MConfigPacket::ActionPacket& p = packet.cfgPayload.action;
 		// Only the transmitter that drives, while it drives: link up, no E-stop
-		if(receiver_ == nullptr || !hasActiveTx_ || !(activeTx_ == addr) || !controlLinkUp() || receiver_->estopLatched()) {
+		if(!hasActiveTx_ || !(activeTx_ == addr) || !controlLinkUp() || receiver_->estopLatched()) {
 			static unsigned long lastWarning = 0;   // a held action asks 10 times a second
 			if(lastWarning == 0 || millis() - lastWarning > 2000) {
 				lastWarning = millis() | 1;
 				printf("Rejecting action from %s: %s\n", addr.toString().c_str(),
-				       receiver_ != nullptr && receiver_->estopLatched() ? "E-stop latched" :
+				       receiver_->estopLatched() ? "E-stop latched" :
 				       !(hasActiveTx_ && activeTx_ == addr) ? "not the active transmitter" : "no link");
 			}
 			return false;
@@ -2010,7 +2032,7 @@ bool MProtocol::sendAction(const NodeDescription& node, uint8_t group, uint8_t i
 	MConfigPacket& req = packet.payload.config;
 	req = {};
 	req.type = MConfigPacket::CONFIG_DO_ACTION;
-	req.reply = MConfigPacket::CONFIG_TRANSMIT_REPLY;   // the node answers as always; the answer is dropped here
+	req.reply = MConfigPacket::CONFIG_TRANSMIT_NOREPLY;   // nodes up to 1.1 answer anyway; the answer is dropped here
 	req.cfgPayload.action.group = group;
 	req.cfgPayload.action.index = index;
 	req.cfgPayload.action.value = value;

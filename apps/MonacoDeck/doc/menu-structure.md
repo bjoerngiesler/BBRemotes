@@ -18,6 +18,7 @@ Monaco Deck's settings window (View/Back, or a click on the droid pill), the cou
                                           ESP-NOW / XBee / Bluetooth LE / UDP; channel for a remote; Search for droids
             * Droid Depot                 over BLE (Linux only so far)
             * Sphero                      R2-D2, R2-Q5, BB-8, BB-9E over BLE (Linux only so far)
+            * <plugin transports>         from plugins (doc/plugins.md): its settings, if any; Search for droids
                 * <Droid 1..n> [Pair]     search starts by itself; then a name dialog (default: the droid's name,
                                           -2, -3 ... if taken)
         * <Setup 1..n>                    transport badge; the one in use in accent colour; select = switch to it
@@ -26,11 +27,11 @@ Monaco Deck's settings window (View/Back, or a click on the droid pill), the cou
 * Parameters                              Monaco droids only
 * Actions                                 Monaco droids: fire / switch / hold, Pin (Actions box), Paddle (L4 L5 R4 R5)
 * Telemetry
-* Display                                 full screen, main screen layout, droid model
+* Display                                 full screen, main screen layout, skin (this droid's, your default; Reload), droid model, camera, labels, plugins (loaded or refused)
 
 Channels window (Channels..., or `--channels`): one bar per channel of the link's radio, the current one in accent
 colour. Measure (pauses the link for about a second), click a bar, Switch to channel N (moves the paired droid along;
-if it doesn't arrive, both stay). Measures through a satellite transceiver on ESP-NOW or XBee in API mode, with
+if it doesn't arrive, both stay). Measures through a satellite transceiver on ESP-NOW or XBee, with
 SatBridge or Monaco Remotes firmware 1.1.1 or later. Stays open, in front of the settings, after they close.
 
 Notes

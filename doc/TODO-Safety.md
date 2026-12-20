@@ -84,7 +84,7 @@ and when a transmitter is paired. SimBridge and monaco_rx opt in their custom-na
 
 Done: control packet bit 104 (`estop`), state packet bit 11 (`estopLatched`), `CONFIG_RESET_ESTOP`.
 `Receiver::setEstopCallback()`, `triggerEstop()`, `resetEstop()`, `setRemoteEstopReset()`;
-`Transmitter::setEstop()` (sent for at least 500 ms); `MProtocol::resetRemoteEstop()`. Remotes: both top
+`Transmitter::setEstop()` (sent for at least 500 ms); `Protocol::requestEstopReset()`. Remotes: both top
 buttons + Confirm on either remote (Björn); they show "E-STOP latched". Deck: E-STOP button, L1+R1+Start, banner
 and reset. Note: the combo also presses Confirm and the top buttons, which have their own functions on the
 remote -- check on the hardware that nothing unwanted happens.

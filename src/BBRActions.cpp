@@ -57,11 +57,6 @@ Action* ActionGroup::action(const std::string& name) {
 
 // ---------------------------------------------------------------------------------------------------------
 
-ActionRegistry& ActionRegistry::global() {
-    static ActionRegistry reg;
-    return reg;
-}
-
 ActionGroup& ActionRegistry::group(const std::string& name) {
     for(auto& g: groups_) if(g->name_ == name) return *g;
     if(!isValidPackedName(name, MAX_ACTION_GROUP_NAME_LEN) || groups_.size() >= 255) {

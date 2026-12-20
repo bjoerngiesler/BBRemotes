@@ -4,9 +4,12 @@
 #include "UI/Widget.h"
 #include <BBRTypes.h>
 
-//! Link quality for one link (L, R, Droid): a letter and 4 bars. Fed with each received packet's sequence
-//! number; works out losses from gaps and "no connection" from the packet age by itself.
-//! 4 bars < 5% loss, 3 < 15%, 2 < 35%, else 1; 0 bars (and a red letter) when nothing came for NOCOMM_MS.
+//! One link (R, Droid): a letter and 4 bars, independent of each other.
+//! The bars show only the connection. Fed with each received packet's sequence number; works out losses from
+//! gaps and "no connection" from the packet age by itself. 4 bars < 5% loss, 3 < 15%, 2 < 35%, else 1; 0 bars
+//! when nothing came for NOCOMM_MS.
+//! The letter shows only the node's own status (setStatus): white = OK, black on yellow = degraded, black on
+//! red = error, grey = not known.
 class SignalWidget: public Widget {
 public:
     static const unsigned long NOCOMM_MS = 500;
@@ -18,6 +21,9 @@ public:
     //! transmitters: each sees only some of the numbers), bars from the timing instead: maxGapMS is the longest
     //! time between two packets lately (Protocol::linkStats).
     void packetReceivedWithGap(unsigned long maxGapMS) { byGap_ = true; maxGapMS_ = maxGapMS; lastMs_ = millis(); }
+    //! What the letter shows (STATUS_NA: not known). A reported status counts as not known once the node isn't heard
+    //! any more. Nodes that never report one (the right remote) keep a white letter.
+    void setStatus(bb::rmt::Telemetry::SubsysStatus status) { status_ = status; reportsStatus_ = true; }
     //! Inactive (e.g. nothing paired): letter grey, no bars.
     void setActive(bool active) { if(active != active_) { active_ = active; setNeedsFullRedraw(); } }
     void setNoComm() { lastMs_ = 0; }
@@ -35,6 +41,8 @@ protected:
     bool byGap_ = false;         // bars from maxGapMS_, not from loss_
     unsigned long maxGapMS_ = 0;
     int drawnBars_ = -1;
+    bool reportsStatus_ = false;
+    bb::rmt::Telemetry::SubsysStatus status_ = bb::rmt::Telemetry::STATUS_OK, drawnStatus_ = bb::rmt::Telemetry::STATUS_OK;
 };
 
 //! Battery: a battery symbol filled green / yellow (<= 40%) / red (<= 15%), no text.

@@ -24,7 +24,7 @@ public:
     virtual bool init(const std::string& nodeName) override;
     virtual void deinit() override;
 
-    virtual bool discoverNodes(float timeout = 5) override;
+    virtual bool discoverNodes(float timeout = 0) override;
     //! Whether a device found in a scan is one of this protocol's droids, by its advertised name.
     virtual bool isAcceptableForDiscovery(const std::string& name) = 0;
 
@@ -33,9 +33,8 @@ public:
 
     virtual bool connect() override;
 
-    //! Told what connecting is doing ("Searching for the droid...", "Unlocking..."), for a status line. Called
-    //! from the thread that connects.
-    void setProgressCallback(std::function<void(const std::string&)> cb);
+    virtual void setConnectionProgressCallback(std::function<void(const std::string&)> cb) override;
+    virtual std::string channelInfo() override { return "Not available for Bluetooth LE"; }
 
 protected:
     //! Logs a connection step and tells the progress callback

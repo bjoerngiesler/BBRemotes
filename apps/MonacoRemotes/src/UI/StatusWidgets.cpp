@@ -32,14 +32,30 @@ int SignalWidget::bars() {
 
 Result SignalWidget::draw() {
     int b = bars();
-    if(!needsFullRedraw_ && b == drawnBars_) return RES_OK;
+    using bb::rmt::Telemetry;
+    Telemetry::SubsysStatus status = (reportsStatus_ && b == 0) ? Telemetry::STATUS_NA : status_;   // too old to be true
+    bool letterChanged = needsFullRedraw_ || status != drawnStatus_;
+    if(!letterChanged && b == drawnBars_) return RES_OK;
 
     if(needsFullRedraw_) {
         Display::display.rect(x_, y_, x_ + width_ - 1, y_ + height_ - 1, Display::BLACK, true);
         needsFullRedraw_ = false;
+        drawnBars_ = -1;
     }
-    uint8_t letterCol = !active_ ? Display::GREY : (b == 0 ? Display::LIGHTRED1 : Display::WHITE);
-    Display::display.text(x_, y_ + 1, letterCol, String(c_));
+
+    if(letterChanged) {
+        uint8_t fg = Display::GREY, bg = Display::BLACK;
+        if(active_) switch(status) {
+        case Telemetry::STATUS_OK:       fg = Display::WHITE; break;
+        case Telemetry::STATUS_DEGRADED: fg = Display::BLACK; bg = Display::YELLOW; break;
+        case Telemetry::STATUS_ERROR:    fg = Display::BLACK; bg = Display::RED; break;
+        default: break;
+        }
+        Display::display.rect(x_, y_ + 1, x_ + Display::CHAR_WIDTH - 1, y_ + height_ - 2, bg, true);
+        Display::display.text(x_, y_ + 1, fg, String(c_));
+        drawnStatus_ = status;
+    }
+    if(b == drawnBars_) return RES_OK;
 
     uint8_t col = b >= 3 ? Display::GREEN : (b == 2 ? Display::YELLOW : Display::RED);
     int bottom = y_ + height_ - 2;

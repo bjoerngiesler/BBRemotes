@@ -24,6 +24,7 @@ namespace rmt {
  */
 class MUDPProtocol: public MProtocol {
 public:
+    virtual std::string channelInfo() override { return "Not available for UDP"; }
     static const uint16_t DEFAULT_GROUP_PORT = 7701;
     //! Default unicast port. A node must keep its address across restarts, because paired peers store it.
     //! If it is taken (another node on the same computer), the next free one up to +9 is used.

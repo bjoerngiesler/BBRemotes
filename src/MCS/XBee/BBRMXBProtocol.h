@@ -56,8 +56,6 @@
 #define DEFAULT_RCHAN    0x1a
 #define DEFAULT_RPAN     0x3332
 
-#define DEFAULT_BPS     9600
-	
 namespace bb {
 namespace rmt {
 
@@ -67,9 +65,6 @@ public:
     MXBProtocol();
 
     virtual ProtocolType protocolType() override { return MONACO_XBEE; }
-
-	void setChannel(uint16_t channel);
-	void setPAN(uint16_t pan);
 
     virtual bool init(const std::string& nodeName) override { return init(nodeName, DEFAULT_RCHAN, DEFAULT_RPAN, &Serial1); }
     virtual bool init(const std::string& nodeName, uint16_t chan, uint16_t pan, HardwareSerial *uart);
@@ -94,7 +89,7 @@ public:
 	 * nobody has paired yet) and with our password's key (droids built with it that are paired already), and
 	 * pairing uses what the droid was found with.
 	 */
-	virtual bool discoverNodes(float timeout = 5) override;
+	virtual bool discoverNodes(float timeout = 0) override;
 	virtual bool pairWith(const NodeDescription& descr) override;
 	virtual void setForwardKey(const NodeAddr& addr, const PairingKey& key) override;
 	virtual NodeAddr radioAddress() override { return hwAddress_; }
@@ -102,19 +97,19 @@ public:
 
 	const NodeAddr& hwAddress() { return hwAddress_; }
 
-	typedef enum {
-		DEBUG_SILENT = 0,
-		DEBUG_PROTOCOL   = 0x01,
-		DEBUG_XBEE_COMM  = 0x02
-	} DebugFlags;
-
-	void setDebugFlags(DebugFlags);
+	//! Whether control packets ask for an acknowledgement (default: yes; E-stops always do). Without, a lost one isn't
+	//! repeated, but doesn't hold up the next ones either. Better for a node that sends a lot and also receives a lot,
+	//! like the left remote (50 packets/s out, 50 in): about half the gaps over 100 ms at the droid (measured 2026-12-20).
+	void setControlAcks(bool on) { controlAcks_ = on; }
+	//! Frames from the XBee that arrived damaged or incomplete (bytes lost on the serial line), since the start
+	unsigned long damagedFrames() const { return damagedFrames_; }
 
 	// Channels (802.15.4: 11..26; the usable set is the radio's scan mask, ATSC)
-	virtual bool supportsSpectrumMeasurement() override { return apiMode_; }
+	virtual bool supportsSpectrumMeasurement() override { return ready_; }
+	virtual std::string channelInfo() override { return ready_ ? "" : "Not available: XBee doesn't answer"; }
 	//! Energy detect (ATED) on every channel of the scan mask, in dBm. Takes about 1 s.
 	virtual bool measureSpectrum(SpectrumMeasurement& result) override;
-	virtual bool supportsChannelChange() override { return apiMode_; }
+	virtual bool supportsChannelChange() override { return ready_; }
 	//! 250 kbit/s shared with the control packets: extended telemetry works, but a stream (5 packets per frame
 	//! for 26 channels) competes with them -- expect a low frame rate, and possibly stuttering control.
 	virtual bool supportsExtendedTelemetry() override { return true; }
@@ -138,44 +133,35 @@ protected:
 	bool overrideActive_ = false;
 	PairingKey overrideKey_;
 
-	bool enterATModeIfNecessary();
-	bool leaveATMode(); // incurs a mandatory delay of 1000ms!
-	bool isInATMode();
-	bool changeBPSTo(uint32_t bps, bool stayInAT=false);
-	int getCurrentBPS() { return currentBPS_; }
-	bool setConnectionInfo(uint8_t chan, uint16_t pan, bool stayInAT=false);
-	bool getConnectionInfo(uint8_t& chan, uint16_t& pan, bool stayInAT=false);
+	//! Is there an XBee in API mode at our baud rate? `save`: its settings had to be changed, configure() should save them.
+	bool probe(unsigned long timeoutMS, bool& save);
+	//! Sets up an XBee that doesn't answer probe(), through "+++". Takes 5 to 25 s; needed once per XBee.
+	bool provision(bool& save);
+	bool waitForOK(unsigned long timeoutMS);
+	bool configure(uint16_t chan, uint16_t pan, bool save);
+	bool getParam(const char* cmd, uint32_t& value);
+	//! Sets a numeric setting, if it has another value
+	bool setParam(const char* cmd, uint32_t value, uint8_t numBytes);
 
-	bool available();
-	bool receive();
-
-	bool setAPIMode(bool onoff);
-	bool sendAPIModeATCommand(uint8_t frameID, const char* cmd, uint32_t& argument, bool request=false);
-	bool receiveAPIMode(NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet);
-	//! AT command as an API frame (no AT mode, no guard times). Waits up to timeoutMS for its response and
-	//! returns the response's data bytes. Other frames arriving meanwhile are dropped.
-	bool apiCommand(const char* cmd, const uint8_t* param, size_t paramLen, std::vector<uint8_t>& response, unsigned long timeoutMS = 200);
+	bool receivePacket(NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet);
+	static const int CHANNEL_TRIES = 3;                  // setChannel()
+	static const unsigned long CHANNEL_TIMEOUT_MS = 500;
+	static const size_t MAX_NAME_LENGTH = 20; // NI; also the longest parameter apiCommand() takes
+	//! AT command as an API frame (no text mode, no guard times). Waits up to timeoutMS for its response and
+	//! returns the response's data bytes. Radio packets arriving meanwhile go to pendingRX_.
+	bool apiCommand(const char* cmd, const uint8_t* param, size_t paramLen, std::vector<uint8_t>& response, unsigned long timeoutMS = 200, bool quiet = false);
 
 protected:
-	DebugFlags debug_;
-	int timeout_;
-	unsigned long atmode_millis_, atmode_timeout_;
-	bool atmode_, stayInAT_;
 	HardwareSerial* uart_;
-	int currentBPS_;
-	bool apiMode_;
+	bool ready_;	// the XBee answers and is set up
 	uint8_t chan_;
 	uint16_t pan_;
 	uint16_t scanMask_ = 0x1FFE; // ATSC: bit 0 = channel 11 (0x0B); default covers XBee and XBee-PRO
 	//! Data packets that arrived while apiCommand() waited for an AT response; handled by step() / waitForPacket().
 	struct PendingPacket { NodeAddr addr; MPacket packet; };
 	std::deque<PendingPacket> pendingRX_;
-	bool initialized_;
 
 	NodeAddr hwAddress_;
-
-	uint8_t packetBuf_[255];
-	size_t packetBufPos_;
 
 	class APIFrame {
 	public:
@@ -194,8 +180,6 @@ protected:
 		void calcChecksum();
 		bool verifyChecksum(uint8_t checksum);
 
-		static APIFrame atRequest(uint8_t frameID, uint16_t command);
-		bool isATRequest();
 		bool isATResponse();
 		bool is16BitRXPacket();
 		bool is64BitRXPacket();
@@ -207,43 +191,11 @@ protected:
 			TRANSMITREQUEST = 0x10,
 			RECEIVE64BIT    = 0x80,
 			RECEIVE16BIT	= 0x81,
-			ATRESPONSE		= 0x88
+			ATRESPONSE		= 0x88,
+			TXSTATUS		= 0x89,
+			MODEMSTATUS		= 0x8a
 		};
 
-
-
-		bool unpackATResponse(uint8_t &frameID, uint16_t &command, uint8_t &status, uint8_t** data, uint16_t &length);
-
-		class __attribute__ ((packed)) EndianInt16 {
-			uint16_t value;
-		public:
-			inline operator uint16_t() const {
-				return ((value & 0xff) << 8) | (value >> 8);
-			}
-		};
-		class __attribute__ ((packed)) EndianInt32 {
-			uint32_t value;
-		public:
-			inline operator uint32_t() const {
-				return ((value & 0x000000ff) << 24) | ((value & 0x0000ff00) << 8) | ((value & 0x00ff0000) >> 8) | ((value & 0xff000000) >> 24);
-			}
-		};
-		class __attribute__ ((packed)) EndianInt64 {
-			uint64_t value;
-		public:
-			inline operator uint64_t() const {
-				return ((value & 0x00000000000000ff) << 56) | ((value & 0x000000000000ff00) << 40) | ((value & 0x0000000000ff0000) << 24) | ((value & 0x00000000ff000000) <<  8) | 
-					   ((value & 0x000000ff00000000) >>  8) | ((value & 0x0000ff0000000000) >> 24) | ((value & 0x00ff000000000000) >> 40) | ((value & 0xff00000000000000) >> 56);
-			}
-		};
-
-		static const uint8_t ATResponseNDMinLength = 11;
-		struct __attribute__ ((packed)) ATResponseND {
-			EndianInt16 my;
-			EndianInt32 addrHi, addrLo;
-			uint8_t rssi;
-			char name[20];
-		};
 
 	protected:
 		uint8_t *data_;
@@ -251,12 +203,19 @@ protected:
 		uint8_t checksum_;
 	};
 
-	String sendStringAndWaitForResponse(const String& str, int predelay=0, bool cr=true);
-	bool sendStringAndWaitForOK(const String& str, int predelay=0, bool cr=true);
-	bool readString(String& str, unsigned char terminator='\r');
+	//! Whether a control packet to dest asks for an acknowledgement. frameID: for the XBee's TX status, 0 = none
+	bool controlAck(const NodeAddr& dest, bool estop, uint8_t& frameID);
+	void handleTXStatus(const APIFrame& frame);
+	static const uint8_t GONE_AFTER = 3;
+	static const unsigned long GONE_PROBE_MS = 500;
+	struct AckState { NodeAddr addr; uint8_t missed; unsigned long probeMS; };   // missed: in a row, up to GONE_AFTER
+	bool controlAcks_ = true;
+	unsigned long damagedFrames_ = 0;
+	std::vector<AckState> ackStates_;   // by destination; the TX status' frame ID is the index + 1
 
 	bool send(const APIFrame& frame);
 	bool receive(APIFrame& frame);
+	bool receiveFrame(APIFrame& frame, bool& started);   // started: there was a start delimiter
 	//! Extracts address, RSSI and packet from a received RX frame (16 or 64 bit address).
 	bool unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet);
 };
