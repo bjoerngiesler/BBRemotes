@@ -456,6 +456,7 @@ void Input::update() {
 
   if(imu_.available()) {
     imu_.getFilteredPRH(rotP, rotR, rotH);
+    rotH -= 180.0f;   // the filter's heading is 0..360 and starts at 180; sent as -180..180, 0 = direction at startup
   }
 
   if(incrementalRot_ < buttons.size()) {
@@ -464,7 +465,7 @@ void Input::update() {
       if(effective_[incrementalRot_]) {
         if(imu_.available()) {
           float r = rotR; float p = rotP; float h = rotH;
-          imu_.getFilteredPRH(incRotP_, incRotR_, incRotH_);
+          incRotP_ = p; incRotR_ = r; incRotH_ = h;
           transformRotation(p, r, h, incRotP_, incRotR_, incRotH_, rotP, rotR, rotH, true);
         } else {
           Console::console.printfBroadcast("IMU not available!\n");

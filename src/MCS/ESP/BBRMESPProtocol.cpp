@@ -35,8 +35,10 @@ MESPProtocol::~MESPProtocol() {
     // Only tear down what init() set up -- calling into ESP-NOW without esp_now_init() crashes.
     if(espNowInitialized_) {
         Serial.printf("Shutting down ESP-NOW.\n");
+        flushSendQueue();
         esp_now_unregister_recv_cb();
         esp_now_unregister_send_cb();
+        espNowInitialized_ = false;
         esp_now_deinit();
         Serial.printf("ESP-NOW shutdown successful.\n");
     }
@@ -52,16 +54,10 @@ bool MESPProtocol::init(const std::string& nodeName) {
 
     Serial.printf("Initializing ESP-NOW... ");
 
-    WiFi.mode(WIFI_STA);
-    if(esp_now_init() != ESP_OK) {
+    if(!startESPNow()) {
         Serial.printf("failure.\n");
         return false;
     }
-    // The primary master key only encrypts the per-peer keys (LMK) inside the chip; every node uses the same one.
-    static const uint8_t PMK[16] = {'B', 'B', 'R', 'e', 'm', 'o', 't', 'e', 's', ' ', 'P', 'M', 'K', ' ', 'v', '1'};
-    if(esp_now_set_pmk(PMK) != ESP_OK) Serial.printf("esp_now_set_pmk() failed... ");
-    esp_now_register_send_cb(esp_now_send_cb_t(onDataSent));
-    esp_now_register_recv_cb(esp_now_recv_cb_t(onDataReceived));
     espNowInitialized_ = true;
 
     Serial.printf("success.\n");
@@ -72,6 +68,16 @@ bool MESPProtocol::init(const std::string& nodeName) {
 
     nodeName_ = nodeName;
 
+    return true;
+}
+
+bool MESPProtocol::startESPNow() {
+    if(!WiFi.mode(WIFI_STA) || esp_now_init() != ESP_OK) return false;
+    // The primary master key only encrypts the per-peer keys (LMK) inside the chip; every node uses the same one.
+    static const uint8_t PMK[16] = {'B', 'B', 'R', 'e', 'm', 'o', 't', 'e', 's', ' ', 'P', 'M', 'K', ' ', 'v', '1'};
+    if(esp_now_set_pmk(PMK) != ESP_OK) Serial.printf("esp_now_set_pmk() failed... ");
+    esp_now_register_send_cb(onDataSent);
+    esp_now_register_recv_cb(esp_now_recv_cb_t(onDataReceived));
     return true;
 }
 
@@ -163,8 +169,38 @@ bool MESPProtocol::discoverNodes(float timeout) {
     return res;
 }
 
-void MESPProtocol::onDataSent(const unsigned char *buf, esp_now_send_status_t status) {
-    //if(status != ESP_OK) Serial.printf("onDataSent() received error status %d\n", status);
+// ESP-NOW repeats a packet nobody acknowledges for many ms, which takes airtime from the nodes that are there. So after
+// GONE_AFTER failures in a row a node gets control and state packets only every GONE_PROBE_MS, until one arrives or it is
+// heard again. E-stops and everything else always go out.
+void MESPProtocol::sendResult(const uint8_t* mac, esp_now_send_status_t status) {
+    if(proto == nullptr || mac == nullptr) return;
+    NodeAddr addr;
+    addr.fromMACAddress(mac);
+    proto->packetQueueMutex_.lock();
+    auto it = proto->sendStates_.find(addr);
+    if(it != proto->sendStates_.end()) {
+        SendState& s = it->second;
+        if(status == ESP_NOW_SEND_SUCCESS) s.failed = 0;
+        else if(s.failed < GONE_AFTER && ++s.failed == GONE_AFTER) s.probeMS = millis();
+    }
+    proto->sendQueue_.finished();
+    proto->packetQueueMutex_.unlock();
+    proto->sendNext();
+}
+
+bool MESPProtocol::worthSending(const NodeAddr& addr, const MPacket& packet) {
+    if(addr == broadcastAddr) return true;
+    if(packet.type != MPacket::PACKET_TYPE_STATE && packet.type != MPacket::PACKET_TYPE_CONTROL) return true;
+    if(packet.type == MPacket::PACKET_TYPE_CONTROL && packet.payload.control.estop) return true;
+    bool worth = true;
+    packetQueueMutex_.lock();
+    SendState& s = sendStates_[addr];
+    if(s.failed >= GONE_AFTER) {
+        worth = millis() - s.probeMS >= GONE_PROBE_MS;
+        if(worth) s.probeMS = millis();
+    }
+    packetQueueMutex_.unlock();
+    return worth;
 }
 
 void MESPProtocol::onDataReceived(const esp_now_recv_info_t *info, const uint8_t *data, int len) {
@@ -192,6 +228,40 @@ void MESPProtocol::onDataReceived(const esp_now_recv_info_t *info, const uint8_t
     proto->enqueuePacket(addr, *packet);
 }
 
+static void printSendError(esp_err_t error) {
+    switch(error) {
+    case ESP_ERR_ESPNOW_NOT_INIT:
+        bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_NOT_INIT)\n", error);
+        break;
+    case ESP_ERR_ESPNOW_ARG:
+        bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_ARG)\n", error);
+        break;
+    case ESP_ERR_ESPNOW_NO_MEM:
+        bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_NO_MEM)\n", error);
+        break;
+    case ESP_ERR_ESPNOW_FULL:
+        bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_FULL)\n", error);
+        break;
+    case ESP_ERR_ESPNOW_NOT_FOUND:
+        bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_NOT_FOUND)\n", error);
+        break;
+    case ESP_ERR_ESPNOW_INTERNAL:
+        bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_INTERNAL)\n", error);
+        break;
+    case ESP_ERR_ESPNOW_EXIST:
+        bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_EXIST)\n", error);
+        break;
+    case ESP_ERR_ESPNOW_IF:
+        bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_IF)\n", error);
+        break;
+    case ESP_ERR_ESPNOW_CHAN:
+        bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_CHAN)\n", error);
+        break;
+    default:
+        bb::rmt::printf("esp_now_send() returns unknown error 0x%x\n", error);
+    }
+}
+
 bool MESPProtocol::step() {
     if(failsafeMissing()) return false;
     enterPairingModeIfNecessary();
@@ -205,6 +275,18 @@ bool MESPProtocol::step() {
     droppedPackets_ = 0;
     packetQueueMutex_.unlock();
     if(dropped != 0) bb::rmt::printf("Receive queue full, dropped %u packets\n", dropped);
+
+    packetQueueMutex_.lock();
+    esp_err_t error = lastSendError_;
+    lastSendError_ = ESP_OK;
+    bool stuck = sendQueue_.stuck(millis());
+    packetQueueMutex_.unlock();
+    if(error != ESP_OK) printSendError(error);
+    if(stuck && (lastRestartMS_ == 0 || millis() - lastRestartMS_ > 10000)) {
+        restartRadio();
+        lastRestartMS_ = millis();
+    }
+    sendNext();   // in case a result never came
 
     while(queue.size()) {
         AddrAndPacket ap = queue.front();
@@ -221,43 +303,83 @@ bool MESPProtocol::transmitRaw(const NodeAddr& addr, const MPacket& packet) {
     // keeps an existing temporary peer alive while traffic flows.
     if(isForwarding() && addr != broadcastAddr) addTempPeer(addr);
 
-    esp_err_t error = esp_now_send(addr.byte, (const uint8_t*)&packet, sizeof(packet));
-    if(error == ESP_OK) {
-        return true;
-    } else {
-        switch(error) {
-        case ESP_ERR_ESPNOW_NOT_INIT:
-            bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_NOT_INIT)\n", error);
-            break;
-        case ESP_ERR_ESPNOW_ARG:
-            bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_ARG)\n", error);
-            break;
-        case ESP_ERR_ESPNOW_NO_MEM:
-            bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_NO_MEM)\n", error);
-            break;
-        case ESP_ERR_ESPNOW_FULL:
-            bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_FULL)\n", error);
-            break;
-        case ESP_ERR_ESPNOW_NOT_FOUND:
-            bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_NOT_FOUND)\n", error);
-            break;
-        case ESP_ERR_ESPNOW_INTERNAL:
-            bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_INTERNAL)\n", error);
-            break;
-        case ESP_ERR_ESPNOW_EXIST:
-            bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_EXIST)\n", error);
-            break;
-        case ESP_ERR_ESPNOW_IF:
-            bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_IF)\n", error);
-            break;
-        case ESP_ERR_ESPNOW_CHAN:
-            bb::rmt::printf("esp_now_send() returns error 0x%x (ESP_ERR_ESPNOW_CHAN)\n", error);
-            break;
-        default:
-            bb::rmt::printf("esp_now_send() returns unknown error 0x%x\n", error);
-        }
+    if(!worthSending(addr, packet)) return true;
+
+    packetQueueMutex_.lock();
+    bool queued = sendQueue_.push(addr, packet);
+    packetQueueMutex_.unlock();
+    if(!queued) bb::rmt::printf("ESP-NOW send queue full\n");
+    sendNext();
+    return queued;
+}
+
+// Hands the next packet to ESP-NOW if the result of the last one is there, see ESPSendQueue. Called from the main loop and,
+// when a result arrives, from the Wi-Fi task.
+void MESPProtocol::sendNext() {
+    ESPSendQueue::Entry e;
+    while(true) {
+        packetQueueMutex_.lock();
+        bool send = espNowInitialized_ && !restarting_ && sendQueue_.next(e, millis());
+        packetQueueMutex_.unlock();
+        if(!send) return;
+        esp_err_t error = esp_now_send(e.addr.byte, (const uint8_t*)&e.packet, sizeof(e.packet));
+        if(error == ESP_OK) return;
+        packetQueueMutex_.lock();
+        // Only these mean that the Wi-Fi library is in trouble. The others are about this one packet.
+        if(error == ESP_ERR_ESPNOW_NO_MEM || error == ESP_ERR_ESPNOW_INTERNAL) sendQueue_.failed(millis());
+        else sendQueue_.finished();
+        lastSendError_ = error;        // printed by step(): no logging in the Wi-Fi task
+        packetQueueMutex_.unlock();
+        if(error == ESP_ERR_ESPNOW_NO_MEM) return;   // try again later, not at once
     }
-    return false;
+}
+
+// Waits until everything queued is sent, e.g. before its peer is removed
+void MESPProtocol::flushSendQueue(unsigned long timeoutMS) {
+    for(unsigned long start = millis(); millis() - start < timeoutMS; delay(1)) {
+        sendNext();
+        packetQueueMutex_.lock();
+        bool idle = sendQueue_.idle();
+        packetQueueMutex_.unlock();
+        if(idle) return;
+    }
+}
+
+// The way out if sending is stuck all the same. ESP-NOW alone, or stopping and starting Wi-Fi, isn't enough: the Wi-Fi
+// library must give up its buffers (esp_wifi_deinit(), which WiFi.mode(WIFI_OFF) calls). Takes about 0.2 s.
+void MESPProtocol::restartRadio() {
+    if(WiFi.getMode() != WIFI_STA || WiFi.status() == WL_CONNECTED) {
+        bb::rmt::printf("ESP-NOW sending is stuck. Wi-Fi is also used otherwise, so only a restart helps.\n");
+        return;
+    }
+    bb::rmt::printf("ESP-NOW sending is stuck, restarting the radio\n");
+    uint8_t channel = currentChannel();
+    int8_t power = 0;
+    bool hasPower = esp_wifi_get_max_tx_power(&power) == ESP_OK;
+    packetQueueMutex_.lock();
+    restarting_ = true;
+    packetQueueMutex_.unlock();
+    esp_now_unregister_recv_cb();
+    esp_now_unregister_send_cb();
+    esp_now_deinit();
+    WiFi.mode(WIFI_OFF);
+    delay(100);
+    bool ok = startESPNow();
+    if(ok) {
+        if(hasPower) esp_wifi_set_max_tx_power(power);
+        setChannel(channel);
+        bool broadcast = broadcastAdded_;
+        broadcastAdded_ = false;
+        if(broadcast) addBroadcastAddress();
+        linkKeysChanged();
+        for(auto& k: forwardKeys_) setPeer(k.first, k.second.bytes);
+        for(auto& p: tempPeers_) if(!esp_now_is_peer_exist(p.addr.byte)) setPeer(p.addr, nullptr);
+    }
+    packetQueueMutex_.lock();
+    sendQueue_.clear();
+    restarting_ = false;
+    packetQueueMutex_.unlock();
+    bb::rmt::printf("Radio restart %s\n", ok ? "done" : "failed");
 }
 
 bool MESPProtocol::transmitRawBroadcast(const MPacket& packet) {
@@ -286,6 +408,7 @@ std::vector<uint8_t> MESPProtocol::availableChannels() {
 
 bool MESPProtocol::setChannel(uint8_t channel) {
     if(!supportsChannelChange() || channel < 1 || channel > 13) return false;
+    flushSendQueue();
     return esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE) == ESP_OK;
 }
 
@@ -339,6 +462,7 @@ static void sniffCB(void* buf, wifi_promiscuous_pkt_type_t type) {
 bool MESPProtocol::measureSpectrum(SpectrumMeasurement& result) {
     if(!supportsChannelChange()) return false;
     const unsigned long DWELL_MS = 100;
+    flushSendQueue();
     uint8_t home = currentChannel();
     result = SpectrumMeasurement();
     result.unit = SpectrumMeasurement::UNIT_PERCENT;
@@ -401,6 +525,7 @@ void MESPProtocol::addBroadcastAddress() {
 
 void MESPProtocol::removeBroadcastAddress() {
     if(broadcastAdded_ == false) return;
+    flushSendQueue();
     if(esp_now_del_peer(broadcastAddr.byte) != ESP_OK) {
         Serial.printf("Failed to remove peer\n");
     } else {
@@ -463,6 +588,8 @@ void MESPProtocol::enqueuePacket(const NodeAddr& addr, const MPacket& packet) {
         droppedPackets_++;
     }
     packetQueue_.push_back({addr, packet});
+    auto it = sendStates_.find(addr);
+    if(it != sendStates_.end()) it->second.failed = 0;   // it's there
     packetQueueMutex_.unlock();
 }
 

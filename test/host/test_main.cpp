@@ -6,6 +6,7 @@
 //   ./test/host/build/bbr_tests --print-golden     prints the current packet bytes (to update the golden values)
 #include <LibBBRemotes.h>
 #include "XBeeSim.h"
+#include "MCS/ESP/BBRESPSendQueue.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -1334,9 +1335,7 @@ static void testVersions(const std::string& dir) {
 // without renewal, on link loss and on an E-stop; buttons in control packets fire nothing
 static void testActions() {
     RemoteAndDroid t;
-    ActionRegistry reg, remoteReg;
-    t.droid.setActionRegistry(&reg);
-    t.remote.setActionRegistry(&remoteReg);
+    ActionRegistry& reg = t.rx->actions();
     static int waves = 0;
     static bool door = false, extend = false;
     waves = 0; door = extend = false;
@@ -1399,10 +1398,12 @@ static void testActions() {
     CHECK(t.remote.performAction(d, 0, 1, ACTION_OFF, &st));
     CHECK(!extend && !st);                                      // stopped on request
     // sendAction: the same request without waiting for the answer (a remote's loop renewing a hold); the
-    // answer reaches the remote later and is dropped there
+    // node doesn't answer
+    size_t before = t.droid.sent.size();
     CHECK(t.remote.sendAction(d, 0, 1, ACTION_ON));
     t.bus.pump();
     CHECK(extend);
+    CHECK(t.droid.sent.size() == before);
     t.remote.step();
     CHECK(t.remote.sendAction(d, 0, 1, ACTION_OFF));
     t.bus.pump();
@@ -1418,6 +1419,7 @@ static void testActions() {
     e.payload.control.estop = true;
     e.crc = e.calculateCRC();
     t.droid.deliver(t.remote.self, e);
+    CHECK(!extend);                                             // at once, not in the next step()
     t.droid.step();
     CHECK(!extend);
     CHECK(!t.remote.performAction(d, 0, 0, ACTION_ON));
@@ -1435,6 +1437,12 @@ static void testActions() {
     CHECK(door);
     CHECK(!t.remote.performAction(d, 0, 0, ACTION_ON));
     CHECK(waves == 2);
+
+    // A node without a receiver (a remote) has no actions, and says so
+    NodeDescription r = d;
+    r.addr = t.remote.self;
+    CHECK(t.droid.retrieveActions(r, gs));
+    CHECK(gs.empty());
 }
 
 // ParameterRegistry::save() / load(): values by name, and a group that lost parameters in a firmware update (its
@@ -1482,6 +1490,31 @@ static void testParameterStorage() {
     narrower.group("Drive").add("speed", speed3).range(0, 1);
     CHECK(narrower.load());
     CHECK_NEAR(speed3, 0.5f);
+
+    // Stored with the protocol: restore() loads them, also when the protocol itself has no stored state
+    float speed4 = 0;
+    ParameterRegistry own;
+    RemoteAndDroid t;
+    t.droid.setParameterRegistry(&own);
+    CHECK(&t.droid.parameters() == &own);
+    t.droid.parameters().group("Drive").add("speed", speed4).range(0, 2);
+    t.droid.restore();
+    CHECK_NEAR(speed4, 0);                                      // not without storage functions
+    CHECK(!own.hasStorageFunctions());
+    t.droid.setParameterStorageFunctions(read, write);
+    CHECK(own.hasStorageFunctions());
+    CHECK(!t.droid.restore());
+    CHECK_NEAR(speed4, 1.5f);
+
+    // A registry with its own storage functions is left to the app: restore() doesn't overwrite unsaved values
+    float speed5 = 0.7f;
+    ParameterRegistry apart;
+    apart.setStorageFunctions(read, write);
+    apart.group("Drive").add("speed", speed5).range(0, 2);
+    RemoteAndDroid t2;
+    t2.droid.setParameterRegistry(&apart);
+    t2.droid.restore();
+    CHECK_NEAR(speed5, 0.7f);
 }
 
 static void testParameters() {
@@ -1864,6 +1897,48 @@ static void testXBeeSearch() {
 }
 
 // Control packets to a droid that is switched off mustn't queue up in the XBee.
+// One packet at a time; a lost result and a stuck Wi-Fi library
+static void testESPSendQueue() {
+    typedef ESPSendQueue Q;
+    auto pkt = [](MPacket::PacketType t, int mark, bool estop = false) { MPacket p(t, MPacket::PACKET_SOURCE_DROID, mark); if(t == MPacket::PACKET_TYPE_CONTROL) p.payload.control.estop = estop; return p; };
+    const auto CTRL = MPacket::PACKET_TYPE_CONTROL, STATE = MPacket::PACKET_TYPE_STATE, CONFIG = MPacket::PACKET_TYPE_CONFIG;
+    NodeAddr a, b; a.byte[0] = 1; b.byte[0] = 2;
+    Q q; Q::Entry e;
+    CHECK(q.idle() && !q.next(e, 0));
+    q.push(a, pkt(CONFIG, 1)); q.push(a, pkt(CONFIG, 2)); q.push(b, pkt(STATE, 3));
+    CHECK(q.next(e, 0) && e.packet.seqnum == 1);
+    CHECK(!q.next(e, 1));                                     // the first one isn't done yet
+    q.push(b, pkt(STATE, 4)); q.push(a, pkt(STATE, 5));       // 4 replaces 3, 5 goes to another node
+    q.finished(); CHECK(q.next(e, 2) && e.packet.seqnum == 2);
+    q.push(a, pkt(CTRL, 6, true)); q.push(a, pkt(CTRL, 7));   // an E-stop overtakes, and no later packet replaces it
+    q.finished(); CHECK(q.next(e, 3) && e.packet.seqnum == 6 && e.packet.payload.control.estop);
+    q.finished(); CHECK(q.next(e, 4) && e.packet.seqnum == 4 && e.addr == b);
+    q.finished(); CHECK(q.next(e, 5) && e.packet.seqnum == 5 && e.addr == a);
+    q.finished(); CHECK(q.next(e, 6) && e.packet.seqnum == 7);
+    q.finished(); CHECK(q.idle());
+
+    MPacket t0 = pkt(STATE, 1), t1 = pkt(STATE, 2);           // parts of extended telemetry don't replace each other
+    t0.extended = t1.extended = 1; t1.payload.telemetry.part = 1;
+    q.push(a, t0); q.push(a, t1);
+    CHECK(q.next(e, 10) && e.packet.seqnum == 1); q.finished();
+    CHECK(q.next(e, 10) && e.packet.seqnum == 2); q.finished();
+
+    for(size_t i=0; i<Q::MAX_LENGTH; i++) CHECK(q.push(a, pkt(CONFIG, i)));
+    CHECK(!q.push(a, pkt(CONFIG, 0)) && q.push(a, pkt(CTRL, 5, true)));   // full, but there's always room for an E-stop
+    CHECK(q.next(e, 20) && e.packet.payload.control.estop);
+
+    CHECK(!q.next(e, 20 + Q::LOST_MS - 1) && q.lost() == 0);  // a result that never comes
+    unsigned long t = 20;
+    for(int i=1; i<=5; i++) { t += Q::LOST_MS; CHECK(q.next(e, t) && q.lost() == unsigned(i)); CHECK(q.stuck(t) == (i == 5)); }
+    q.finished(); CHECK(!q.stuck(t));
+    q.next(e, t); q.failed(t); for(int i=0; i<3; i++) { q.next(e, t); q.failed(t); }   // refused
+    CHECK(!q.stuck(t + Q::STUCK_MS - 1) && q.stuck(t + Q::STUCK_MS));
+    q.clear(); CHECK(q.idle() && !q.stuck(t + Q::STUCK_MS));
+
+    q.push(a, pkt(CONFIG, 1)); CHECK(q.next(e, 0xFFFFFFF0ul)); // millis() wraps around: no trouble on 32 bits either
+    q.finished();
+}
+
 static void testXBeeAbsentDroid() {
     XBeeSim xbee(8, 2);
     struct PairedXBee: MXBProtocol { void addPaired(const NodeDescription& n) { pairedNodes_.push_back(n); } } p;
@@ -1904,6 +1979,15 @@ static void testXBeeAbsentDroid() {
     run(1000);
     run(500);
     CHECK(xbee.controlAcked == xbee.controlSent && xbee.controlSent > 15);   // it's back: with ACK again
+    CHECK(p.damagedFrames() == 0);
+
+    p.setControlAcks(false);                 // like the left remote: none, but E-stops still with
+    run(500);
+    CHECK(xbee.controlAcked == 0 && xbee.controlSent > 15);
+    xbee.estopUnacked = 0;
+    tx->setEstop(true);
+    run(300);
+    CHECK(xbee.estopUnacked == 0 && xbee.controlAcked > 5);
 }
 
 int main(int argc, char** argv) {
@@ -1937,6 +2021,7 @@ int main(int argc, char** argv) {
     testXBeeStart();
     testXBeeSearch();
     testXBeeAbsentDroid();
+    testESPSendQueue();
     testParameters();
     testParameterStorage();
     std::string dir = argv[0];

@@ -130,14 +130,14 @@ int main(int argc, char** argv) {
     rx->setEstopCallback([]() { Serial.printf("RX E-stop: vel=%.3f turn=%.3f\n", vel, turn); });
     rx->setRemoteEstopReset(true);
     // Actions (doors, arms on a real droid): here they only print, to try remotes and Monaco Deck against
-    ActionRegistry& actions = ActionRegistry::global();
+    ActionRegistry& actions = rx->actions();
     actions.group("Test").addTrigger("Wave", []() { Serial.printf("RX action: Wave\n"); });
     actions.group("Test").addToggle("Door", [](bool open) { Serial.printf("RX action: Door %s\n", open ? "open" : "closed"); });
     actions.group("Test").addHold("Extend", [](bool on) { Serial.printf("RX action: Extend %s\n", on ? "started" : "stopped"); });
     static bool armCheck = getenv("BBR_ARM_CHECK") != nullptr;
     static unsigned long disarmedPackets = 0, violations = 0;
     static float maxVelAfterEstop = 0;
-    rx->addInput("headPitch", headPitch, AXIS_ROT_R);
+    rx->addInput("headPitch", headPitch, AXIS_ROT_P);
     rx->addInput("sound", sound, {AXIS_BTN1, INTERP_LIN_POSITIVE});
     // Pairing and mixes (also those a remote sets) survive a restart; the protocol saves them when they change.
     useFileStorage(protocol, std::string("monaco_rx_") + name + "_" + transportKey(transport) + "_state.bin");

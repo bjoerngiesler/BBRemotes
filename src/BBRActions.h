@@ -16,7 +16,7 @@ namespace rmt {
  * registers them in groups; remotes list them and fire them, from a menu (Monaco Remotes) or from buttons on the
  * screen (Monaco Deck).
  *
- *     ActionRegistry& a = ActionRegistry::global();
+ *     ActionRegistry& a = receiver->actions();
  *     a.group("Doors").addToggle("Utility", [](bool open) { ... });   // on/off, the droid keeps the state
  *     a.group("Arms").addTrigger("Wave", []() { ... });               // one shot
  *     a.group("Arms").addHold("Extend", [](bool active) { ... });     // runs while held on the remote
@@ -88,10 +88,9 @@ private:
     std::vector<std::unique_ptr<Action>> actions_;
 };
 
+//! A receiver's actions, see Receiver::actions().
 class ActionRegistry {
 public:
-    static ActionRegistry& global();
-
     //! The group with this name, created if needed (1..MAX_ACTION_GROUP_NAME_LEN characters of [A-Za-z0-9_]).
     ActionGroup& group(const std::string& name);
     unsigned numGroups() const { return groups_.size(); }

@@ -7,6 +7,7 @@
 
 #include "BBRTypes.h"
 #include "BBRMixManager.h"
+#include "BBRActions.h"
 
 namespace bb {
 namespace rmt {
@@ -52,6 +53,16 @@ public:
     /**
      * @}
      */
+
+    /**
+     * Actions: what the droid can do besides driving -- doors, arms, routines (see BBRActions.h):
+     *
+     *     receiver->actions().group("Doors").addToggle("Utility", [](bool open) { ... });
+     *
+     * Paired remotes list them; only the active transmitter can perform them, while the link is up and the E-stop
+     * isn't latched.
+     */
+    ActionRegistry& actions() { return actions_; }
 
     /** \defgroup failsafe Failsafe and arming
      * @{
@@ -108,7 +119,8 @@ public:
     void setRemoteEstopReset(bool allowed) { remoteEstopReset_ = allowed; }
     bool remoteEstopReset() const { return remoteEstopReset_; }
 
-    //! Called by the protocol on a comm timeout: sets all inputs to their failsafe values and disarms them.
+    //! Called by the protocol on a comm timeout: sets all inputs to their failsafe values, disarms them and stops
+    //! the actions that are being held.
     virtual void applyFailsafe();
     //! Called by the protocol when secondary control packets stop while primary ones keep coming: the same for
     //! the inputs whose mix uses a secondary axis (SECONDARY_ADD and up) only.
@@ -151,6 +163,7 @@ protected:
     std::function<void()> estopCB_ = nullptr;
 
     std::vector<Input> inputs_;
+    ActionRegistry actions_;
     std::function<void(const NodeAddr&, uint8_t, const void*, uint8_t)> dataReceivedCB_ = nullptr;
     std::function<void(const NodeAddr&,uint8_t)> dataFinishedCB_ = nullptr;
 };

@@ -135,7 +135,13 @@ void Protocol::setStorageFunctions(BlockReadFunction readFn, BlockWriteFunction 
     storageWriteFn_ = writeFn;
 }
 
+void Protocol::setParameterStorageFunctions(ParameterRegistry::ReadFunction readFn, ParameterRegistry::WriteFunction writeFn) {
+    parameters().setStorageFunctions(readFn, writeFn);
+    restoreParameters_ = true;
+}
+
 bool Protocol::restore() {
+    if(restoreParameters_) parameters().load();
     if(storageReadFn_ == nullptr) return false;
     StorageBlock* block = new (std::nothrow) StorageBlock();
     if(block == nullptr) {
@@ -366,7 +372,6 @@ bool Protocol::step() {
     if(secondsSinceLastComm > commTimeoutSeconds_) {
         if(commTimeoutWD_ != nullptr && commTimeoutWDCalled_ == false) {
             if(receiver_ != nullptr) receiver_->applyFailsafe(); // inputs first, then the user's callback
-            if(actionRegistry_ != nullptr) actionRegistry_->stopAll();
             commTimeoutWD_(this, secondsSinceLastComm);
             commTimeoutWDCalled_ = true;
         }
@@ -390,9 +395,9 @@ bool Protocol::step() {
     }
 
     // Actions: holds that weren't renewed stop; nothing runs while the E-stop is latched
-    if(actionRegistry_ != nullptr && receiver_ != nullptr) {
-        actionRegistry_->step();
-        if(receiver_->estopLatched()) actionRegistry_->stopAll();
+    if(receiver_ != nullptr) {
+        receiver_->actions().step();
+        if(receiver_->estopLatched()) receiver_->actions().stopAll();
     }
 
     if(storageDirty_ && WRAPPEDDIFF(millis(), storageDirtyMS_, ULONG_MAX) >= SAVE_DELAY_MS) {

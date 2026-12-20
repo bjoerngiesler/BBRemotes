@@ -119,6 +119,7 @@ void Receiver::failsafeInput(InputID input) {
 
 void Receiver::applyFailsafe() {
     for(InputID i=0; i<inputs_.size(); i++) failsafeInput(i);
+    actions_.stopAll();
 }
 
 static bool isSecondaryAxis(AxisID a) { return a != AXIS_INVALID && a >= SECONDARY_ADD; }

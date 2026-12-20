@@ -97,6 +97,13 @@ public:
 
 	const NodeAddr& hwAddress() { return hwAddress_; }
 
+	//! Whether control packets ask for an acknowledgement (default: yes; E-stops always do). Without, a lost one isn't
+	//! repeated, but doesn't hold up the next ones either. Better for a node that sends a lot and also receives a lot,
+	//! like the left remote (50 packets/s out, 50 in): about half the gaps over 100 ms at the droid (measured 2026-12-20).
+	void setControlAcks(bool on) { controlAcks_ = on; }
+	//! Frames from the XBee that arrived damaged or incomplete (bytes lost on the serial line), since the start
+	unsigned long damagedFrames() const { return damagedFrames_; }
+
 	// Channels (802.15.4: 11..26; the usable set is the radio's scan mask, ATSC)
 	virtual bool supportsSpectrumMeasurement() override { return ready_; }
 	virtual std::string channelInfo() override { return ready_ ? "" : "Not available: XBee doesn't answer"; }
@@ -202,10 +209,13 @@ protected:
 	static const uint8_t GONE_AFTER = 3;
 	static const unsigned long GONE_PROBE_MS = 500;
 	struct AckState { NodeAddr addr; uint8_t missed; unsigned long probeMS; };   // missed: in a row, up to GONE_AFTER
+	bool controlAcks_ = true;
+	unsigned long damagedFrames_ = 0;
 	std::vector<AckState> ackStates_;   // by destination; the TX status' frame ID is the index + 1
 
 	bool send(const APIFrame& frame);
 	bool receive(APIFrame& frame);
+	bool receiveFrame(APIFrame& frame, bool& started);   // started: there was a start delimiter
 	//! Extracts address, RSSI and packet from a received RX frame (16 or 64 bit address).
 	bool unpackRXFrame(APIFrame& frame, NodeAddr& srcAddr, uint8_t& rssi, MPacket& packet);
 };

@@ -235,6 +235,7 @@ bool MXBProtocol::transmitRaw(const NodeAddr& dest, const MPacket& packet) {
 // at the end of the queue. So after GONE_AFTER missing acknowledgements in a row control packets go out without, except
 // one every GONE_PROBE_MS to see whether the receiver is back, and E-stops.
 bool MXBProtocol::controlAck(const NodeAddr& dest, bool estop, uint8_t& frameID) {
+	if(!controlAcks_ && !estop) return false;
 	size_t i = 0;
 	while(i < ackStates_.size() && !(ackStates_[i].addr == dest)) i++;
 	if(i == ackStates_.size()) {
@@ -749,6 +750,13 @@ static bool waitfor(std::function<bool(void)> fn, uint8_t timeout) {
 }
 
 bool MXBProtocol::receive(APIFrame& frame) {
+	bool started = false;
+	if(receiveFrame(frame, started)) return true;
+	if(started) damagedFrames_++;
+	return false;
+}
+
+bool MXBProtocol::receiveFrame(APIFrame& frame, bool& started) {
 	uint8_t byte = 0xff;
 	unsigned long garbageBytes = 0;
 
@@ -773,7 +781,7 @@ bool MXBProtocol::receive(APIFrame& frame) {
 		//printf("No start delimiter\n");
 		return false;
 	}
-	//printf("Start delimiter found\n");
+	started = true;
 
 	//if(!uart_->available()) delayMicroseconds(200);
 	//if(!uart_->available()) return false;	

@@ -254,7 +254,6 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 					printf("Transmitter %s takes over from %s\n", addr.toString().c_str(), activeTx_.toString().c_str());
 					activeTx_ = addr;
 					receiver_->applyFailsafe();
-					if(actionRegistry_ != nullptr) actionRegistry_->stopAll();
 					releasePendingPrimary_ = releasePendingSecondary_ = true;
 				}
 				return true; // not for the inputs
@@ -311,6 +310,8 @@ bool MProtocol::incomingPacket(const NodeAddr& addr, const MPacket& packet) {
 			res = incomingConfigPacket(addr, packet.source, packet.seqnum, packet2.payload.config);
 			if(!quiet) printf("Sending reply with %s flag set\n", res ? "OK" : "ERROR");
 		}
+		// sendAction() wants no answer: a held action's renewals, 10 per second, would double their load on the link
+		if(reply == MConfigPacket::CONFIG_TRANSMIT_NOREPLY && packet.payload.config.type == MConfigPacket::CONFIG_DO_ACTION) return res;
 		packet2.payload.config.reply = res ? MConfigPacket::CONFIG_REPLY_OK : MConfigPacket::CONFIG_REPLY_ERROR;
 
 		return sendPacket(addr, packet2);
@@ -1919,8 +1920,13 @@ MProtocol::PairingError MProtocol::versionError(const NodeAddr& addr) const {
 }
 
 bool MProtocol::handleActionRequest(const NodeAddr& addr, MConfigPacket& packet) {
-	ActionRegistry* reg = actionRegistry_;
-	if(reg == nullptr || !isPaired(addr)) return false;
+	if(!isPaired(addr)) return false;
+	if(receiver_ == nullptr) {   // e.g. a remote: no actions
+		if(packet.type != MConfigPacket::CONFIG_GET_NUM_ACTION_GROUPS) return false;
+		packet.cfgPayload.count.count = 0;
+		return true;
+	}
+	ActionRegistry* reg = &receiver_->actions();
 	switch(packet.type) {
 	case MConfigPacket::CONFIG_GET_NUM_ACTION_GROUPS:
 		packet.cfgPayload.count.count = reg->numGroups();
@@ -1949,12 +1955,12 @@ bool MProtocol::handleActionRequest(const NodeAddr& addr, MConfigPacket& packet)
 	case MConfigPacket::CONFIG_DO_ACTION: {
 		MConfigPacket::ActionPacket& p = packet.cfgPayload.action;
 		// Only the transmitter that drives, while it drives: link up, no E-stop
-		if(receiver_ == nullptr || !hasActiveTx_ || !(activeTx_ == addr) || !controlLinkUp() || receiver_->estopLatched()) {
+		if(!hasActiveTx_ || !(activeTx_ == addr) || !controlLinkUp() || receiver_->estopLatched()) {
 			static unsigned long lastWarning = 0;   // a held action asks 10 times a second
 			if(lastWarning == 0 || millis() - lastWarning > 2000) {
 				lastWarning = millis() | 1;
 				printf("Rejecting action from %s: %s\n", addr.toString().c_str(),
-				       receiver_ != nullptr && receiver_->estopLatched() ? "E-stop latched" :
+				       receiver_->estopLatched() ? "E-stop latched" :
 				       !(hasActiveTx_ && activeTx_ == addr) ? "not the active transmitter" : "no link");
 			}
 			return false;
@@ -2026,7 +2032,7 @@ bool MProtocol::sendAction(const NodeDescription& node, uint8_t group, uint8_t i
 	MConfigPacket& req = packet.payload.config;
 	req = {};
 	req.type = MConfigPacket::CONFIG_DO_ACTION;
-	req.reply = MConfigPacket::CONFIG_TRANSMIT_REPLY;   // the node answers as always; the answer is dropped here
+	req.reply = MConfigPacket::CONFIG_TRANSMIT_NOREPLY;   // nodes up to 1.1 answer anyway; the answer is dropped here
 	req.cfgPayload.action.group = group;
 	req.cfgPayload.action.index = index;
 	req.cfgPayload.action.value = value;

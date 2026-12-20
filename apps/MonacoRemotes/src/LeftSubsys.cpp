@@ -85,6 +85,9 @@ void LeftSubsys::setupCurrent(Protocol* p) {
         break;
     }
 
+    // Sends two control packets per frame (ours and the right remote's) and receives as many: see setControlAcks()
+    if(type == MONACO_XBEE) ((MXBProtocol*)p)->setControlAcks(false);
+
     RemoteSubsys::inst.interremoteProtocol()->setTelemetryReceivedCB(nullptr);
     p->setTelemetryReceivedCB([](Protocol* p, const NodeAddr& a, uint8_t s, const Telemetry& t) {UI::ui.visualizeFromTelemetry(p, a, s, t);});
 

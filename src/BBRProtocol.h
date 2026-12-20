@@ -111,7 +111,9 @@ public:
     typedef std::function<bool(const void* data, size_t size)> BlockWriteFunction;
     static const unsigned long SAVE_DELAY_MS = 1000;
     void setStorageFunctions(BlockReadFunction readFn, BlockWriteFunction writeFn);
-    //! Load the stored state. Returns false if there is none, or it is invalid or of another protocol type.
+    //! Load the stored state, and the parameters if they are stored with the protocol (see
+    //! setParameterStorageFunctions(); useNVSStorage() does that). Returns false if there is no stored state, or it
+    //! is invalid or of another protocol type; the parameters are loaded in any case.
     bool restore();
     //! Save the state right away (also clears a pending delayed save). Returns false if it could not be written.
     bool saveNow();
@@ -401,18 +403,19 @@ public:
      * \defgroup remote_parameters Parameters of other nodes
      * @{
      *
-     * This node's own parameters are served from a ParameterRegistry (default: ParameterRegistry::global()).
+     * This node's own parameters -- a droid's as well as a remote's -- are in parameters():
+     *
+     *     protocol.parameters().group("Drive").add("maxSpeed", maxSpeed).range(0, 2);
+     *
+     * By default that is ParameterRegistry::global(), which all protocols of a node share.
      * Another node's parameters are retrieved into a per-node cache and set one by one. Only paired
      * configurators may set or save parameters on a node. Not every protocol supports this (Monaco does).
      */
     /**
-     * Actions (see BBRActions.h): this node's own come from an ActionRegistry (default: ActionRegistry::global()).
-     * Another node's: list them, perform one (only as its active transmitter, while the link is up and its E-stop
+     * Actions of another node (see BBRActions.h; a droid's own are in its receiver, see Receiver::actions()): list them, perform one (only as its active transmitter, while the link is up and its E-stop
      * isn't latched). A hold started with performAction() stops unless renewed (performAction(..., ACTION_ON)
      * again) within HOLD_RENEW_MS.
      */
-    void setActionRegistry(ActionRegistry* registry) { actionRegistry_ = registry; }
-    ActionRegistry* actionRegistry() { return actionRegistry_; }
     virtual bool retrieveActions(const NodeDescription& node, std::vector<RemoteActionGroup>& groups) { return false; }
     //! `state`, if given: the toggle's / hold's state after the request.
     virtual bool performAction(const NodeDescription& node, uint8_t group, uint8_t index, ActionValue value, bool* state = nullptr) { return false; }
@@ -422,6 +425,11 @@ public:
 
     void setParameterRegistry(ParameterRegistry* registry) { parameterRegistry_ = registry; }
     ParameterRegistry* parameterRegistry() { return parameterRegistry_; }
+    //! This node's own parameters (the global registry if none is set).
+    ParameterRegistry& parameters() { return parameterRegistry_ != nullptr ? *parameterRegistry_ : ParameterRegistry::global(); }
+    //! Storage for parameters(), which restore() then loads as well: add the parameters before calling it. They are
+    //! saved when a remote asks for it, or with parameters().save().
+    void setParameterStorageFunctions(ParameterRegistry::ReadFunction readFn, ParameterRegistry::WriteFunction writeFn);
     //! Retrieve all groups and parameters (names, info, values) of a node into the cache.
     virtual bool retrieveParameters(const NodeDescription& node) { return false; }
     //! Refresh only the values of the cached parameters.
@@ -528,7 +536,7 @@ protected:
     std::map<NodeAddr,std::vector<RemoteParameterGroup>> remoteParameters_;
     ParameterRegistry* parameterRegistry_ = &ParameterRegistry::global();
     TelemetryRegistry* telemetryRegistry_ = &TelemetryRegistry::global();
-    ActionRegistry* actionRegistry_ = &ActionRegistry::global();
+    bool restoreParameters_ = false;   // restore() loads them too, see setParameterStorageFunctions()
     std::string modelName_, firmwareVersion_;
     std::map<NodeAddr, uint8_t> discoveredTypes_;
     std::function<void(const NodeAddr&, const TelemetryFrame&)> telemFrameCB_;

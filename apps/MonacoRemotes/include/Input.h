@@ -110,7 +110,7 @@ public:
   float secondsSinceLastMotion();
 
   float joyH, joyV; // range: -1.0 .. 1.0
-  float rotR, rotP, rotH; // range: 0..360
+  float rotR, rotP, rotH; // degrees, -180..180
   float aX, aY, aZ;
   float pot1, pot2; // range: 0 .. 1.0
   uint16_t pot1Raw, pot2Raw;
