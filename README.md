@@ -86,6 +86,7 @@ run on Seeed XIAO ESP32-S3 boards and speak every Monaco transport.
 - **Satellite mode:** plugged into a PC by USB, a remote becomes the PC's radio, so Monaco Deck can reach droids
   on XBee or ESP-NOW.
 - Firmware: [`apps/MonacoRemotes`](apps/MonacoRemotes), menu: [menu structure](apps/MonacoRemotes/doc/menu-structure.md).
+- **Building the remotes** from the kit: [soldering and assembly guide](apps/MonacoRemotes/doc/building-the-hardware.md).
 - The Monaco Remotes are available for purchase as kits. <a href="https://discord.gg/wEAYUV2dQq">Join our Discord</a> to learn more!
 
 <p align="center">

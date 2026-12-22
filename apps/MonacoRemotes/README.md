@@ -10,6 +10,8 @@ secondary does the dome. The left remote is primary out of the box; for left-han
 makes it the right one. Button modes and actions stay with the role, so whatever P1 did, it still does. The
 buttons are named by role: P1-P4 and PJoy on the primary, S1-S4 and SJoy on the secondary.
 
+Soldering and assembling the remotes from the kit: [Building the hardware](doc/building-the-hardware.md).
+
 This page walks through using the remotes: the controls, the first setup, pairing, mixes and parameters. Building
 your own droid for them is in the main [README](../../README.md); how the protocol works is in
 [doc/Protocol.md](../../doc/Protocol.md).
