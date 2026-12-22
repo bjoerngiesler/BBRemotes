@@ -45,7 +45,7 @@ make -C apps/MonacoHostTools check        # receiver and transmitter over UDP lo
 make -C apps/MonacoDeck check                 # Monaco Deck (headless) pairs with, configures and drives monaco_rx
 ```
 
-The host tests run with AddressSanitizer and UBSan, on Linux/GCC x86_64 and macOS/Clang arm64 in CI. They use an
+The host tests run with AddressSanitizer and UBSan, on Linux/GCC x86_64, macOS/Clang arm64 and Windows/MinGW-w64 GCC in CI. They use an
 in-memory transport and a `Bus` that connects several nodes, so pairing, configuration and safety behaviour can be
 tested without radios: add your test as a `static void testSomething()` in
 [test/host/test_main.cpp](test/host/test_main.cpp) and call it from `main()`.
@@ -220,8 +220,8 @@ applies to all protocols and lengthens the time until a lost link is noticed.
 
 A droid shows up in three places, and you can do any of them on its own:
 
-- **On the droid:** link the library, add inputs, parameters, actions and telemetry, and name its model with
-  `setModelName()` (see the README's example; [examples/MCSReceiver](examples/MCSReceiver) is a minimal receiver). A receiver
+- **On the droid:** link the library, add inputs, parameters, actions and telemetry, and name its type and
+  model with `setDroidType()` (`DroidType` in `BBRTypes.h`; new types are appended, never inserted) and `setModelName()` (see the README's example; [examples/MCSReceiver](examples/MCSReceiver) is a minimal receiver). A receiver
   needs a comm timeout watchdog; read [doc/Safety.md](doc/Safety.md) before you choose the timeout.
 - **A model for Monaco Deck and the Simulator:** a folder in [apps/models](apps/models/README.md) with
   `model.urdf` and a `make_model.py` that writes it and its meshes (helpers in [`meshgen.py`](apps/models/meshgen.py)). The joints'

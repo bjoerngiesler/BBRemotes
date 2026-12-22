@@ -18,6 +18,8 @@ Options: `--port /dev/cu.usbmodemXXXX` (default: the single connected Espressif 
   verifies all of them after the real reboot, corrupts one block directly in flash (only that protocol
   may be lost), and tests erasing. Prints timings and heap use. Uses its own NVS namespace `bbrtest`
   and cleans it up at the end. **Flashing replaces the board's partition table and firmware.**
+- **espnow_probe** (two ESP32 boards): ESP-NOW encryption scenarios and the limit of encrypted peers. Run it with
+  `probe.py PORT_A PORT_B`, not with `run.py`.
 
 ## Board notes
 

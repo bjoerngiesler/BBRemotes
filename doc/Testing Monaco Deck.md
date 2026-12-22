@@ -174,7 +174,7 @@ For tests 3, 4 and 6: the USB serial port of a remote or bridge belongs to a gro
 
 - **Search finds nothing over Wi-Fi:**
   - Check that both are on the same network, and that Terminal has the Local Network permission on the Mac.
-  - The traffic uses UDP port 7701 (multicast group 239.255.66.82) and ports 7710 and up. On Bazzite the firewall may block that: `sudo firewall-cmd --list-all`.
+  - The traffic uses UDP port 7701 (multicast group 239.255.66.82) and unicast ports 7710 to 7719. On Bazzite the firewall may block that: `sudo firewall-cmd --list-all`.
 - **Search finds nothing over Bluetooth:**
   - Check that Bluetooth is on, and that Terminal has the Bluetooth permission on the Mac.
   - Only one Bluetooth program at a time can run on the Mac.

@@ -6,7 +6,7 @@ implementation is [`src/MCS/`](../src/MCS/) (packet definitions in [BBRMPacket.h
 [BBRMProtocol.cpp](../src/MCS/BBRMProtocol.cpp)). When this document and the code disagree, the code
 wins, and this document has a bug.
 
-This describes **protocol version 1** (BBRemotes 1.0). See [Versioning](#versioning).
+This describes **protocol version 1** (BBRemotes 1.0 and later, unchanged up to 1.2). See [Versioning](#versioning).
 
 What the protocol guarantees, and what it doesn't, is described in [Safety.md](Safety.md) and
 [Security.md](Security.md). In short: Monaco has no encryption and no authentication. Anyone in radio
@@ -264,7 +264,7 @@ Who may send what:
 | 29 | GET_NUM_ACTIONS | group (1), reply: count (1) |
 | 30 | GET_ACTION_INFO | action info packet |
 | 31 | DO_ACTION | action packet |
-| 63 | FACTORY_RESET | reserved, not implemented in 1.0 |
+| 63 | FACTORY_RESET | reserved, not implemented |
 
 Types 0..3 and 32..62 are unused.
 
@@ -349,7 +349,8 @@ Actions are a droid's named functions besides driving (open a door, extend an ar
 **Action packet** (type 31): group (1), index (1), value (1: 0 off/stop, 1 on/start/renew/fire, 2 flip/fire),
 then in the reply byte 4 bit 0: the state after the request. Only the receiver's active transmitter may
 perform actions, while its link is up and the E-stop isn't latched; others get an ERROR reply. A hold started
-this way stops unless renewed (value 1 again) within 300 ms.
+this way stops unless renewed (value 1 again) within 300 ms. Renewals are sent with reply = 0 (no reply
+wanted), and the receiver then sends none; nodes up to 1.1 answer anyway.
 
 A droid evaluates no buttons for actions: remotes fire them over config packets (Monaco Remotes from a menu,
 Monaco Deck from buttons on its screen).
@@ -377,7 +378,7 @@ Byte 1 is the pairing type:
 | 1 | DISCOVERY_REPLY | nodes in pairing mode | node info |
 | 2 | REQUEST | the searching node, to one node | request |
 | 3 | REPLY | the requested node | reply |
-| 4 | INTRODUCTION | reserved, not used in 1.0 | |
+| 4 | INTRODUCTION | reserved, not used | |
 | 5 | COMEALIVE | any node after boot or a channel change | node info |
 | 6 | UNPAIR_INFO | a node that unpairs, to its partner | unpair info |
 | 7 | CHALLENGE | the requested node, in answer to a request | challenge |
@@ -489,7 +490,8 @@ PBKDF2, and the advice to choose a long password. The **builder ID** keeps other
 the discovery list at a meeting; it is not a security feature. See [Security.md](Security.md).
 
 After boot, a node broadcasts `COMEALIVE` (and sends it to each paired node), so that partners that kept
-running know it is back. Before unpairing, a node sends `UNPAIR_INFO` to the partner three times, without
+running know it is back. A receiver that has nothing paired since it started repeats the broadcast after 2, 4, 8 ...
+seconds, at most every 30 s, until a node pairs with it; after an unpairing it stays quiet. Before unpairing, a node sends `UNPAIR_INFO` to the partner three times, without
 waiting for a reply (the partner may be switched off).
 
 ## Names
@@ -535,10 +537,13 @@ Discovery, come-alive and unpair info are broadcasts anyway. ESP-NOW limits the 
 
 **XBee** (802.15.4, API mode 2). Packets go out as 64-bit-address transmit requests (frame type 0x00)
 with the packet as RF data; received packets arrive as RX frames (16 or 64-bit addresses). Broadcasts go
-to the 802.15.4 broadcast address 0xFFFF, without acknowledgement. Unicasts other than telemetry are
-acknowledged and retried by the XBee itself. Not encrypted in 1.0: pairing is authenticated by
-the handshake, the traffic is plain. XBee AES (one key per radio, the droid's K) follows in the next version,
-without a change to the wire protocol.
+to the 802.15.4 broadcast address 0xFFFF, without acknowledgement. Unicasts are
+acknowledged and retried by the XBee itself, except telemetry and some control packets: after 3 missed
+acknowledgements in a row, control packets to that node go out without one, except one every 0.5 s to see
+whether it is back. E-stop packets are always acknowledged. `MXBProtocol::setControlAcks(false)` sends all control
+packets except E-stops without acknowledgement. Not encrypted: pairing is authenticated by the handshake, the
+traffic is plain. XBee AES (one key per radio, the droid's K) is built in but off (`BBR_XBEE_ENCRYPTION`) until a
+problem with the XBee 3 modules is solved; switching it on doesn't change the wire protocol.
 
 **UDP.** One packet per datagram. Each node has its own unicast socket (default port 7710, or the next
 free one). Broadcasts go to the multicast group 239.255.66.82, port 7701, with multicast loopback, so

@@ -24,8 +24,8 @@ cd apps/MonacoRemotes
 pio run -e remote -t upload
 ```
 
-The display board on the left remote has its own firmware, in [`display/`](display/) (`pio run -t upload` in
-that folder).
+The display board on the left remote comes pre-flashed and never needs flashing; its firmware's source is in
+[`display/`](display/) for reference.
 
 **Password at build time (optional).** A file `bbr_password.txt` next to [`platformio.ini`](platformio.ini),
 with the password on its first line, compiles it into the firmware as the remotes' default password. Git ignores
@@ -37,7 +37,7 @@ the file. Without it, the remotes start without a password and you set it on the
 |---|---|
 | Confirm | open the menu |
 | Confirm, long press | lock or unlock the face buttons |
-| Both top buttons + Confirm | **E-stop**: the droid stops and stays stopped until it is reset on the droid |
+| Both top buttons + Confirm | **E-stop**: the droid stops and stays stopped until it is cleared: on the droid, or with the droid's menu > Clear E-Stop if the droid allows that (D-O does) |
 
 **What goes to the droid.** Buttons 1-4 and the joystick click (P1-P5, S1-S5) go to the droid from both
 remotes, unless an action is assigned to them. The three top buttons (left, right, Confirm) are buttons 6-8 for
@@ -55,6 +55,14 @@ only while its face buttons are locked, because unlocked they work its menu -- w
 **Typing text** (names, passwords): Left/Right move the cursor, the encoder changes the character under it.
 Passwords can use every printable character; spaces at the end are dropped. To finish, move to OK -- Left from
 the first character goes to Cancel, then OK -- and press Confirm.
+
+## The main screen
+
+The main screen shows the droid's telemetry when the droid sends it: overall, battery, drive and servo status, the drive mode and the speed. The bottom bar
+has a signal display for the right remote ("R") and for the droid ("D"). The bars show how well each link works.
+The letter "D" shows the droid's state: white all OK, black on yellow something degraded (for example a low
+battery), black on red an error or a latched E-stop, grey no telemetry. After 2 seconds without telemetry the
+readout is cleared and "D" turns grey. While the droid's E-stop is latched, the top bar shows a red "E-STOP".
 
 ## First setup: password and pairing the remotes
 
@@ -80,6 +88,7 @@ ESP-NOW, pair the remotes once more.
 <droid setup>...         the droid in use ("New droid..." if none is paired)
     Mixing...            which remote axis drives each of the droid's inputs, and how
     Parameters...        the droid's settings (Monaco droids)
+    Clear E-Stop         clear a latched E-stop, if the droid allows it (Monaco droids)
     Channel...           move the droid and the remote to another radio channel
     Info...              transport, channel, all paired nodes
     Rename...
@@ -131,7 +140,7 @@ A mix says which remote axis drives one of the droid's inputs, and how. Monaco d
 themselves and come with defaults; the remote shows and changes them. For commercial droids the remote does the
 mixing.
 
-Droid... > Mixing... lists the droid's inputs (a `*` marks inputs with a mix). Selecting one shows its mix as a
+The droid's menu > Mixing... lists the droid's inputs (a `*` marks inputs with a mix). Selecting one shows its mix as a
 block diagram: two chains, each an **axis** and a **curve**, combined by the **mix** operation into the input's
 live value.
 
@@ -164,7 +173,7 @@ defines them (`bb::rmt::Receiver::actions()`), the remote reads them when you op
 
 ## Parameters
 
-Droid... > Parameters... reads the droid's settings over the radio, grouped as the droid defines them (for
+The droid's menu > Parameters... reads the droid's settings over the radio, grouped as the droid defines them (for
 example "Drive" with its maximum speed). Selecting a parameter opens it: Confirm on the value, then Left/Right
 change it by one step (long press ten steps), the encoder by one step; on/off values toggle. OK sends it to
 the droid, which uses it right away and stores it.

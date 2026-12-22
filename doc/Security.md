@@ -38,14 +38,14 @@ node's name are dropped by the radio.
 | Transport | Pairing | Traffic |
 |---|---|---|
 | ESP-NOW | password handshake | encrypted, per pair of nodes |
-| XBee (droids, and the link between the two Monaco remotes) | password handshake | **not encrypted** in 1.0 (see below) |
+| XBee (droids, and the link between the two Monaco remotes) | password handshake | **not encrypted** yet (see below) |
 | UDP | password handshake | not encrypted: use your own WPA2/WPA3 network |
 | Bluetooth LE (Monaco, experimental) | password handshake | not encrypted, no bonding |
 | SatBridge serial line | done by the host | as trustworthy as the computer it is plugged into |
 
-**XBee encryption will come in the next version, but it will not require a change in protocol.** The code is
+**XBee encryption will come in a later version, but it will not require a change in protocol.** The code is
 there (one AES key per radio, the droid's key), but the remotes' XBee 3 modules showed garbled frames with AES
-on in the mode BBRemotes uses, so it stays off in 1.0. Until then, XBee pairings are authenticated, but the
+on in the mode BBRemotes uses, so it stays off for now. Until then, XBee pairings are authenticated, but the
 traffic can be read and, by someone who has seen your remote's address, forged.
 
 ## What an attacker within radio range can still do
@@ -61,7 +61,7 @@ Someone who has your droid in hand can read it, and with it pair with every droi
 Wi-Fi password: driving, mixes, parameters. A remote paired with the right remote can also change the
 remotes' default password (parameter pairing.key). Give a droid its own password if you share yours.
 
-**Listen to unencrypted transports.** XBee (in 1.0), UDP and BLE carry control values, telemetry, parameters
+**Listen to unencrypted transports.** XBee (for now), UDP and BLE carry control values, telemetry, parameters
 and names in clear text, and an attacker who has seen a node's address can send packets in its name. Setting a
 *secret* parameter (e.g. a Wi-Fi password) over one of them sends the value in clear text.
 

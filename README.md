@@ -156,7 +156,7 @@ The Simulator lives in BBDroids, next to the droids it simulates: [BBDroids `Sim
   (or a value you choose), and drive inputs only follow the remote again once its stick was centered. What this
   covers and what it doesn't: [doc/Safety.md](doc/Safety.md).
 - **Security by password:** pairing needs the droid's password (it never goes over the air), and ESP-NOW
-  traffic between paired nodes is encrypted; XBee encryption follows in the next version. Meant for droids at
+  traffic between paired nodes is encrypted; XBee encryption is planned. Meant for droids at
   home and at conventions, not a hardened system: see [doc/Security.md](doc/Security.md).
 - One protocol over **XBee**, **ESP-NOW**, **UDP** (Wi-Fi, LAN and loopback), **Bluetooth LE**, and
   **Satellite**: through a USB radio bridge, which is a SatBridge board or a Monaco remote in bridge mode.
@@ -165,7 +165,7 @@ The Simulator lives in BBDroids, next to the droids it simulates: [BBDroids `Sim
 - Discovery and pairing, from the remote or the Deck
 - Up to two axes mixed into each input with **5-point curves**, added or multiplied
 - Inputs as `float` references that update silently, or as callbacks that trigger actions
-- Pairing and mixes **persist** on every node (ESP32 NVS, files on hosts)
+- Pairing, mixes and parameters **persist** on every node (ESP32 NVS, files on hosts)
 - Commercial droids over Bluetooth LE: **Droid Depot** and **Sphero** (R2-D2, R2-Q5, BB-8, BB-9E), mixed on the transmitter
 
 **Configuration and telemetry**
@@ -196,7 +196,7 @@ The Simulator lives in BBDroids, next to the droids it simulates: [BBDroids `Sim
 - [`apps/SatBridge`](apps/SatBridge): firmware for an ESP32 board as a USB radio bridge
 - [`apps/SimBridge`](apps/SimBridge): firmware for an ESP32 board as a receiver for the browser simulations,
   on USB serial (`monaco_simbridge` does the same without a board)
-- [`apps/models`](apps/models): URDF droid models (D-O, BB-8, R2-D2) with telemetry bindings
+- [`apps/models`](apps/models): URDF droid models (D-O, BB-8, R2-D2, MSE-6, BoxDroid) with telemetry bindings
 
 ## A minimal droid
 
@@ -264,7 +264,7 @@ afford more.
 | [`apps/MonacoHostTools`](apps/MonacoHostTools) | Command-line receiver, transmitter and simulation bridge for PCs |
 | [`apps/SatBridge`](apps/SatBridge), [`apps/SimBridge`](apps/SimBridge) | ESP32 firmware: radio bridge for PCs, receiver for the browser simulations |
 | [`apps/models`](apps/models) | Droid models (URDF) |
-| [`examples`](examples) | Minimal Arduino starting points: a receiver and a transmitter |
+| [`examples`](examples) | Starting points: minimal receivers and a transmitter (ESP-NOW, XBee), MouseDroid (a complete droid for the Arduino IDE), a Monaco Deck plugin |
 | [`doc`](doc) | Background: the [Monaco Control System presentation](doc/20251201%20Monaco%20Control%20System.pdf), protocol notes, testing guide |
 
 ## Free and Open Source
@@ -290,7 +290,7 @@ today: **R2-D2, BB-8, D-O and MSE-6**, plus the simulator.
 | Monaco protocol over Bluetooth LE | Experimental |
 | Sphero and Droid Depot | Experimental: reverse-engineered, a vendor firmware update can break them |
 | Simulator | Experimental |
-| Windows | Planned |
+| Windows | Stable |
 
 Stable parts change only with a new major version; experimental parts can change in any release.
 

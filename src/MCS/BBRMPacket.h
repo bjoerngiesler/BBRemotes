@@ -297,7 +297,7 @@ struct BBR_PACKED MStatePacket {
 	uint16_t heading        : 10; // bit 48..57, in 360/1024 deg steps
 	uint8_t battCurrent     : 6;  // bit 58..63 - in 100mA steps starting at 0, so this goes up to 6.3A 
 	uint8_t battVoltage     : 8;  // bit 64..71 - in 0.1V steps starting at a base voltage of 3V, so this goes up to 28.5V
-	// 37 bits still free -- could add another battStatus, battCurrent, and battVoltage, one more status, and still have 19 bits.
+	// 59 bits still free: bits 13..15 above, and bits 72..127 (the payload's last 7 bytes, packet bytes 10..16).
 };
 
 struct BBR_PACKED MConfigPacket {

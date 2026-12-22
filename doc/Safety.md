@@ -6,7 +6,7 @@ cannot do, and what you have to do in your droid's code.
 
 Safety here means resilience against accidents: a remote's battery dying, a crowded 2.4 GHz band, someone
 inadvertently sending on the same channel. Resilience against intentional attacks is security, and that is
-weak in BBRemotes 1.0; see [Security.md](Security.md).
+weak in BBRemotes; see [Security.md](Security.md).
 
 ## What the library guarantees
 
@@ -138,7 +138,7 @@ command. Add a second, independent layer:
 **Stop is not always "motors off".** The library gives you neutral inputs; what neutral means for your droid is
 up to your code:
 
-- a balancing droid (BB-8, D-O) must keep balancing with a zero setpoint; cutting the motors makes it fall over;
+- a droid that would fall over without balancing must keep balancing with a zero setpoint; one that stands on its own, like D-O (its weight sits below the axle), can stop driving and brake;
 - a heavy droid needs a limited braking ramp, so it doesn't tip forward or skid.
 
 

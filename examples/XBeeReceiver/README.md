@@ -5,7 +5,7 @@ The [MCSReceiver](../MCSReceiver/) example over XBee instead of ESP-NOW, for boa
 ## Running it
 
 1. Put your droid password on the first line of `bbr_password.txt` next to `platformio.ini`. The build stops without it (see [doc/Security.md](../../doc/Security.md)). Keep the file out of version control.
-2. Connect the XBee to `Serial1` (on the MKR boards: pins 13 RX and 14 TX). On `init()` the library finds the XBee's baud rate and sets it up (channel, PAN).
+2. Connect the XBee to `Serial1` (on the MKR boards: pins 13 RX and 14 TX). On `init()` the library finds the XBee's baud rate and sets it up (channel, PAN). A new XBee is set up once through "+++" (5 to 25 s at the first start); after that it starts in API mode right away.
 3. `pio run -t upload`, then `pio device monitor`.
 4. Pair a Monaco Remote (XBee) with "Receiver", or Monaco Deck through a remote as the satellite transceiver, and move the stick.
 

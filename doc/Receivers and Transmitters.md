@@ -1,4 +1,7 @@
-# Which receiver / transmitter combination to we want?
+# Which receiver / transmitter combination do we want?
+
+**Historical planning note (2025).** Much of this has been built since (Monaco over ESP-NOW, XBee, BLE and UDP,
+Monaco Deck, Sphero support, the MouseDroid example); see the [README](../README.md) for the current state.
 
 Grand plan: 
 * We want to be able to drive any droid from one of three transmitter sources:
@@ -22,7 +25,7 @@ The non-Monaco part we support is more sketchy:
 * BLE Sphero (implemented, currently broken, needs review, priority 2)
 
 ## Transmitters
-We want to implement the followiYeng transmitters:
+We want to implement the following transmitters:
 * Monaco Remotes (pair of handheld concealable remotes, implemented, tested)
     * Directly support XBee, ESPnow, UDP, BLE
     * Can be used as a Satellite dongle for the PC-based transmitter

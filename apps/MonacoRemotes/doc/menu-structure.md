@@ -8,6 +8,7 @@ on the selected (inverted) entry.
     * Parameters... [x=]                  Monaco droids only
         * <Group 1..n> [x=]
             * <Parameter 1..n>
+    * Clear E-Stop [estop]                Monaco droids only; "Clear E-Stop..." with a list if there are several droids. Works only if the droid allows it
     * Channel... [antenna]                if the transport can change channels; "All" if the droid shares the remotes' link
     * Info... [i]                         setup, transport, channel, all paired nodes (R/T/C)
     * Rename... [pencil]                  not for a droid on the remotes' link ("default")

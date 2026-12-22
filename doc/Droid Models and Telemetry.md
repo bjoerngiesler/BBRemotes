@@ -15,16 +15,16 @@ Both need (a) a description of a droid's kinematics that is data, not code, and 
 
 - **DroidView** (3D view shared by Monaco Deck and Simulator) recognises fixed part names -- `wheelL/R`, `tyreL/R`, `chassis`, `neck`, `head` -- and moves each in code: wheels about the axle, chassis and neck about the axle, the head with YXZ Euler angles about a pivot. The only value from the model file is the head pivot. `DroidView::Pose` has named D-O fields (`headPitch`, `neckTilt`, `bodyTilt`, ...), not joints.
 - **The Simulator** maps its state variables to that pose by hand.
-- **Telemetry** is the state packet (`MStatePacket`, 16 bytes payload): status of battery, drive, servos and droid; drive mode; speed over ground (mm/s); IMU pitch, roll and heading (10 bit each); battery current and voltage. 37 bits are unused. It goes to the paired nodes, at 25 Hz from NewDODroid and the native simulator (10 Hz from the browser simulations). Since BBRemotes d377a12 it goes out without acknowledgement on XBee (acknowledged traffic in both directions stalled the control stream).
+- **Telemetry** is the state packet (`MStatePacket`, 9 of the packet's 16 payload bytes): status of battery, drive, servos and droid; drive mode; speed over ground (mm/s); IMU pitch, roll and heading (10 bit each); battery current and voltage. 59 bits are unused. It goes to the paired nodes, at 25 Hz from D-O (BBDroids `DODroid`) and the native simulator (10 Hz from the browser simulations). Since BBRemotes d377a12 it goes out without acknowledgement on XBee (acknowledged traffic in both directions stalled the control stream).
 - **Configuration over Monaco** already has two self-describing registries a configurator can query: the receiver's inputs and mixes, and the parameter registry (groups, typed values, ranges, help).
 
 ## Two tiers of telemetry
 
-**Base telemetry -- every transport, including XBee.** The state packet as it is: speed over ground, IMU pitch, roll and heading, drive mode, status, battery. About 25 Hz, best effort. This is enough for a game-controller interface for D-O, BB-8 and simpler convention droids: the model turns with the heading, tilts with pitch and roll, the wheels turn with the speed, an arrow shows the speed, status and battery show in the corner. It stays the only telemetry on "weak" links. Extended telemetry on XBee is not a goal: its 250 kbit/s are shared with the control packets, and acknowledged traffic in both directions already proved fragile there.
+**Base telemetry -- every transport, including XBee.** The state packet as it is: speed over ground, IMU pitch, roll and heading, drive mode, status, battery. About 25 Hz, best effort. This is enough for a game-controller interface for D-O, BB-8 and simpler convention droids: the model turns with the heading, tilts with pitch and roll, the wheels turn with the speed, an arrow shows the speed, status and battery show in the corner. It stays the only telemetry on "weak" links. Extended telemetry on XBee was not a goal at first (superseded, see **Decided** below): its 250 kbit/s are shared with the control packets, and acknowledged traffic in both directions already proved fragile there.
 
 **Extended telemetry -- ESP-NOW, UDP, USB/serial.** Self-describing channels (below) at higher rates, with time stamps from the droid's clock. ESP-NOW is the radio of choice; UDP for droids on Wi-Fi and for the Simulator; a serial/USB link or on-droid logging for identification runs that need more than the radio carries. A transport says whether it supports extended telemetry; on others a droid only sends base telemetry.
 
-One optional addition to base telemetry, cheap enough for XBee: echo something that identifies the last control packet received, in some of the 37 unused bits. Monaco Deck could then show the real round-trip latency of every link, and recordings could align inputs and responses exactly. Open: the control packets' own sequence number has only 3 bits, too coarse; this needs its own counter or a time reference (see open questions).
+One optional addition to base telemetry, cheap enough for XBee: echo something that identifies the last control packet received, in some of the 59 unused bits. Monaco Deck could then show the real round-trip latency of every link, and recordings could align inputs and responses exactly. Open: the control packets' own sequence number has only 3 bits, too coarse; this needs its own counter or a time reference (see open questions).
 
 **Decided:** base telemetry stays as it is (attitude, speed over ground, battery, status). Extended telemetry isn't blocked on XBee: a stream there competes with the control packets for 250 kbit/s (low frame rate, possibly stuttering control), and Monaco Deck warns, but it's the user's call. (`Protocol::supportsExtendedTelemetry()` lets a transport refuse streams; all Monaco transports accept them.)
 
@@ -64,7 +64,8 @@ Sources of a joint value, tried in order until one has data:
 | `telemetry="<channel>"` | an extended telemetry channel (by name) |
 | `state="speed\|pitch\|roll\|heading"` | a base telemetry field |
 | `integrate="<source>"` | the integral of a source (e.g. wheel angle from speed) |
-| `input="<input>"` | the droid's input as computed from what Monaco Deck sends, through the droid's mix -- "what I command" |
+| `odometry="x\|y"` | position over ground, integrated from speed and heading |
+| `input="<input>"` | the droid's input as computed from what Monaco Deck sends, through the droid's mix -- "what I command" (not built yet, see open question 4) |
 | (none) | the joint stays at its zero position |
 
 **Cutaway views.** A link can say how it appears in the side and front views (orthographic elevations fixed to
@@ -141,7 +142,7 @@ Following the planned repository split: the generic parts -- URDF loader and gen
 2. Base telemetry bindings in Monaco Deck (attitude, wheel speed, speed arrow) and `info.model` -- animated models for every droid with base telemetry, XBee included.
 3. Optional: control sequence echo in the state packet (latency display).
 4. Channel registry and extended telemetry protocol in BBRemotes, the Simulator as the first sender, Monaco Deck as the first viewer (live plots).
-5. NewDODroid as the first real sender, over ESP-NOW.
+5. D-O (BBDroids `DODroid`) as the first real sender, over ESP-NOW.
 6. Sim-to-real recording and parameter fit.
 
 ## Implementation (2026-12-01)
@@ -151,10 +152,10 @@ Following the planned repository split: the generic parts -- URDF loader and gen
 - **DroidView** (shared by Monaco Deck and Simulator): loads the URDF subset (`UrdfModel`), draws it with joint values by name (forward kinematics). `ModelAnimator` turns telemetry into joint values through the bindings (telemetry channel, base telemetry, integral, odometry).
 - **Simulator:** 26 channels in groups `base`, `body`, `drive`, `head`, `ctrl` (REP-103); droid type D-O, model `DO`; draws itself through the same model and animator from its own channels -- exactly what a transmitter does with the stream.
 - **Monaco Deck:** after pairing it asks for model and channels; keeps the stream up at the rate chosen in the new Telemetry tab (off, 10, 25, 50, 100 Hz; saved), which also shows droid type, model, base telemetry, stream statistics and all channel values; the stage shows the droid's URDF model, animated from extended telemetry, else from base telemetry, else as a preview from the sticks. With several paired nodes it talks to the one that sends telemetry.
-- **NewDODroid** (`src/DODroidTelemetry.cpp`): the same 26 channels with the same names, units and signs, droid type D-O, model `DO`. Wheel angles from the encoders, head and neck from the servos' present positions (neck through an assumed gear of 1.69, `NECK_GEAR`), base x/y integrated from encoder speed along the IMU heading. Over XBee: 5 packets per frame, so keep the rate low (10-25 Hz).
+- **D-O** (BBDroids `DODroid/src/DODroidTelemetry.cpp`): the Simulator's 26 channels with the same names, units and signs, plus `ctrl.rot_setpoint`, `ctrl.heading_err` and `ctrl.gyro_bias` (29 in all), droid type D-O, model `DO`. Wheel angles from the encoders, head and neck from the servos' present positions (neck through an assumed gear of 1.69, `NECK_GEAR`), base x/y integrated from encoder speed along the IMU heading. Over XBee: 5 packets per frame, so keep the rate low (10-25 Hz).
 - **Measured** (Simulator to Monaco Deck over UDP loopback): 26 channels in 5 packets per frame, 25 frames/s, 100 % complete, 125 packets/s, 2.2 kB/s payload.
 
-### Adding telemetry to a droid (e.g. NewDODroid)
+### Adding telemetry to a droid (e.g. D-O)
 
 ```cpp
 protocol->setDroidType(bb::rmt::DROID_TYPE_BALANCING_1AXIS);

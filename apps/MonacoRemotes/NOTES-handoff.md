@@ -26,7 +26,7 @@ To do:
   - ESP-NOW and XBee at reduced ESP32 power;
   - range remote ↔ droid;
   - loss with `rss linkstats`;
-  - spectrum with Node Network > Channel...
+  - spectrum with Remotes... > Channel...
 - **Then decide** between:
   - a lower default `wifi.txPower` when both radios run;
   - coordinating the transmit times of the two radios;
@@ -46,15 +46,15 @@ Test: put the remote on the table for 2–3 s first, then 10 gestures of 30 cm e
 
 ## Known design issues, fix with care
 
-- **IMU pitch/roll swap:** LibBB `IMU::getFilteredPRH()` swaps pitch and roll on purpose. Monaco Remotes sends roll on axis 2 and pitch on axis 3, and NewDODroid's default mixes swap them back. The droids use the same function in their balance and drive controllers, so fixing it means auditing every caller and changing the remote, the droid mixes and stored mixes together.
+- **IMU pitch/roll swap:** fixed in 1.2.0 (LibBB `rotToEuler()` / `transformRotation()`, and D-O's mixes).
   - Head heading and head roll are also reversed relative to the D-O head; fixed only in SimBridge's mixes so far.
   - Gimbal lock comes from sending Euler angles. Preferred fix: quaternions on the remote, Euler angles on the wire, singularity-compensated.
 - **Wi-Fi and ESP-NOW:** once Monaco/UDP has brought Wi-Fi up, the radio channel is fixed until reboot, so an ESP-NOW protocol in the same session may not reach droids on another channel.
-- **BB-8 isn't on BBRemotes yet** (BBDroids `BB8Droid` uses the old XBee `ControlPacket` code; MSE-6 likewise). Planned right after BBRemotes 1.0. Its axis signs differ from D-O's, see `BB8Droid/sim/README.md`.
+- **BB-8 runs BBRemotes** since BBDroids d853b0c (not yet tested on the droid; telemetry is the next step). Its axis signs differ from D-O's, see `BB8Droid/sim/README.md`.
 
 ## Where things are
 
 - BBRemotes (library): this repository's root (`../..`), symlinked via [`platformio.ini`](platformio.ini). LibBB comes from its own repository (https://github.com/bjoerngiesler/LibBB, a lib_deps git URL). The display board's firmware and its serial protocol ([`RDSerialInterface.h`](display/src/RDSerialInterface.h)) are in [`display/`](display/) (moved from BBDroids `Arduino/RemoteDisplay`).
 - Host tools (command-line receiver, transmitter, `monaco_simbridge`): [`apps/MonacoHostTools`](../MonacoHostTools/). SimBridge firmware: [`apps/SimBridge`](../SimBridge/).
-- Simulator: moved to BBDroids, [`Simulator`](https://github.com/bjoerngiesler/BBDroids/tree/main/Simulator) (D-O, BB-8 and BoxDroid, Monaco receivers). The browser sims in BBDroids (`DODroid/sim`, `BB8Droid/sim`) are being retired.
+- Simulator: moved to BBDroids, [`Simulator`](https://github.com/bjoerngiesler/BBDroids/tree/main/Simulator) (D-O, BB-8 and BoxDroid, Monaco receivers). The browser sims in BBDroids (`Attic/DODroid/sim`, `BB8Droid/sim`) are being retired.
 - Goal: a sim2real loop. Drive the sim from a remote, then the sim and the real droid together, then fit sim parameters and tune controllers in sim.
