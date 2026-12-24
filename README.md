@@ -165,7 +165,12 @@ The Simulator lives in BBDroids, next to the droids it simulates: [BBDroids `Sim
 **Control**
 - Discovery and pairing, from the remote or the Deck
 - Up to two axes mixed into each input with **5-point curves**, added or multiplied
-- Inputs as `float` references that update silently, or as callbacks that trigger actions
+- Inputs as `float` references that update silently, or as callbacks called with each new value
+- **Actions** for the droid's other functions (doors, arms, sounds, routines), in named groups the remotes list
+  by themselves: a **trigger** fires once (play a sound), a **toggle** switches on and off with the droid keeping
+  the state (a door), and a **hold** runs while the button is held (extend an arm). Monaco Remotes fire them from a
+  menu or put them on buttons; Monaco Deck shows them as buttons on its screen. Only the active remote can fire
+  them, and holds stop on link loss and E-stop
 - Pairing, mixes and parameters **persist** on every node (ESP32 NVS, files on hosts)
 - Commercial droids over Bluetooth LE: **Droid Depot** and **Sphero** (R2-D2, R2-Q5, BB-8, BB-9E), mixed on the transmitter
 
@@ -235,7 +240,7 @@ float maxSpeed = 1.0;
 protocol.parameters().group("Drive").add("maxSpeed", maxSpeed).range(0, 2).help("Speed at full stick, m/s");
 ```
 
-Actions: the droid's other functions (doors, arms, routines), which remotes list and fire from a menu (Monaco
+Actions: the droid's other functions (doors, arms, routines), which remotes list and fire from a menu or their buttons (Monaco
 Remotes) or from buttons on the screen (Monaco Deck):
 
 ```cpp
