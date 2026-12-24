@@ -184,7 +184,7 @@ storage untouched, as with unregistered types in `ProtocolFactory`.
   (`MProtocol`) get configuration, telemetry and the model; the commercial BLE droids get connect and reconnect
   and transmitter-side mixes. With plugins it asks: `dynamic_cast<MProtocol*>`, `requiresConnection()`,
   `receiverSideMixing()`. A plugin adding a new Monaco link (LoRa, say) then gets configuration and telemetry for
-  free. This is the "Apps" item of P2 in [TODO-1.0.md](../TODO-1.0.md); Monaco Remotes can follow the same way.
+  free. This is the "Apps" item of P2 in [the roadmap](../Roadmap.md); Monaco Remotes can follow the same way.
 - **Headless mode** (`make check`): a setup can name a plugin transport, so the tests can run one.
 
 ## Safety
