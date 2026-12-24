@@ -111,6 +111,9 @@ stored types stay in storage; host test `testProtocolRegistration()`; CONTRIBUTI
 The library's own protocols keep their `switch` in the factory instead of registering: that way a firmware that
 never creates protocols through the factory doesn't link them all. **Open:** the apps (below) and API stability.
 
+First expected user: CRSF / ExpressLRS, to be contributed as a plugin by someone outside the project
+([future/CRSF.md](future/CRSF.md)). The Spektrum protocols (P1) stay in the library and are done by us.
+
 Today every protocol is wired into the library: a `ProtocolType` value in [BBRTypes.h](../src/BBRTypes.h), a `case` in
 `ProtocolFactory::getOrCreateProtocol()` and `describeStoredProtocol()`, and type switches in the apps. So someone
 who implements a protocol for their own radio has to change BBRemotes or fork it. An abstract factory that

@@ -1,6 +1,8 @@
 # Future: CRSF / ExpressLRS as a top-level protocol
 
-Status: future, not planned (2026-12-11). Nothing implemented.
+Status: to be contributed as a plugin (a protocol from outside the library, see P2 in [the roadmap](../Roadmap.md)) by
+someone outside the project (decided 2026-12-24). Not implemented in BBRemotes itself. The notes below are
+background for that work.
 
 ## Summary
 
