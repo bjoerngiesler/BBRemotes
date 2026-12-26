@@ -17,10 +17,9 @@ Kinematics (ROS REP-103 in the URDF: x forward, y left, z up, metres, radians):
     wheel_l, wheel_r relative to the chassis, about the axle
     neck             pivots about the axle (its lower horizontal axis, in the chassis centre); the shafts come
                      out on the left side
-    headbox          pivots about the neck's upper horizontal axis; the second shaft makes a parallel linkage,
-                     so the headbox stays parallel to the chassis: <mimic joint="neck" multiplier="-1"/>
-    head_heading, head_roll, head_pitch   one 3 DOF rotation at a point on the headbox (heading, then roll,
-                     then pitch -- the order the simulation uses)
+    headbox          pivots about the neck's upper horizontal axis, driven by the head pitch servo (no parallel
+                     linkage, checked on the real D-O 2026-12-26: the firmware's head pitch counters the nod)
+    head_heading, head_roll   the head's heading and roll at a point on the headbox; head_pitch is fixed
 """
 import os, struct, sys
 import numpy as np

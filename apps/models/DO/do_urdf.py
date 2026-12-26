@@ -59,15 +59,18 @@ def write(out, wheel_r, neck_upper, head_pivot, comment, counterweight=True):
         u += link("counterweight", prim(f'<cylinder radius="0.005" length="{CW_DIST:.4f}"/>', "grey", xyz=f"0 0.032 {-CW_DIST / 2:.4f}")
                                    + prim('<box size="0.05 0.018 0.022"/>', "dark", xyz=f"0 0.032 {-CW_DIST:.4f}"), cutaway="inside")
         u += joint("counterweight", "fixed", "neck", "counterweight")
-    # the second shaft makes a parallel linkage: the headbox stays parallel to the chassis
+    # No parallel linkage (checked on the real D-O, 2026-12-26): the headbox would tilt with the neck, but its own
+    # servo (the firmware's head pitch, which counters the nod) pitches it about the neck's upper axis. The
+    # heading and roll servos sit above it.
     u += link("headbox", visual("headbox.stl", "light"))
-    u += joint("headbox", "revolute", "neck", "headbox", xyz=(0, 0, neck_upper), axis="0 1 0", limit=(-0.8, 0.8), mimic=("neck", -1))
+    u += joint("headbox", "revolute", "neck", "headbox", ['telemetry="head.pitch"'], xyz=(0, 0, neck_upper), axis="0 1 0",
+               limit=(-0.8, 0.8))
     u += link("head_heading_link") + link("head_roll_link")
     u += joint("head_heading", "revolute", "headbox", "head_heading_link", ['telemetry="head.heading"'], xyz=head_pivot,
                axis="0 0 1", limit=(-3.14, 3.14))
     u += joint("head_roll", "revolute", "head_heading_link", "head_roll_link", ['telemetry="head.roll"'], axis="1 0 0", limit=(-0.8, 0.8))
     u += link("head", visual("head_body.stl", "white") + visual("head_nose.stl", "green") + visual("antenna.stl", "dark"),
               inertial=(1.2, "0 0 0.06", 0.004, 0.004, 0.004))
-    u += joint("head_pitch", "revolute", "head_roll_link", "head", ['telemetry="head.pitch"'], axis="0 1 0", limit=(-0.8, 0.8))
+    u += joint("head_pitch", "fixed", "head_roll_link", "head")   # the pitch is the headbox's
     u += "</robot>\n"
     with open(os.path.join(out, "model.urdf"), "w") as f: f.write(u)
