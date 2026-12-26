@@ -136,7 +136,7 @@
     <visual><origin xyz="0 0 0" rpy="0 0 0"/><geometry><mesh filename="antenna.stl"/></geometry><material name="dark"/></visual>
     <inertial><origin xyz="0 0 0.06"/><mass value="1.2"/><inertia ixx="0.004" iyy="0.004" izz="0.004" ixy="0" ixz="0" iyz="0"/></inertial>
   </link>
-  <joint name="head_pitch" type="fixed">
+  <joint name="head_mount" type="fixed">
     <parent link="head_roll_link"/><child link="head"/>
     <origin xyz="0.00000 0.00000 0.00000" rpy="0 0 0"/>
   </joint>

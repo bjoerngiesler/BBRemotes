@@ -71,6 +71,6 @@ def write(out, wheel_r, neck_upper, head_pivot, comment, counterweight=True):
     u += joint("head_roll", "revolute", "head_heading_link", "head_roll_link", ['telemetry="head.roll"'], axis="1 0 0", limit=(-0.8, 0.8))
     u += link("head", visual("head_body.stl", "white") + visual("head_nose.stl", "green") + visual("antenna.stl", "dark"),
               inertial=(1.2, "0 0 0.06", 0.004, 0.004, 0.004))
-    u += joint("head_pitch", "fixed", "head_roll_link", "head")   # the pitch is the headbox's
+    u += joint("head_mount", "fixed", "head_roll_link", "head")   # the head on the roll servo (the pitch is the headbox's)
     u += "</robot>\n"
     with open(os.path.join(out, "model.urdf"), "w") as f: f.write(u)

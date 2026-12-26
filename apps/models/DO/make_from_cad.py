@@ -19,7 +19,7 @@ Kinematics (ROS REP-103 in the URDF: x forward, y left, z up, metres, radians):
                      out on the left side
     headbox          pivots about the neck's upper horizontal axis, driven by the head pitch servo (no parallel
                      linkage, checked on the real D-O 2026-12-26: the firmware's head pitch counters the nod)
-    head_heading, head_roll   the head's heading and roll at a point on the headbox; head_pitch is fixed
+    head_heading, head_roll   the head's heading and roll at a point on the headbox; the head sits on the roll servo (head_mount, fixed)
 """
 import os, struct, sys
 import numpy as np

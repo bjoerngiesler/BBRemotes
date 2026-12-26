@@ -20,7 +20,7 @@ about the axis):
           neck               revolute    neck relative to the chassis, about the axle; shaft on the left side
             headbox          revolute    about the neck's upper axis: the head pitch servo (no parallel linkage)
               head_heading, head_roll   revolute   the head's heading and roll, above the headbox
-                head_pitch     fixed       (the pitch is the headbox's)
+                head_mount     fixed       the head on the roll servo (the pitch is the headbox's)
 """
 import math, os, sys
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
