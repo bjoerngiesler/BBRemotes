@@ -21,8 +21,10 @@ float speed = 0, turnRate = 0;        // -1..1, from the remote
 float maxSpeed = 90, maxSteer = 90;   // degrees, the remote can change them
 int volume = 25;
 
-void writeServo(uint8_t pin, float degrees) {   // 0..180, 90 is the middle
-  ledcWrite(pin, (544 + constrain(degrees, 0.0f, 180.0f) / 180 * (2400 - 544)) * 16384 / 20000);
+// -90..90 degrees. The usual RC servo / ESC pulse: 1500 us in the middle, 1000..2000 us at the ends.
+// 16384 / 20000: 14 bits per 20 ms period (50 Hz), see ledcAttach() below.
+void writeServo(uint8_t pin, float degrees) {
+  ledcWrite(pin, (1500 + constrain(degrees, -90.0f, 90.0f) / 90 * 500) * 16384 / 20000);
 }
 
 void setup() {
@@ -66,8 +68,8 @@ void setup() {
 
 void loop() {
   protocol.step();
-  writeServo(STEER_PIN, 90 + turnRate * maxSteer);
-  writeServo(DRIVE_PIN, 90 + speed * maxSpeed);
+  writeServo(STEER_PIN, turnRate * maxSteer);
+  writeServo(DRIVE_PIN, speed * maxSpeed);
 
   static unsigned long lastTelemetry = 0;
   if(millis() - lastTelemetry >= 100) {   // status for the remote's display
