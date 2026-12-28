@@ -67,6 +67,7 @@ jobs:
               echo "board = $BOARD"
               echo "framework = arduino"
               echo "lib_deps = symlink://$GITHUB_WORKSPACE"
+              if [ "$ex" = MouseDroid ]; then echo "    dfrobot/DFRobotDFPlayerMini"; fi
               echo "custom_bbr_password = optional"   # no bbr_password.txt here: build without a key
               if [ -n "$EXTRA" ]; then echo "$EXTRA"; fi
             } > "$dir/platformio.ini"
