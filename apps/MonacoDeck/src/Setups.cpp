@@ -98,6 +98,10 @@ std::vector<DroidSetup> Setups::load(const std::string& dir) {
             else if(k == "camera") s.camera = v == "1";
             else if(k == "cameraUrl") s.cameraUrl = v;
             else if(k == "skin") s.skin = v;
+            else if(k == "droidModel") s.droidModel = v;
+            else if(k == "droidVariant") s.droidVariant = v;
+            else if(k == "droidName") s.droidName = v;
+            else if(k == "droidType") s.droidType = atoi(v.c_str());
         }
         s.modelInherited = !sawModel;
         if(s.name.empty()) s.name = s.id;
@@ -123,6 +127,8 @@ bool Setups::save(const std::string& dir, const DroidSetup& s) {
     f << "model=" << s.model << "\nmodelZUp=" << (s.modelZUp ? 1 : 0) << "\nmodelTurns=" << s.modelTurns << "\n";
     f << "camera=" << (s.camera ? 1 : 0) << "\ncameraUrl=" << s.cameraUrl << "\n";
     if(!s.skin.empty()) f << "skin=" << s.skin << "\n";
+    if(s.droidType >= 0) f << "droidModel=" << s.droidModel << "\ndroidVariant=" << s.droidVariant << "\ndroidType=" << s.droidType << "\n";
+    if(!s.droidName.empty()) f << "droidName=" << s.droidName << "\n";
     return bool(f);
 }
 

@@ -33,6 +33,11 @@ struct DroidSetup {
     bool camera = false;
     std::string cameraUrl;
     std::string skin;          // the skin's folder (Skin.h); empty: your default skin
+    // What the droid announced the last time it was connected (DroidInfo): its model, type and variant. The
+    // droid list shows that model ("Automatic") while the droid isn't connected.
+    std::string droidModel, droidVariant;
+    std::string droidName;     // the name it announced, if it differs from `name` (the list shows "name (droidName)")
+    int droidType = -1;        // -1: not known yet
     bool modelInherited = false;   // loaded from a setup file without a model line (made before models per droid):
                                    // main gives it the app's model choice once
 };

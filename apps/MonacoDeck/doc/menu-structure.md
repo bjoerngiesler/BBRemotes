@@ -1,33 +1,37 @@
 Monaco Deck's settings window (View/Back, or a click on the droid pill), the counterpart of the Monaco Remotes' menu
 ([`apps/MonacoRemotes/doc/menu-structure.md`](../../MonacoRemotes/doc/menu-structure.md)). Tabs instead of a menu tree; the steps of a tab replace its content.
 
-* Droids
-    * <Setup in use>                      name (accent colour), transport, the link's state or error
-        * USB port, Channel               satellite setups only (channel: a Monaco remote as the bridge); reconnects
-        * Channels...                     the channel meter, a window of its own (see below); greyed out, with the
-                                          reason, where the link can't measure
-        * Paired with <droid> [Unpair]    or "Not paired." with Search for droids and the droids found [Pair]
-        * Disconnect / Connect            disconnected, the Deck lets go of the radio (e.g. the USB port)
-        * Rename...                       name dialog
-        * Copy...                         name dialog; the copy becomes the setup in use
-    * Droids                              "No droid set up yet." and New droid... if there is none
-        * New droid...
-            * Wi-Fi                       Monaco over UDP
-            * Bluetooth                   Monaco over BLE
-            * Satellite transceiver...    USB port, protocol: SatBridge board (radio as flashed), Monaco remote with
+* Droids                                  tiles of all droids (two side by side, scrolling; still picture of the model,
+                                          name, transport or "In use"), the selected one large on the right; under
+                                          both, a two-line log of the link
+    * <tile>                              shows that droid on the right; doesn't connect
+    * New droid (the last tile)
+        * Wi-Fi                           Monaco over UDP
+        * Bluetooth                       Monaco over BLE
+        * Satellite transceiver...        USB port, protocol: SatBridge board (radio as flashed), Monaco remote with
                                           ESP-NOW / XBee / Bluetooth LE / UDP; channel for a remote; Search for droids
-            * Droid Depot                 over BLE (Linux only so far)
-            * Sphero                      R2-D2, R2-Q5, BB-8, BB-9E over BLE (Linux only so far)
-            * <plugin transports>         from plugins (doc/plugins.md): its settings, if any; Search for droids
-                * <Droid 1..n> [Pair]     search starts by itself; then a name dialog (default: the droid's name,
+        * Droid Depot                     over BLE (Linux only so far)
+        * Sphero                          R2-D2, R2-Q5, BB-8, BB-9E over BLE (Linux only so far)
+        * <plugin transports>             from plugins (doc/plugins.md): its settings, if any; Search for droids
+            * <Droid 1..n> [Pair]         search starts by itself; then a name dialog (default: the droid's name,
                                           -2, -3 ... if taken)
-        * <Setup 1..n>                    transport badge; the one in use in accent colour; select = switch to it
-            * [Delete]                    asks first; deleting the one in use switches to the first other one
+        * Password                        the default password (as in Global)
+    * <selected droid>                    live model (turns; drag to turn it), "name (the name it announced)" if
+                                          they differ, link, radio, model
+        * Load                            another droid than the one in use: switches to it and connects
+        * Disconnect / Connect            the droid in use; disconnected, the Deck lets go of the radio (USB port)
+        * Settings...                     Rename...; for the droid in use: USB port, channel (satellite setups; a
+                                          plugin's settings), Channels... (the channel meter, a window of its own,
+                                          see below), Paired with <droid> [Unpair] or Search for droids [Pair];
+                                          another droid: Load first
+        * Delete                          asks first; deleting the one in use switches to the first other one
 * Mappings                                the droid's inputs and their receiver-side mixes
 * Parameters                              Monaco droids only
 * Actions                                 Monaco droids: fire / switch / hold, Pin (Actions box), Paddle (L4 L5 R4 R5)
 * Telemetry
 * Display                                 full screen, main screen layout, skin (this droid's, your default; Reload), droid model, camera, labels, plugins (loaded or refused)
+* Global                                  for all droids: Keep driving while this window is open, the default password
+* Done                                    back to the main screen (as View/Back)
 
 Channels window (Channels..., or `--channels`): one bar per channel of the link's radio, the current one in accent
 colour. Measure (pauses the link for about a second), click a bar, Switch to channel N (moves the paired droid along;

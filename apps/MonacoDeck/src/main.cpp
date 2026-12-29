@@ -1430,6 +1430,14 @@ int main(int argc, char** argv) {
         else if(isUrdfPath(prefs.path)) wantUrdf = prefs.path;
         else if(prefs.path.empty())   // the droid's model, else a generic one for its type (D-O for none)
             wantUrdf = findModelForDroid(st.droid->modelKnown ? st.droid->modelName : "", st.droid->droidType, prefs.modelsDir);
+        // remember what the droid announced with its setup: the droid list shows its model while it isn't connected
+        if(DroidSetup* cs = prefs.currentSetup(); cs != nullptr && st.paired && st.droid->modelKnown &&
+           (cs->droidModel != st.droid->modelName || cs->droidType != st.droid->droidType || cs->droidVariant != st.droid->modelVariant ||
+            cs->droidName != st.pairedName)) {
+            cs->droidModel = st.droid->modelName; cs->droidType = st.droid->droidType; cs->droidVariant = st.droid->modelVariant;
+            cs->droidName = st.pairedName;
+            if(!(prefs.drafting && cs == &prefs.draft) && !prefs.setupsDir.empty()) Setups::save(prefs.setupsDir, *cs);   // a draft: once named
+        }
         // the droid's colours only for its own model, not for one chosen in the settings
         // (a variant sharing the model, e.g. a Sphero R2-Q5 on R2: colors-R2-Q5.txt in the model's folder; spaces
         // left out of the file name: "Droid Depot" is colors-DroidDepot.txt)

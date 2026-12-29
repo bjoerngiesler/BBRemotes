@@ -4,12 +4,14 @@
 #include "DroidView.h"
 #include "ModelFiles.h"
 #include "Skin.h"
+#include "imgui_internal.h"
 
 #include <SDL3/SDL.h>
 
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <ctime>
 #include <algorithm>
 #include <filesystem>
 #include <map>
@@ -264,7 +266,7 @@ void telemetryTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs
 // LIST is the tab's normal view: the setup in use, then all setups. The other steps are "New droid" (transport,
 // satellite options or a plugin transport's settings, search and pair, name), naming a copy, renaming, and
 // confirming a delete.
-enum DroidStep { LIST, NEW_TRANSPORT, NEW_SATELLITE, NEW_PLUGIN, NEW_SEARCH, NAME, CONFIRM_DELETE };
+enum DroidStep { LIST, NEW_TRANSPORT, NEW_SATELLITE, NEW_PLUGIN, NEW_SEARCH, NAME, CONFIRM_DELETE, SETUP_SETTINGS };
 struct DroidsUI {
     DroidStep step = LIST;
     enum NameFor { NAME_NEW, NAME_COPY, NAME_RENAME } nameFor = NAME_NEW;
@@ -277,6 +279,8 @@ struct DroidsUI {
     char defaultPassword[64] = "";
     bool customKey = false;      // the pairing requested used the password asked for
     std::string deleteId;
+    std::string selectedId;      // the droid shown large on the right (not necessarily the one in use)
+    std::string renameId;        // the setup being renamed
     std::vector<std::string> ports;
     bool portsScanned = false;
 };
@@ -344,9 +348,11 @@ void finishName(AppPrefs& prefs) {
         prefs.copyPairing = {cur->id, copy.id};
         prefs.setups.push_back(copy);
         useSetup(prefs, copy.id);
-    } else if(D.nameFor == DroidsUI::NAME_RENAME && cur != nullptr) {
-        cur->name = Setups::uniqueName(prefs.setups, wanted, cur->id);
-        Setups::save(prefs.setupsDir, *cur);
+    } else if(D.nameFor == DroidsUI::NAME_RENAME) {
+        for(auto& r: prefs.setups) if(r.id == D.renameId) {
+            r.name = Setups::uniqueName(prefs.setups, wanted, r.id);
+            Setups::save(prefs.setupsDir, r);
+        }
     }
     sortSetups(prefs);
     D.step = LIST;
@@ -495,34 +501,406 @@ void channelsButton(const LinkStatus& st, const AppPrefs& prefs) {
     ImGui::PopStyleColor();
 }
 
-void droidsList(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
+// ---- the droid list: tiles on the left, the selected droid large on the right ----
+
+// The model a setup shows: its own choice, else what its droid announced (the live droid for the one in use), else
+// the generic model for its type. A URDF path, or a single OBJ/STL file (`file`).
+std::string setupModel(const DroidSetup& s, const LinkStatus& st, const AppPrefs& prefs, bool& file) {
+    file = false;
+    if(isModelName(s.model)) { std::string p = findDroidModel(s.model, prefs.modelsDir); if(!p.empty()) return p; }
+    else if(!s.model.empty()) { file = s.model.size() < 5 || s.model.compare(s.model.size() - 5, 5, ".urdf") != 0; return s.model; }
+    if(s.id == prefs.current && st.paired && st.droid->modelKnown) return findModelForDroid(st.droid->modelName, st.droid->droidType, prefs.modelsDir);
+    int type = s.droidType >= 0 ? s.droidType : s.transport == DroidSetup::SPHERO ? DROID_TYPE_DIFFERENTIAL : -1;
+    return findModelForDroid(s.droidModel, type < 0 ? 0 : (uint8_t)type, prefs.modelsDir);
+}
+
+// The colours of a droid's variant (a Sphero R2-Q5 on the R2 model), as the stage has them
+std::string variantColors(const DroidSetup& s, const std::string& urdf) {
+    if(!s.model.empty() || s.droidVariant.empty() || urdf.empty()) return "";
+    std::string v = s.droidVariant;
+    v.erase(std::remove(v.begin(), v.end(), ' '), v.end());
+    FILE* f = fopen((std::filesystem::path(urdf).parent_path() / ("colors-" + v + ".txt")).string().c_str(), "rb");
+    if(f == nullptr) return "";
+    std::string out; char buf[512]; size_t n;
+    while((n = fread(buf, 1, sizeof buf, f)) > 0) out.append(buf, n);
+    fclose(f);
+    return out;
+}
+
+bool loadModel(DroidView& v, const std::string& path, bool file, const DroidSetup& s, const AppPrefs& prefs) {
+    std::string err;
+    if(path.empty()) return false;
+    if(file) return v.loadFile(path, s.modelZUp, s.modelTurns, err);
+    return v.loadURDF(path, err, droidModelColors(path, prefs.modelsDir), variantColors(s, path));
+}
+
+// Draws a model into `dl`, framed like the stage frames it (by its height, or the length of a long, low droid),
+// standing in the lower part of the rectangle
+void drawModel(DroidView& v, ImDrawList* dl, ImVec2 min, ImVec2 size, float azimuth) {
+    DroidView::Camera cam;
+    cam.azimuth = azimuth;
+    const float refH = 0.45f, frame = v.isURDF() ? v.urdfFrameSize() : refH, k = frame > 0.05f ? refH / frame : 1.0f;
+    const float focal = size.y * 1.45f * k;
+    const ImVec2 c(min.x + size.x / 2, min.y + size.y * 0.58f);
+    DroidView::drawGroundDisc(dl, c, focal, cam, -0.126f / k, 0.19f, 0.07f, ui::alpha(IM_COL32(0, 0, 0, 255), 40));
+    if(v.isURDF()) v.drawURDF(dl, c, focal, cam, {}, -0.126f / k);
+    else v.draw(dl, c, focal, cam, DroidView::Pose());
+}
+
+// The tiles show still pictures: each model is drawn once into a draw list of its own and its triangles are kept,
+// so a frame only copies them (a few ten thousand triangles per droid would cost too much 60 times a second).
+struct Still { std::string key; std::vector<ImDrawVert> vtx; std::vector<ImDrawIdx> idx; };
+std::map<std::string, Still> sStills;   // by setup id
+
+const Still& stillFor(const DroidSetup& s, const LinkStatus& st, const AppPrefs& prefs, ImVec2 size) {
+    bool file;
+    std::string path = setupModel(s, st, prefs, file);
+    char k[64]; snprintf(k, sizeof k, "|%.0fx%.0f|%d|%d", size.x, size.y, s.modelZUp ? 1 : 0, s.modelTurns);
+    std::string key = path + "|" + s.droidVariant + k;
+    Still& still = sStills[s.id];
+    if(still.key == key) return still;
+    still = Still();
+    still.key = key;
+    DroidView v;
+    if(!loadModel(v, path, file, s, prefs)) return still;
+    ImDrawList tmp(ImGui::GetDrawListSharedData());
+    tmp._ResetForNewFrame();
+    tmp.PushTexture(ImGui::GetIO().Fonts->TexRef);
+    tmp.PushClipRectFullScreen();
+    drawModel(v, &tmp, ImVec2(0, 0), size, 40);
+    still.vtx.assign(tmp.VtxBuffer.Data, tmp.VtxBuffer.Data + tmp.VtxBuffer.Size);
+    still.idx.assign(tmp.IdxBuffer.Data, tmp.IdxBuffer.Data + tmp.IdxBuffer.Size);
+    return still;
+}
+
+void drawStill(ImDrawList* dl, const Still& still, ImVec2 at) {
+    if(still.idx.empty()) return;
+    const ImVec2 white = ImGui::GetDrawListSharedData()->TexUvWhitePixel;   // the atlas may have moved it
+    dl->PrimReserve((int)still.idx.size(), (int)still.vtx.size());
+    const ImDrawIdx base = (ImDrawIdx)dl->_VtxCurrentIdx;
+    for(size_t i = 0; i < still.vtx.size(); i++) {
+        ImDrawVert v = still.vtx[i];
+        v.pos.x += at.x; v.pos.y += at.y; v.uv = white;
+        dl->_VtxWritePtr[i] = v;
+    }
+    for(size_t i = 0; i < still.idx.size(); i++) dl->_IdxWritePtr[i] = base + still.idx[i];
+    dl->_VtxWritePtr += still.vtx.size();
+    dl->_IdxWritePtr += still.idx.size();
+    dl->_VtxCurrentIdx += (unsigned)still.vtx.size();
+}
+
+// The large view turns the model slowly, or by dragging
+struct LiveModel { std::string key; DroidView view; bool ok = false; float azimuth = 40; double dragUntil = 0; };
+LiveModel sLive;
+
+// A setup's link in a few words, and the colour of its dot
+std::string linkWords(const DroidSetup& s, const LinkStatus& st, const AppPrefs& prefs, ImU32& dot) {
+    dot = ui::FAINT;
+    if(s.id != prefs.current) return Setups::pluginMissing(s) ? "Plugin missing" : "Not loaded";
+    if(!prefs.connected) { dot = ui::WARN; return "Disconnected"; }
+    if(!st.error.empty()) { dot = ui::WARN; return "Error"; }
+    if(!st.ready) { dot = ui::LOW; return "Starting"; }
+    if(!st.paired) { dot = ui::LOW; return "Not paired"; }
+    if(st.link.valid && st.link.ageMS < 1000) {
+        dot = ui::OK;
+        return "Connected, " + std::to_string(st.link.packetsPerSecond) + "/s";
+    }
+    dot = ui::LOW;
+    return "Paired, no answer";
+}
+
+// The console under the droid list: the last messages of the link, with the time. Two lines show; it replaces the
+// status pill on this tab.
+struct LogLine { std::string time, text; bool error; };
+std::vector<LogLine> sLog;
+bool sConsoleShown = false;   // the console was drawn in the last frame (no status pill then)
+
+void logLine(const std::string& text, bool error) {
+    if(text.empty() || (!sLog.empty() && sLog.back().text == text)) return;
+    time_t t = time(nullptr);
+    char buf[16];
+    strftime(buf, sizeof buf, "%H:%M:%S", localtime(&t));
+    sLog.push_back({buf, text, error});
+    if(sLog.size() > 100) sLog.erase(sLog.begin());
+}
+
+// Called every frame the settings are open: notes what changed in the link's state
+void logLink(const LinkStatus& st, const AppPrefs& prefs) {
+    static std::string lastMessage, lastBusy, lastError, lastState;
+    auto bad = [](const std::string& m) { return m.find("not") != std::string::npos || m.find("fail") != std::string::npos ||
+                                                 m.find("reject") != std::string::npos || m.find("Could") != std::string::npos; };
+    if(st.message != lastMessage) { lastMessage = st.message; logLine(st.message, bad(st.message)); }
+    if(st.busy && st.busyText != lastBusy) { lastBusy = st.busyText; logLine(st.busyText, false); }
+    if(!st.busy) lastBusy.clear();
+    if(st.error != lastError) { lastError = st.error; logLine(st.error, true); }
+    const DroidSetup* cur = const_cast<AppPrefs&>(prefs).currentSetup();
+    std::string state = cur == nullptr ? "" : cur->name + ": " + (!prefs.connected ? "disconnected" : !st.error.empty() ? "link error" : !st.ready ? "connecting" :
+                        st.paired ? "paired with " + st.pairedName : "connected, not paired");
+    if(state != lastState) { lastState = state; logLine(state, false); }
+}
+
+// One rounded tile; true when pressed
+bool tileButton(const char* id, ImVec2 size, bool selected, bool inUse, ImVec2& min, float u) {
+    min = ImGui::GetCursorScreenPos();
+    bool pressed = ImGui::InvisibleButton(id, size);
+    ImDrawList* dl = ImGui::GetWindowDrawList();
+    const ImVec2 max(min.x + size.x, min.y + size.y);
+    ImU32 bg = ImGui::IsItemHovered() ? ui::mix(ui::WIN_RAISED, ui::WIN_HL, 0.08f) : ui::WIN_RAISED;
+    dl->AddRectFilled(min, max, bg, 8 * u);
+    if(selected) dl->AddRect(min, max, ui::WIN_HL, 8 * u, 0, 2.5f * u);
+    else if(inUse) dl->AddRect(min, max, ui::alpha(ui::WIN_HL, 110), 8 * u, 0, 1.5f * u);
+    else dl->AddRect(min, max, ui::WIN_CONTOUR, 8 * u, 0, 1 * u);
+    return pressed;
+}
+
+void textClipped(ImDrawList* dl, ImFont* font, float size, ImVec2 pos, float maxX, ImU32 col, const std::string& t) {
+    ImGui::PushFont(font, size);
+    ImGui::RenderTextEllipsis(dl, pos, ImVec2(maxX, pos.y + size * 1.3f), maxX, t.c_str(), nullptr, nullptr);
+    ImGui::PopFont();
+    (void)col;
+}
+
+void droidsList(Link& link, const LinkStatus& st, float u, AppPrefs& prefs) {
+    // the droid shown large: the one touched last, else the one in use, else the first. Touching a tile only shows
+    // it; Load switches to it (a large library of droids, not all of them around)
+    auto find = [&](const std::string& id) -> DroidSetup* { for(auto& x: prefs.setups) if(x.id == id) return &x; return nullptr; };
+    DroidSetup* sel = find(D.selectedId);
+    if(sel == nullptr) sel = find(prefs.current);
+    if(sel == nullptr && !prefs.setups.empty()) sel = &prefs.setups[0];
+    D.selectedId = sel != nullptr ? sel->id : "";
+
+    ImGuiStyle& style = ImGui::GetStyle();
+    ImFont* font = ImGui::GetFont();
+    const float fs = ImGui::GetFontSize();                 // 32 px at 1x: the window's text
+    const float gap = 8 * u;
+    const ImVec2 avail = ImGui::GetContentRegionAvail();
+    const float consoleLine = fs * 0.45f, consoleH = 2 * consoleLine * 1.3f + 8 * u;
+    const float panelH = avail.y - consoleH - gap;
+    const float big = std::min(panelH, (avail.x - 4 * gap - style.ScrollbarSize) / 2);
+    const float tile = (big - gap) / 2;
+    const float listW = 2 * tile + 2 * gap + style.ScrollbarSize;   // the scroll bar a gap away, as between the tiles
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + std::max(0.0f, (avail.x - listW - 2 * gap - big) / 2));
+
+    // left: the tiles, two side by side, and "+" at the end
+    ImGui::BeginChild("##tiles", ImVec2(listW, panelH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground);
+    const float nameSize = fs * 0.62f, lineSize = fs * 0.42f, textH = nameSize * 1.3f + 8 * u;
+    const ImVec2 pic(tile, tile - textH);
+    int n = 0;
+    for(auto& s: prefs.setups) {
+        if(n++ % 2) ImGui::SameLine(0, gap);
+        ImGui::PushID(s.id.c_str());
+        ImVec2 min;
+        const bool isCur = s.id == prefs.current;
+        if(tileButton("##tile", ImVec2(tile, tile), &s == sel, isCur, min, u)) D.selectedId = s.id;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->PushClipRect(min, ImVec2(min.x + tile, min.y + tile), true);
+        drawStill(dl, stillFor(s, st, prefs, pic), min);
+        // the name, and how the Deck reaches the droid, small (the droid in use has the frame; its link state is in the panel)
+        const float tx = min.x + 10 * u, ty = min.y + pic.y, right = min.x + tile - 10 * u;
+        const std::string badge = isCur ? std::string("In use") : Setups::transportBadge(s);   // the name comes first
+        ImGui::PushFont(font, lineSize);
+        const float bx = right - ImGui::CalcTextSize(badge.c_str()).x;
+        dl->AddText(ImVec2(bx, ty + (nameSize - lineSize) * 0.55f), Setups::pluginMissing(s) ? ui::WARN : isCur ? ui::WIN_HL : ui::WIN_DIM, badge.c_str());
+        ImGui::PopFont();
+        ImGui::PushStyleColor(ImGuiCol_Text, ui::WIN_FG);
+        textClipped(dl, font, nameSize, ImVec2(tx, ty), bx - 8 * u, ui::WIN_FG, s.name);
+        ImGui::PopStyleColor();
+        dl->PopClipRect();
+        ImGui::PopID();
+    }
+    {   // a new droid
+        if(n++ % 2) ImGui::SameLine(0, gap);
+        ImVec2 min = ImGui::GetCursorScreenPos();
+        bool pressed = ImGui::InvisibleButton("##new", ImVec2(tile, tile));
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImU32 col = ImGui::IsItemHovered() ? ui::WIN_HL : ui::WIN_DIM;
+        // dashed frame
+        const float r = 8 * u, w = 1.5f * u;
+        const ImVec2 max(min.x + tile, min.y + tile);
+        for(float x = min.x + r; x < max.x - r; x += 12 * u) {
+            dl->AddLine(ImVec2(x, min.y), ImVec2(std::min(x + 6 * u, max.x - r), min.y), col, w);
+            dl->AddLine(ImVec2(x, max.y), ImVec2(std::min(x + 6 * u, max.x - r), max.y), col, w);
+        }
+        for(float y = min.y + r; y < max.y - r; y += 12 * u) {
+            dl->AddLine(ImVec2(min.x, y), ImVec2(min.x, std::min(y + 6 * u, max.y - r)), col, w);
+            dl->AddLine(ImVec2(max.x, y), ImVec2(max.x, std::min(y + 6 * u, max.y - r)), col, w);
+        }
+        const ImVec2 c(min.x + tile / 2, min.y + tile * 0.42f);
+        dl->AddCircle(c, tile * 0.16f, col, 0, 2 * u);
+        dl->AddLine(ImVec2(c.x - tile * 0.08f, c.y), ImVec2(c.x + tile * 0.08f, c.y), col, 3 * u);
+        dl->AddLine(ImVec2(c.x, c.y - tile * 0.08f), ImVec2(c.x, c.y + tile * 0.08f), col, 3 * u);
+        ImGui::PushFont(font, nameSize);
+        ImVec2 ts = ImGui::CalcTextSize("New droid");
+        dl->AddText(ImVec2(c.x - ts.x / 2, min.y + tile * 0.66f), col, "New droid");
+        ImGui::PopFont();
+        if(pressed) D.step = NEW_TRANSPORT;
+    }
+    touchScroll();
+    ImGui::EndChild();
+
+    // right: the selected droid
+    ImGui::SameLine(0, 2 * gap);
+    ImGui::BeginChild("##selected", ImVec2(big, panelH), ImGuiChildFlags_None, ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoScrollbar);
+    {
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        const ImVec2 p0 = ImGui::GetCursorScreenPos();
+        dl->AddRectFilled(p0, ImVec2(p0.x + big, p0.y + panelH), ui::WIN_RAISED, 10 * u);
+        dl->AddRect(p0, ImVec2(p0.x + big, p0.y + panelH), ui::WIN_CONTOUR, 10 * u, 0, 1 * u);
+        if(sel == nullptr) {
+            ImGui::SetCursorPos(ImVec2(16 * u, 16 * u));
+            ImGui::TextColored(dimmed(), "No droid set up yet.");
+            ImGui::SetCursorPosX(16 * u);
+            ImGui::TextColored(dimmed(), "Add one with \"New droid\".");
+        } else {
+            // the model, live: turns slowly; drag to turn it yourself
+            // the model gets all the height the name, the facts and the buttons don't need (measured last frame)
+            static float textH = panelH * 0.5f;
+            const float stageH = std::max(panelH * 0.3f, panelH - textH);
+            bool file;
+            std::string path = setupModel(*sel, st, prefs, file);
+            std::string key = sel->id + "|" + path + "|" + sel->droidVariant;
+            if(sLive.key != key) { sLive.key = key; sLive.ok = loadModel(sLive.view, path, file, *sel, prefs); }
+            ImGui::SetCursorScreenPos(p0);
+            ImGui::InvisibleButton("##stage", ImVec2(big, stageH));
+            const double now = ImGui::GetTime();
+            if(ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left, 2)) {
+                sLive.azimuth -= ImGui::GetIO().MouseDelta.x * 0.4f;
+                sLive.dragUntil = now + 3;
+            } else if(now > sLive.dragUntil) sLive.azimuth += ImGui::GetIO().DeltaTime * 12;
+            dl->PushClipRect(p0, ImVec2(p0.x + big, p0.y + panelH), true);   // the whole panel: the shadow may reach under the name
+            if(sLive.ok) drawModel(sLive.view, dl, p0, ImVec2(big, stageH), sLive.azimuth);
+            else dl->AddText(ImVec2(p0.x + 16 * u, p0.y + 16 * u), ui::WIN_DIM, "No model");
+            dl->PopClipRect();
+
+            // name and facts
+            const bool isCur = sel->id == prefs.current;
+            const float pad = 14 * u;
+            ImGui::SetCursorPos(ImVec2(pad, stageH + 8 * u));
+            ImGui::PushFont(font, fs * 0.85f);
+            ImGui::TextUnformatted(sel->name.c_str());
+            ImGui::PopFont();
+            const std::string announced = isCur && st.paired ? st.pairedName : sel->droidName;
+            if(!announced.empty() && announced != sel->name) {   // "D-O (DODroid)": what the droid calls itself
+                ImGui::SameLine();
+                ImGui::PushFont(font, fs * 0.6f);
+                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + fs * 0.12f);
+                ImGui::TextColored(dimmed(), "(%s)", announced.c_str());
+                ImGui::PopFont();
+            }
+            ImU32 dot;
+            std::string words = linkWords(*sel, st, prefs, dot);
+            if(isCur && prefs.connected && !st.error.empty()) words += ": " + st.error;
+            std::string model = sel->model.empty() ? "Automatic" : isModelName(sel->model) ? sel->model : std::filesystem::path(sel->model).filename().string();
+            if(sel->model.empty() && !path.empty()) model += " (" + std::filesystem::path(path).parent_path().filename().string() + ")";
+            ImGui::PushFont(font, fs * 0.5f);
+            ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(style.ItemSpacing.x, 3 * u));
+            struct Row { const char* k; std::string v; };
+            Row rows[] = {
+                {"Link", words},
+                {"Radio", Setups::transportName(*sel) + (isCur && !st.transport.empty() ? ", " + st.transport : "")},
+                {"Model", model},
+            };
+            const float keyW = ImGui::CalcTextSize("Model").x + 24 * u;
+            for(auto& r: rows) {
+                ImGui::SetCursorPosX(pad);
+                ImGui::TextColored(dimmed(), "%s", r.k);
+                ImGui::SameLine(pad + keyW);
+                ImGui::PushTextWrapPos(big - pad);
+                ImGui::TextUnformatted(r.v.c_str());
+                ImGui::PopTextWrapPos();
+            }
+            ImGui::PopStyleVar();
+            ImGui::PopFont();
+
+            // Connect / Disconnect (the selection stays: reconnect when something went wrong), Settings..., Delete
+            const float bw = (big - 2 * pad - 2 * 6 * u) / 3, bh = ImGui::GetFrameHeight();
+            ImGui::SetCursorPos(ImVec2(pad, ImGui::GetCursorPosY() + 10 * u));
+            ImGui::PushFont(font, fs * 0.55f);
+            // the droid in use: Disconnect / Connect; another one: Load (switches to it and connects)
+            const bool accent = !isCur || !prefs.connected;
+            if(accent) {
+                ImGui::PushStyleColor(ImGuiCol_Button, ui::WIN_HL);
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ui::mix(ui::WIN_HL, IM_COL32(255, 255, 255, 255), 0.15f));
+                ImGui::PushStyleColor(ImGuiCol_Text, ui::light(ui::WIN_HL) ? IM_COL32(23, 25, 29, 255) : IM_COL32(255, 255, 255, 255));
+            }
+            bool load = false;
+            if(ImGui::Button(!isCur ? "Load" : prefs.connected ? "Disconnect" : "Connect", ImVec2(bw, bh))) {
+                if(!isCur) load = true;
+                else { prefs.connected = !prefs.connected; prefs.linkChanged = prefs.changed = true; }
+            }
+            if(accent) ImGui::PopStyleColor(3);
+            if(ImGui::IsItemHovered()) ImGui::SetTooltip("Disconnected, the Deck lets go of the radio (e.g. the USB port).");
+            ImGui::SameLine(0, 6 * u);
+            if(ImGui::Button("Settings...", ImVec2(bw, bh))) { D.selectedId = sel->id; D.step = SETUP_SETTINGS; }
+            ImGui::SameLine(0, 6 * u);
+            ImGui::PushStyleColor(ImGuiCol_Text, critical());
+            if(ImGui::Button("Delete", ImVec2(bw, bh))) { D.deleteId = sel->id; D.step = CONFIRM_DELETE; }
+            ImGui::PopStyleColor();
+            ImGui::PopFont();
+            textH = ImGui::GetItemRectMax().y - ImGui::GetWindowPos().y - stageH + pad;
+            if(load) { std::string id = sel->id; ImGui::EndChild(); useSetup(prefs, id); return; }
+        }
+    }
+    ImGui::EndChild();
+
+    // under both: the console (what the link did last)
+    {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + gap - style.ItemSpacing.y);
+        const ImVec2 c0 = ImGui::GetCursorScreenPos(), c1(c0.x + avail.x, c0.y + consoleH);
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        dl->AddRectFilled(c0, c1, ui::WIN_WELL, 6 * u);
+        ImGui::PushFont(font, consoleLine);
+        const size_t first = sLog.size() > 2 ? sLog.size() - 2 : 0;
+        for(size_t i = first; i < sLog.size(); i++) {
+            const float y = c0.y + 4 * u + (i - first) * consoleLine * 1.3f;
+            dl->AddText(ImVec2(c0.x + 10 * u, y), ui::WIN_DIM, sLog[i].time.c_str());
+            dl->AddText(ImVec2(c0.x + 10 * u + ImGui::CalcTextSize("00:00:00 ").x, y), sLog[i].error ? ui::WARN : ui::WIN_FG, sLog[i].text.c_str());
+        }
+        if(sLog.empty()) dl->AddText(ImVec2(c0.x + 10 * u, c0.y + 4 * u), ui::WIN_DIM, "Messages from the link show here.");
+        ImGui::PopFont();
+        ImGui::Dummy(ImVec2(avail.x, consoleH));
+        sConsoleShown = true;
+    }
+}
+
+// Settings... of one droid: how the Deck reaches it. Port, channel and pairing belong to the link, so they show for
+// the droid in use; another droid is loaded first.
+void setupSettings(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     DroidSetup* cur = prefs.currentSetup();
-    if(cur == nullptr) {
-        ImGui::TextColored(dimmed(), "No droid set up yet.");
-        if(ImGui::Button("New droid...")) D.step = NEW_TRANSPORT;
-        defaultPassword(link, prefs);
+    DroidSetup* sel = nullptr;
+    for(auto& x: prefs.setups) if(x.id == D.selectedId) sel = &x;
+    if(sel == nullptr) { D.step = LIST; return; }
+    ImGui::PushStyleColor(ImGuiCol_Text, highlight());
+    ImGui::Text("%s", sel->name.c_str());
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    ImGui::TextColored(dimmed(), "%s", Setups::transportName(*sel).c_str());
+    ImGui::SameLine();
+    if(ImGui::SmallButton("Rename...")) { D.renameId = sel->id; askName(DroidsUI::NAME_RENAME, sel->name); }
+    if(cur != sel) {
+        ImGui::TextColored(dimmed(), "Load this droid to change how the Deck reaches it, and its pairing.");
+        if(ImGui::Button("Load")) useSetup(prefs, sel->id);
+        ImGui::SameLine();
+        if(ImGui::Button("Back")) D.step = LIST;
         return;
     }
-    // the setup in use
-    ImGui::PushStyleColor(ImGuiCol_Text, highlight());
-    ImGui::Text("%s", cur->name.c_str());
-    ImGui::PopStyleColor();
-    if(Setups::transportName(*cur) != cur->name) { ImGui::SameLine(); ImGui::TextColored(dimmed(), "%s", Setups::transportName(*cur).c_str()); }
     linkStateLines(st);
     if(cur->transport == DroidSetup::SATELLITE) {
+        ImGui::SeparatorText("Satellite transceiver");
         // the port may come up under another name, the remote's channel may change: both apply with a reconnect
         if(portChoice(cur->satDevice, scale)) { Setups::save(prefs.setupsDir, *cur); useSetup(prefs, cur->id); }
         if(!cur->satRadio.empty() && channelInput(cur->satChannel)) { Setups::save(prefs.setupsDir, *cur); useSetup(prefs, cur->id); }
     }
     if(cur->transport == DroidSetup::PLUGIN) {
-        // a plugin transport's settings, as for a satellite: a change applies with a reconnect
         if(const plugins::Transport* t = plugins::findTransport(cur->plugin)) {
             pluginDefaults(*cur, *t);
             for(auto& f: t->t.fields)
                 if(pluginField(f, cur->pluginSettings[f.key], scale)) { Setups::save(prefs.setupsDir, *cur); useSetup(prefs, cur->id); }
         } else ImGui::TextColored(dimmed(), "Its pairing is kept until the plugin is back.");
     }
+    ImGui::SeparatorText("Radio channel");
     channelsButton(st, prefs);
+    ImGui::SeparatorText("Pairing");
     if(prefs.connected) {
         if(st.paired) {
             ImGui::AlignTextToFramePadding();
@@ -533,49 +911,12 @@ void droidsList(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) 
             ImGui::TextColored(dimmed(), "Not paired.");
             searchList(link, st, "Search for droids");
         }
-    }
-    if(ImGui::Button(prefs.connected ? "Disconnect" : "Connect")) { prefs.connected = !prefs.connected; prefs.linkChanged = prefs.changed = true; }
-    if(ImGui::IsItemHovered()) ImGui::SetTooltip("Disconnected, the Deck lets go of the radio (e.g. the USB port).");
-    ImGui::SameLine();
-    if(ImGui::Button("Rename...")) askName(DroidsUI::NAME_RENAME, cur->name);
-    ImGui::SameLine();
-    if(ImGui::Button("Copy...")) askName(DroidsUI::NAME_COPY, Setups::uniqueName(prefs.setups, cur->name));
-    if(ImGui::IsItemHovered()) ImGui::SetTooltip("A second setup for the same droid, e.g. with other mappings.\nThe copy is used from then on.");
-
-    // all setups: select one to use it
-    ImGui::SeparatorText("Droids");
-    if(ImGui::Button("New droid...")) D.step = NEW_TRANSPORT;
-    if(ImGui::BeginTable("setups", 3, ImGuiTableFlags_SizingStretchProp | ImGuiTableFlags_RowBg)) {
-        ImGui::TableSetupColumn("name", ImGuiTableColumnFlags_WidthStretch, 3);
-        ImGui::TableSetupColumn("transport", ImGuiTableColumnFlags_WidthStretch, 1.5f);
-        ImGui::TableSetupColumn("delete", ImGuiTableColumnFlags_WidthFixed);
-        for(auto& s: prefs.setups) {
-            ImGui::PushID(s.id.c_str());
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            bool isCur = s.id == prefs.current;
-            bool missing = Setups::pluginMissing(s);
-            if(isCur || missing) ImGui::PushStyleColor(ImGuiCol_Text, isCur ? highlight() : dimmed());
-            ImGui::AlignTextToFramePadding();
-            if(ImGui::Selectable(s.name.c_str(), isCur, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_AllowOverlap) && !isCur) {
-                std::string id = s.id;
-                ImGui::PopID();
-                ImGui::EndTable();
-                useSetup(prefs, id);
-                return;   // the list may not be touched any more this frame
-            }
-            if(isCur || missing) ImGui::PopStyleColor();
-            ImGui::TableNextColumn();
-            ImGui::AlignTextToFramePadding();
-            ImGui::TextColored(missing ? critical() : dimmed(), "%s", Setups::transportBadge(s).c_str());
-            ImGui::TableNextColumn();
-            if(ImGui::SmallButton("Delete")) { D.deleteId = s.id; D.step = CONFIRM_DELETE; }
-            ImGui::PopID();
-        }
-        ImGui::EndTable();
-    }
-    defaultPassword(link, prefs);
+    } else ImGui::TextColored(dimmed(), "Disconnected.");
+    ImGui::Spacing();
+    if(ImGui::Button("Back")) D.step = LIST;
 }
+
+Link* sLink = nullptr;   // for the password in the new-droid step (set by droidsTab)
 
 void newTransport(AppPrefs& prefs, float scale) {
     ImGui::Text("New droid: how does the Deck reach it?");
@@ -635,6 +976,7 @@ void newTransport(AppPrefs& prefs, float scale) {
         ImGui::PopID();
     }
     if(ImGui::Button("Cancel")) D.step = LIST;
+    defaultPassword(*sLink, prefs);
 }
 
 // A plugin transport's settings for a new droid, then search
@@ -751,6 +1093,7 @@ void defaultPassword(Link& link, AppPrefs& prefs) {
 }
 
 void droidsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
+    sLink = &link;
     // a draft only lives in the search and name steps
     if(prefs.drafting && D.step != NEW_SEARCH && D.step != NAME) dropDraft(prefs);
     // paired with a droid's own password: its setup keeps the key for pairing again
@@ -771,6 +1114,7 @@ void droidsTab(Link& link, const LinkStatus& st, float scale, AppPrefs& prefs) {
     case NEW_SEARCH: newSearch(link, st, prefs); break;
     case NAME: nameStep(prefs); break;
     case CONFIRM_DELETE: confirmDelete(prefs); break;
+    case SETUP_SETTINGS: setupSettings(link, st, scale, prefs); break;
     }
 }
 void mappingsTab(Link& link, const LinkStatus& st, const ControlInput& live, float scale, AppPrefs& prefs) {
@@ -1340,6 +1684,10 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
         S.seenPaired = st.pairedName;
     }
     if(st.droid->configVersion != S.seenVersion) { S.seenVersion = st.droid->configVersion; S.editValid = false; }
+    logLink(st, prefs);
+    const bool console = sConsoleShown;   // the Droids tab showed its console last frame: no status pill
+    sConsoleShown = false;
+    const bool pill = !console && (!st.message.empty() || st.busy);
 
     // Full screen (the drive screen's 1280 x 720 area, a small margin), text at 32 units of it: big enough for a
     // handheld's 7" screen and fingers. Padding, scroll bars, slider grabs and the close button grow with it.
@@ -1347,8 +1695,9 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
     ImGuiIO& io = ImGui::GetIO();
     const float u = 2 * scale;
     ImVec2 area(1280 * scale, 720 * scale), origin((io.DisplaySize.x - area.x) / 2, (io.DisplaySize.y - area.y) / 2);
-    ImGui::SetNextWindowPos(ImVec2(origin.x + 10 * scale, origin.y + 10 * scale), ImGuiCond_Always);
-    ImGui::SetNextWindowSize(ImVec2(area.x - 20 * scale, area.y - 20 * scale - (st.message.empty() && !st.busy ? 0 : 64 * scale)), ImGuiCond_Always);
+    // A full screen of tabs, no title bar: "Done" at the end of the tab row (or View/Back) goes back to driving
+    ImGui::SetNextWindowPos(origin, ImGuiCond_Always);
+    ImGui::SetNextWindowSize(ImVec2(area.x, area.y - (pill ? 64 * scale : 0)), ImGuiCond_Always);
     ImGui::PushFont(font, 16 * u);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(12 * u, 10 * u));
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8 * u, 6 * u));
@@ -1366,7 +1715,7 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
     const int styleVars = 13;
     scale = u;
     // The window itself doesn't scroll: the tab bar stays put and each tab scrolls in its own area under it
-    ImGui::Begin("Settings", open, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
+    ImGui::Begin("Settings", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoResize | ImGuiWindowFlags_NoMove |
                                    ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
     auto tab = [](const char* label, const char* id, auto&& body) {
         if(!ImGui::BeginTabItem(label, nullptr, tabFlags(id))) return;
@@ -1383,11 +1732,17 @@ void SettingsUI::draw(bool* open, Link& link, const LinkStatus& st, const Contro
         tab("Actions", "actions", [&] { actionsTab(link, st, scale, prefs); });
         tab("Telemetry", "telemetry", [&] { telemetryTab(link, st, scale, prefs); });
         tab("Display", "display", [&] { displayTab(st, prefs, scale); });
+        tab("Global", "global", [&] {   // for all droids
+            ImGui::SeparatorText("Gamepad");
+            driveInMenuToggle(prefs);
+            defaultPassword(link, prefs);
+        });
+        if(ImGui::TabItemButton("Done", ImGuiTabItemFlags_Trailing)) *open = false;
         ImGui::EndTabBar();
     }
     ImGui::End();
     // status line under the window
-    if(!st.message.empty() || st.busy) {
+    if(pill) {
         ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x / 2, origin.y + area.y - 6 * u), ImGuiCond_Always, ImVec2(0.5f, 1));
         ImGui::PushFont(font, 12 * u);
         ImGui::Begin("##settingsStatus", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoFocusOnAppearing);
