@@ -4,7 +4,7 @@ What is still open, and what was done for 1.0. The open tasks are written for wh
 Claude Code): each names the files to start from, what to do and how to verify it. Keep the existing code style.
 
 How the finished parts work is described in [Protocol.md](Protocol.md), [Safety.md](Safety.md) and
-[Security.md](Security.md). The task numbers (S1..S12, V1..V3, T1, E1, A1, R1..R3, P1, P2) are kept so that older
+[Security.md](Security.md). The task numbers (S1..S12, V1..V3, T1, E1, A1, R1..R3, P1, P2, X1, W1) are kept so that older
 commits and notes still make sense.
 
 Wire-format changes go into **one** format change per protocol version, so compatibility breaks once, not once
@@ -141,6 +141,44 @@ protocols register with at run time would let them keep it in their own code or 
 Verify: a host test registers a test protocol from outside [`src/`](../src/), stores and reloads it through
 `ProtocolFactory`, and checks that a build without that registration keeps the stored block untouched and lists
 it as unknown.
+
+### X1. Extended telemetry: standard channels and 32-bit values
+
+Other radios bring telemetry that the state packet has no room for: CRSF (P2) carries GPS, altitude, temperature
+and the like. Rather than cramming more into the state packet (59 free bits) or paging through it, these go into
+extended telemetry ([BBRTelemetry.h](../src/BBRTelemetry.h)), which is already a generic, named interface. What is
+missing is a fixed set of names, and values wider than 16 bits.
+
+- **Standard channel names.** A short list of group and channel names with a fixed unit, documented in
+  [Protocol.md](Protocol.md), for example group `gps` (`lat`, `lon` in deg, `alt` in m, `speed` in m/s, `heading`
+  in deg, `sats`, `fix`) and group `power` (`temp` in °C, `rotation` in Hz). A CRSF receiver protocol on the droid
+  fills them from the CRSF frames; the CRSF plugin on the transmitter side turns them back into CRSF frames. A
+  Monaco droid that has a GPS or a temperature sensor uses the same names, so Deck and the remotes can show them
+  without knowing the radio.
+- **Rotation in Hz**, the SI unit; displays convert to rpm. No rpm unit in `TelemetryUnit`.
+- **Resolution:** channels stay int16 fixed point (value = raw × scale, scale chosen per channel). 0.05 Hz steps
+  reach 1638 Hz (98,000 rpm), 0.1 m steps ±3.2 km, 0.01 °C steps ±327 °C. Only latitude and longitude need more.
+- **32-bit channels.** A 32-bit channel takes two consecutive slots in the stream frames (high half first), so the
+  frames stay as they are. `TelemInfoPacket` gets a `flags` byte after `streamIndex` (it fills 8 of the config
+  payload's 15 bytes), bit 0 = "32 bits, together with the next slot". Old droids answer with 0 there (the reply is
+  the zeroed request, filled in place), old configurators ignore it, so no protocol version change. The second
+  slot is also listed as a channel of its own (`lat.lo`): an old Deck shows two raw halves, a new one combines
+  them and hides it. Latitude and longitude at 1e-7 deg (CRSF's resolution) are about 1 cm.
+- [BBRTelemetry.h](../src/BBRTelemetry.h): a 32-bit `TelemetryChannel` (getter returns double or int32), encoding
+  into two slots; `RemoteTelemetryChannel` and the decoder in the configurator combine them.
+
+Verify: host test with a droid that publishes a 32-bit channel, read by a new configurator (one value, exact to
+1e-7 deg) and by one that ignores the flag (two 16-bit channels, nothing else shifted); an old droid's channel
+info has flags 0.
+
+### W1. Next wire-format change
+
+Collected here so that they go out together, with a protocol version bump and decoding by version:
+
+- Control packet: all 11 analog axes with 10 bits (today axes 0-4 have 10, 5-9 have 8, axis 10 has 5). Costs 15
+  of the 18 free bits; 3 stay free for flags.
+- State packet: wider battery fields. Current 8 bits instead of 6 (0.1 A, up to 25.5 A instead of 6.3 A),
+  voltage 10 bits instead of 8 (0.05 V from 0 V, up to 51 V, or 0.1 V up to 102 V). Takes 4 of the 59 free bits.
 
 ### Won't fix
 
