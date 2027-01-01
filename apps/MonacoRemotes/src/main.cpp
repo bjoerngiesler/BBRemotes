@@ -49,6 +49,8 @@ void setup() {
     Serial2.begin(921600, SERIAL_8N1, pins.P_D_DISPLAY_RX, pins.P_D_DISPLAY_TX);
   } else {
     pinMode(pins.P_D_RST_IOEXP, OUTPUT);
+    digitalWrite(pins.P_D_RST_IOEXP, LOW);    // reset pulse for the button expander (needs >= 1 us)
+    delay(1);
     digitalWrite(pins.P_D_RST_IOEXP, HIGH);
   }
 

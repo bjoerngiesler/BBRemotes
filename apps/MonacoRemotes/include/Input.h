@@ -169,6 +169,8 @@ protected:
 
 #if defined(ARDUINO_ARCH_ESP32)
   Adafruit_MCP23X17 mcp_; bool mcpOK_;
+  uint8_t mcpAddr_ = 0; unsigned long lastMcpCheckMS_ = 0;
+  bool setupMCPRegisters(bool logFound);   // sets every register the buttons depend on, reads them back
 #endif
 
   AxisID joyHAxis = AXIS_INVALID, joyVAxis = AXIS_INVALID;

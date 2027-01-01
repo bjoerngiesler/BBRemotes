@@ -147,13 +147,50 @@ bool Input::initMCP() {
     bb::printf("failed on 0x%x\n", addr);
     return false;
   }
-  
-  for (uint8_t i = 0; i < 8; i++) {
-    mcp_.pinMode(i, INPUT_PULLUP);
-  }
+  mcpAddr_ = addr;
+  if(!setupMCPRegisters(true)) return false;
 
   bb::printf("success at 0x%x\n", addr);
   mcpOK_ = true;
+  lastMcpCheckMS_ = millis();
+  return true;
+}
+
+// MCP23017 registers (IOCON.BANK = 0)
+static const uint8_t MCP_IODIRA = 0x00, MCP_IODIRB = 0x01, MCP_IPOLA = 0x02, MCP_IPOLB = 0x03, MCP_GPINTENA = 0x04,
+                     MCP_GPINTENB = 0x05, MCP_IOCON = 0x0A, MCP_GPPUA = 0x0C, MCP_GPPUB = 0x0D;
+static bool mcpWrite(uint8_t addr, uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(addr); Wire.write(reg); Wire.write(val);
+  return Wire.endTransmission() == 0;
+}
+static int mcpRead(uint8_t addr, uint8_t reg) {
+  Wire.beginTransmission(addr); Wire.write(reg);
+  if(Wire.endTransmission(false) != 0) return -1;
+  if(Wire.requestFrom(addr, (uint8_t)1) != 1) return -1;
+  return Wire.read();
+}
+
+// The library only checks that the chip answers. The expander keeps its registers over an ESP32 restart and only
+// resets at power-on (the left remote has no reset line); an unclean power-on can leave them in any state, and a set
+// IOCON.BANK bit moves every register, so the buttons would read as one fixed value. So: set everything explicitly.
+// 0x05 first: IOCON when BANK is 1 (clears it), GPINTENB when BANK is 0 (0 = no interrupts, harmless).
+bool Input::setupMCPRegisters(bool logFound) {
+  uint8_t a = mcpAddr_;
+  if(logFound) {
+    int iocon = mcpRead(a, MCP_IOCON), iodir = mcpRead(a, MCP_IODIRA), ipol = mcpRead(a, MCP_IPOLA), gppu = mcpRead(a, MCP_GPPUA);
+    bb::printf("found IOCON 0x%02x IODIRA 0x%02x IPOLA 0x%02x GPPUA 0x%02x... ", iocon, iodir, ipol, gppu);
+  }
+  bool ok = mcpWrite(a, 0x05, 0x00) && mcpWrite(a, MCP_IOCON, 0x00) &&
+            mcpWrite(a, MCP_IODIRA, 0xff) && mcpWrite(a, MCP_IODIRB, 0xff) &&       // all inputs
+            mcpWrite(a, MCP_IPOLA, 0x00) && mcpWrite(a, MCP_IPOLB, 0x00) &&         // not inverted
+            mcpWrite(a, MCP_GPINTENA, 0x00) && mcpWrite(a, MCP_GPINTENB, 0x00) &&
+            mcpWrite(a, MCP_GPPUA, 0xff) && mcpWrite(a, MCP_GPPUB, 0xff);           // pull-ups (buttons pull to GND)
+  if(!ok) { bb::printf("register write failed\n"); return false; }
+  int iocon = mcpRead(a, MCP_IOCON), iodir = mcpRead(a, MCP_IODIRA), ipol = mcpRead(a, MCP_IPOLA), gppu = mcpRead(a, MCP_GPPUA);
+  if(iocon != 0x00 || iodir != 0xff || ipol != 0x00 || gppu != 0xff) {
+    bb::printf("registers did not stick (IOCON 0x%02x IODIRA 0x%02x IPOLA 0x%02x GPPUA 0x%02x)\n", iocon, iodir, ipol, gppu);
+    return false;
+  }
   return true;
 }
 
@@ -401,6 +438,14 @@ void Input::update() {
   }
 
   #if defined(ARDUINO_ARCH_ESP32) // ESP reads buttons from the MCP expander. Non-ESP does it from the interrupt routine block above.
+  if(mcpOK_ && millis() - lastMcpCheckMS_ > 2000) {
+    // every 2 s: has the expander lost its settings (a dip in its supply)? Then set them again.
+    lastMcpCheckMS_ = millis();
+    if(mcpRead(mcpAddr_, MCP_IOCON) != 0x00 || mcpRead(mcpAddr_, MCP_GPPUA) != 0xff || mcpRead(mcpAddr_, MCP_IPOLA) != 0x00) {
+      bb::printf("Button expander lost its settings -- setting them again: ");
+      bb::printf(setupMCPRegisters(true) ? "OK\n" : "\n");
+    }
+  }
   if(mcpOK_) {
     uint16_t gpio = mcp_.readGPIOAB();   // all 16 pins in one I2C transaction (was one per button, ~1.4 ms)
     for(uint8_t i = 0; i < NUM_BUTTONS; i++) {
