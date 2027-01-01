@@ -50,6 +50,33 @@ monaco_tx$(EXE): $(BUILD)/examples/monaco_tx.o $(LIBOBJ)
 monaco_simbridge$(EXE): $(BUILD)/examples/monaco_simbridge.o $(LIBOBJ)
 	$(CXX) $^ $(LDFLAGS) -o $@
 
+# monaco_rx through MUDPProtocol's WiFiNINA path (MKR WiFi 1010, Nano 33 IoT), with the WiFiNINA stand-in in
+# ../../test/host/nina: the whole library once more, into build/nina, because the switch changes the class layout
+NINAFLAGS := -DBBR_UDP_WIFININA=1 -I../../test/host/nina
+NINAOBJ  := $(patsubst $(BUILD)/%,$(BUILD)/nina/%,$(LIBOBJ))
+$(BUILD)/nina/%.o: ../../%.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(NINAFLAGS) -c $< -o $@
+$(BUILD)/nina/%.o: ../../%.mm
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(NINAFLAGS) -fobjc-arc -c $< -o $@
+$(BUILD)/nina/examples/%.o: %.cpp
+	@mkdir -p $(dir $@)
+	$(CXX) $(CXXFLAGS) $(NINAFLAGS) -c $< -o $@
+monaco_rx_nina$(EXE): $(BUILD)/nina/examples/monaco_rx.o $(NINAOBJ)
+	$(CXX) $^ $(LDFLAGS) -o $@
+
+# The WiFiNINA receiver pairs with a normal transmitter, gets its control packets and sends telemetry back
+check-nina: export BBR_PASSWORD = check-password
+check-nina: export BBR_UDP_IF = 127.0.0.1
+check-nina: monaco_rx_nina$(EXE) monaco_tx$(EXE)
+	@rm -f monaco_rx_nina_NinaRx_udp_state.bin monaco_rx_NinaRx_udp_state.bin; ./monaco_rx_nina NinaRx 6 > $(BUILD)/rxn.log 2>&1 & rxpid=$$!; \
+	BBR_UDP_PORT=7742 BBR_TELEM=1 ./monaco_tx NinaRx 4 > $(BUILD)/txn.log 2>&1; tx=$$?; wait $$rxpid; rx=$$?; \
+	grep -hE "UDP: node|paired|RX from|telemetry|done" $(BUILD)/rxn.log $(BUILD)/txn.log; \
+	if [ $$tx -eq 0 ] && [ $$rx -eq 0 ] && grep -q "RX from" $(BUILD)/rxn.log; then echo "WiFiNINA check PASSED"; \
+	else echo "WiFiNINA check FAILED (tx $$tx, rx $$rx)"; exit 1; fi
+	@rm -f monaco_rx_nina_NinaRx_udp_state.bin monaco_rx_NinaRx_udp_state.bin
+
 # All nodes of the check share one password (pairing needs one; Transport.h reads BBR_PASSWORD)
 check: export BBR_PASSWORD = check-password
 check: export BBR_UDP_IF = 127.0.0.1   # loopback: independent of the machine's network (CI runners)
@@ -106,8 +133,8 @@ check: monaco_rx$(EXE) monaco_tx$(EXE)
 	@rm -f monaco_rx_AcRx_udp_state.bin
 
 clean:
-	rm -rf $(BUILD) $(TOOLS) $(addsuffix .exe,$(TOOLS))
+	rm -rf $(BUILD) $(TOOLS) $(addsuffix .exe,$(TOOLS)) monaco_rx_nina monaco_rx_nina.exe
 
 -include $(shell find $(BUILD) -name '*.d' 2>/dev/null)
 
-.PHONY: all check clean
+.PHONY: all check check-nina clean

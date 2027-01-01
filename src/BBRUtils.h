@@ -52,7 +52,7 @@ enum Unit {
 //! (10 bit) or -0.004 (8 bit) instead of 0, and a droid creeps. Axes with few bits (buttons, battery) have no centre.
 inline float rawToNormed(uint32_t raw, uint32_t maxval) {
     if(maxval >= 255 && raw == maxval/2) return 0.5f;
-    return float(double(raw)/double(maxval)); // double here because of potentially big numbers.
+    return float(raw) / float(maxval); // float: axes have at most 16 bits; no double arithmetic on boards without an FPU
 }
 
 //! normed goes from 0 to 1, and gets transformed into [0..360], [-180..180], [-1..1] depending on Unit value.
@@ -62,9 +62,9 @@ inline float normedToUnit(float normed, Unit unit) {
     case UNIT_DEGREES:
         return normed * 360.0f;
     case UNIT_DEGREES_CENTERED:
-        return (normed-0.5)*360.0f;
+        return (normed-0.5f)*360.0f;
     case UNIT_UNITY_CENTERED:
-        return (normed-0.5)*2.0f;
+        return (normed-0.5f)*2.0f;
     default:
         break;
     }
@@ -79,10 +79,10 @@ inline float unitToNormed(float val, Unit unit) {
         return val / 360.0f;
     case UNIT_DEGREES_CENTERED:
         val = constrain(val, -180.0f, 180.0f);
-        return (val / 360.0f) + 0.5;
+        return (val / 360.0f) + 0.5f;
     case UNIT_UNITY_CENTERED:
         val = constrain(val, -1.0f, 1.0f);
-        return (val / 2.0f) + 0.5;
+        return (val / 2.0f) + 0.5f;
     case UNIT_UNITY:
         return constrain(val, 0.0f, 1.0f);
         break;

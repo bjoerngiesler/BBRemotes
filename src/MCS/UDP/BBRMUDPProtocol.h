@@ -7,6 +7,10 @@
 #include "../BBRMProtocol.h"
 #include <deque>
 
+#if BBR_UDP_WIFININA
+class WiFiUDP;
+#endif
+
 namespace bb {
 namespace rmt {
 
@@ -21,6 +25,13 @@ namespace rmt {
  *
  * On the ESP32 the WiFi network connection must be up before init() (WiFi.begin() and wait for
  * WL_CONNECTED). On a PC, see host/ for building the library without Arduino.
+ *
+ * On boards with a NINA Wi-Fi module (MKR WiFi 1010, Nano 33 IoT; BBR_UDP_WIFININA) the network must be up as
+ * well: joined (WiFi.begin()) or an access point of its own (WiFi.beginAP()). The protocol then uses one socket
+ * of the module, bound to the group port and joined to the group, for everything: the node's address is its IP
+ * and the group port, and setLocalPort() and setInterface() have no effect. One socket because WiFiNINA keeps
+ * a 1500 byte receive buffer per socket, which counts on a 32 KB SAMD21. init() also switches the module's
+ * power saving off (WiFi.noLowPowerMode()), which would otherwise delay packets.
  */
 class MUDPProtocol: public MProtocol {
 public:
@@ -91,7 +102,14 @@ protected:
     void closeSockets();
     //! Reads one valid packet from either socket. Returns false if none is waiting.
     bool receiveOne(AddrAndPacket& ap);
+    //! Checks a datagram of n bytes from ip:port. Returns false if it is to be ignored (our own, another
+    //! simulated channel, wrong size or CRC); counts bad packets.
+    bool acceptDatagram(const uint8_t* buf, int n, uint32_t ipNetOrder, uint16_t port, AddrAndPacket& ap);
+#if BBR_UDP_WIFININA
+    WiFiUDP* udp_ = nullptr;
+#else
     bool receiveFrom(int sock, AddrAndPacket& ap);
+#endif
     bool sendTo(uint32_t ipNetOrder, uint16_t port, const MPacket& packet);
     //! Failed sends repeat with every packet: the first is explained in full, then one summary every
     //! SEND_ERROR_REPORT_MS while the same error goes on, and a note once sends have gone through for that long.

@@ -278,7 +278,7 @@ bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
     float emote;
 
     emote = computeMix(mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_EMOTE_0)));
-    if(emote > 0.5 && emote != lastEmote0_) {
+    if(emote > 0.5f && emote != lastEmote0_) {
         emoteBuf[0] = 0; 
         emoteBuf[1] = 0;
         protocol_->transmitCommand(CMD_ANIM, emoteBuf, 2);
@@ -286,7 +286,7 @@ bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
     lastEmote0_ = emote;
 
     emote = computeMix(mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_EMOTE_1)));
-    if(emote > 0.5 && emote != lastEmote1_) {
+    if(emote > 0.5f && emote != lastEmote1_) {
         emoteBuf[0] = 0; 
         emoteBuf[1] = 1;
         protocol_->transmitCommand(CMD_ANIM, emoteBuf, 2);
@@ -294,7 +294,7 @@ bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
     lastEmote1_ = emote;
 
     emote = computeMix(mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_EMOTE_2)));
-    if(emote > 0.5 && emote != lastEmote2_) {
+    if(emote > 0.5f && emote != lastEmote2_) {
         emoteBuf[0] = 0; 
         emoteBuf[1] = 2;
         protocol_->transmitCommand(CMD_ANIM, emoteBuf, 2);
@@ -302,7 +302,7 @@ bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
     lastEmote2_ = emote;
 
     emote = computeMix(mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_EMOTE_3)));
-    if(emote > 0.5 && emote != lastEmote3_) {
+    if(emote > 0.5f && emote != lastEmote3_) {
         emoteBuf[0] = 0; 
         emoteBuf[1] = 3;
         protocol_->transmitCommand(CMD_ANIM, emoteBuf, 2);
@@ -310,7 +310,7 @@ bool SpheroTransmitter::transmitR2(const MixManager& mgr) {
     lastEmote3_ = emote;
 
     emote = computeMix(mgr.mixForInput(protocol_->inputWithName(addr, INPUT_NAME_EMOTE_4)));
-    if(emote > 0.5 && emote != lastEmote4_) {
+    if(emote > 0.5f && emote != lastEmote4_) {
         emoteBuf[0] = 0; 
         emoteBuf[1] = 4;
         protocol_->transmitCommand(CMD_ANIM, emoteBuf, 2);

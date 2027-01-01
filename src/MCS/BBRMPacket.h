@@ -171,20 +171,20 @@ struct BBR_PACKED MControlPacket {
 
 		switch(unit) {
 		case UNIT_DEGREES:
-			value = constrain(value, 0, 360.0);
-			value = (value / 360.0) * multiplier;
+			value = constrain(value, 0, 360.0f);
+			value = (value / 360.0f) * multiplier;
 			break;
 		case UNIT_DEGREES_CENTERED:
-			value = constrain(value, -180.0, 180.0);
-			value = ((value + 180.0)/360.0) * multiplier;
+			value = constrain(value, -180.0f, 180.0f);
+			value = ((value + 180.0f)/360.0f) * multiplier;
 			break;
 		case UNIT_UNITY:
-			value = constrain(value, 0.0, 1.0);
+			value = constrain(value, 0.0f, 1.0f);
 			value *= multiplier;
 			break;
 		case UNIT_UNITY_CENTERED:
-			value = constrain(value, -1.0, 1.0);
-			value = ((value + 1.0)/2.0) * multiplier;
+			value = constrain(value, -1.0f, 1.0f);
+			value = ((value + 1.0f)/2.0f) * multiplier;
 			break;
 		case UNIT_RAW:
 		default:
@@ -256,15 +256,15 @@ struct BBR_PACKED MControlPacket {
 
 		switch(unit) {
 		case UNIT_DEGREES:
-			value = value * 360.0;
+			value = value * 360.0f;
 			break;
 		case UNIT_DEGREES_CENTERED:
-			value = (value * 360.0) - 180.0;
+			value = (value * 360.0f) - 180.0f;
 			break;
 		case UNIT_UNITY:
 			break;
 		case UNIT_UNITY_CENTERED:
-			value = (value * 2.0) - 1.0;
+			value = (value * 2.0f) - 1.0f;
 			break;
 		case UNIT_RAW:
 		default:

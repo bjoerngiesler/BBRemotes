@@ -147,11 +147,15 @@ void MProtocol::describe(ProtocolDescription& desc) {
 
 
 Transmitter* MProtocol::createTransmitter(uint8_t transmitterType) {
+#if BBR_HAS_TRANSMITTER
     if(transmitter_ == nullptr) {
         transmitter_ = new MTransmitter(this);
     }
 	transmitter_->setPrimary(primary_);
     return transmitter_;
+#else
+    return nullptr; // receiver-only build (BBRConfig.h)
+#endif
 }
 
 Receiver* MProtocol::createReceiver() {
@@ -1166,9 +1170,9 @@ bool MProtocol::incomingStatePacket(const NodeAddr& addr, MPacket::PacketSource 
 	telem.imuRoll = signedAngle(s.roll);
 	telem.imuHeading = float(s.heading)*360.0f/1024.0f;
 
-	telem.batteryCurrent = float(s.battCurrent)*0.1;
+	telem.batteryCurrent = float(s.battCurrent)*0.1f;
 	// 0 on the wire: no voltage measured (it would be 3.0 V; nothing runs on that)
-	telem.batteryVoltage = s.battVoltage == 0 ? 0 : 3+float(s.battVoltage)*0.1;
+	telem.batteryVoltage = s.battVoltage == 0 ? 0 : 3+float(s.battVoltage)*0.1f;
 
 	telemetryReceived(addr, seqnum, telem);
 
@@ -1617,8 +1621,7 @@ static long clampRound(float v, long lo, long hi) {
 // Degrees (any value) to 10 bit, 360/1024 deg per step.
 static uint16_t encodeAngle10(float deg) {
 	if(isnan(deg) || isinf(deg)) return 0;
-	float a = fmodf(deg, 360.0f);
-	if(a < 0) a += 360.0f;                              // [0, 360)
+	float a = deg - 360.0f * floorf(deg / 360.0f);     // [0, 360); not fmodf(), newlib's goes through double
 	return uint16_t(lroundf(a * 1024.0f / 360.0f)) & 0x3ff; // 360 deg rounds to 1024, which is 0 deg
 }
 

@@ -94,7 +94,7 @@ float Transmitter::axisValue(AxisID axis, Unit unit) {
         return (normed * 360.0f)-180.0f;
         break;
     case UNIT_UNITY_CENTERED:
-        return (normed-0.5)*2.0f;
+        return (normed-0.5f)*2.0f;
         break;
     case UNIT_UNITY:
         return normed;

@@ -55,7 +55,7 @@ bool DroidDepotTransmitter::transmit() {
     uint8_t mot2DirByte = (dome > 0 ? 0x80 : 0x00) | 2;   // reversed: positive (stick right) turns the dome right (tested on the Deck)
     uint8_t mot0PowerByte = fabs(mot0)*255;
     uint8_t mot1PowerByte = fabs(mot1)*255;
-    uint8_t mot2PowerByte = fabs(dome) > 0.1 ? DOME_POWER : 0x0;   // the dome motor only on or off
+    uint8_t mot2PowerByte = fabs(dome) > 0.1f ? DOME_POWER : 0x0;   // the dome motor only on or off
     //bb::rmt::printf("mot0: %f mot1: %f dome: %f 0x%x 0x%x\n", mot0, mot1, dome, mot2DirByte, mot2PowerByte);
 
     uint8_t motCmd[] = {0x29, 0x42, 0x05, 0x46, mot0DirByte, mot0PowerByte, 0x01, 0x2C, 0x00, 0x00,
@@ -68,13 +68,13 @@ bool DroidDepotTransmitter::transmit() {
     for(int i=0; i<3; i++) protocol_->transmitCommand(motCmd + 10*i, 10);
 
     for(uint8_t i=0; i<3; i++) {
-        if(soundPressed_[i] == false && inputVals_[DroidDepotProtocol::INPUT_SOUND1+i] > 0.5) {
+        if(soundPressed_[i] == false && inputVals_[DroidDepotProtocol::INPUT_SOUND1+i] > 0.5f) {
             bb::rmt::printf("Playing sound %d\n", i);
             soundPressed_[i] = true;
             uint8_t sndCmd[] = {0x27, 0x42, 0x0F, 0x44, 0x44, 0x00, 0x1F, 0x00, 0x27, 0x42, 0x0F, 0x44, 0x44, 0x00, 0x18, i};
             protocol_->transmitCommand(sndCmd, 8);       // two commands, one write each (see above)
             protocol_->transmitCommand(sndCmd + 8, 8);
-        } else if(inputVals_[DroidDepotProtocol::INPUT_SOUND1+i] <= 0.5) soundPressed_[i] = false; // released
+        } else if(inputVals_[DroidDepotProtocol::INPUT_SOUND1+i] <= 0.5f) soundPressed_[i] = false; // released
     }
 
     return true;

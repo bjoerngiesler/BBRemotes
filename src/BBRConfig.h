@@ -64,13 +64,35 @@
 #endif
 
 //! UDP transport (Monaco over UDP/IP). Uses BSD sockets: lwIP on the ESP32 (needs a WiFi network
-//! connection), the operating system on a PC (host builds, see host/).
+//! connection), the operating system on a PC (host builds, see host/). On boards with a u-blox NINA Wi-Fi module
+//! (MKR WiFi 1010, Nano 33 IoT) it goes through Arduino's WiFiNINA library instead (BBR_UDP_WIFININA), if that
+//! is installed: in the Arduino IDE, include <WiFiNINA.h> in the sketch as well, so the IDE finds the library.
+#if !defined(BBR_UDP_WIFININA)
+#  if defined(ARDUINO_SAMD_MKRWIFI1010) || defined(ARDUINO_SAMD_NANO_33_IOT)
+#    define BBR_UDP_WIFININA 1
+#  else
+#    define BBR_UDP_WIFININA 0
+#  endif
+#endif
 #if !defined(BBR_HAS_UDP)
 #  if defined(ESP32) || defined(BBR_HOST)
 #    define BBR_HAS_UDP 1
+#  elif BBR_UDP_WIFININA && defined(__has_include)
+#    if __has_include(<WiFiNINA.h>)
+#      define BBR_HAS_UDP 1
+#    else
+#      define BBR_HAS_UDP 0
+#    endif
 #  else
 #    define BBR_HAS_UDP 0
 #  endif
+#endif
+
+//! Transmitter side of the Monaco protocols (MProtocol::createTransmitter()). A droid that only receives can build
+//! with -DBBR_HAS_TRANSMITTER=0: createTransmitter() then returns nullptr, and the transmitter code (about 3 KB on
+//! a SAMD21) isn't linked.
+#if !defined(BBR_HAS_TRANSMITTER)
+#  define BBR_HAS_TRANSMITTER 1
 #endif
 
 // ---------------------------------------------------------------------------

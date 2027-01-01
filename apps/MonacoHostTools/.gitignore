@@ -1,5 +1,6 @@
 build/
 monaco_rx
+monaco_rx_nina
 monaco_tx
 monaco_simbridge
 *_state.bin

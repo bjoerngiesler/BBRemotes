@@ -35,8 +35,23 @@ inline const char* sendErrorHint(int code) {
     return nullptr;
 }
 }
+#elif BBR_UDP_WIFININA
+// NINA Wi-Fi module (MKR WiFi 1010, Nano 33 IoT): its own lwIP behind WiFiNINA's API, no sockets here
+#include <WiFiNINA.h>
+#include <WiFiUdp.h>
+namespace udpnet {
+static const int NINA_NOT_SENT = -3;
+inline const char* sendErrorHint(int code) {
+    if(code == NINA_NOT_SENT)
+        return "the Wi-Fi module didn't send the packet: Wi-Fi is down, or the destination is not in this network";
+    return nullptr;
+}
+}
 #else
 #include <HostNet.h>
+#endif
+#if !BBR_UDP_WIFININA
+namespace udpnet { using hostnet::sendErrorHint; }
 #endif
 
 using namespace bb;
@@ -51,12 +66,52 @@ static NodeAddr toNodeAddr(uint32_t ipNetOrder, uint16_t port) {
     return a;
 }
 
-uint32_t MUDPProtocol::inet_addr_(const char* ip) {
-    return inet_addr(ip);
+static std::string ipString(uint32_t ipNetOrder) {
+    const uint8_t* b = (const uint8_t*)&ipNetOrder;
+    char s[16];
+    snprintf(s, sizeof(s), "%u.%u.%u.%u", b[0], b[1], b[2], b[3]);
+    return s;
 }
 
+static std::string ipString(uint32_t ipNetOrder, uint16_t port) {
+    char p[8];
+    snprintf(p, sizeof(p), ":%u", (unsigned int)port);
+    return ipString(ipNetOrder) + p;
+}
+
+// Dotted quad to network byte order; 0 if it isn't one. Not inet_addr(): WiFiNINA boards have none.
+uint32_t MUDPProtocol::inet_addr_(const char* ip) {
+    // By hand: sscanf() would add several KB of flash on a SAMD21.
+    uint8_t b[4];
+    if(ip == nullptr) return 0;
+    for(int i=0; i<4; i++) {
+        unsigned int v = 0, digits = 0;
+        while(*ip >= '0' && *ip <= '9' && digits < 3) v = v*10 + (unsigned int)(*ip++ - '0'), digits++;
+        if(digits == 0 || v > 255 || *ip != (i < 3 ? '.' : '\0')) return 0;
+        if(i < 3) ip++;
+        b[i] = (uint8_t)v;
+    }
+    uint32_t r;
+    memcpy(&r, b, 4);
+    return r;
+}
+
+#if BBR_UDP_WIFININA
+static IPAddress toIPAddress(uint32_t ipNetOrder) {
+    const uint8_t* b = (const uint8_t*)&ipNetOrder;
+    return IPAddress(b[0], b[1], b[2], b[3]);
+}
+
+static uint32_t fromIPAddress(const IPAddress& ip) {
+    uint8_t b[4] = {ip[0], ip[1], ip[2], ip[3]};
+    uint32_t r;
+    memcpy(&r, b, 4);
+    return r;
+}
+#endif
+
 MUDPProtocol::MUDPProtocol() {
-    groupIP_ = inet_addr(DEFAULT_GROUP);
+    groupIP_ = inet_addr_(DEFAULT_GROUP);
 }
 
 MUDPProtocol::~MUDPProtocol() {
@@ -64,14 +119,22 @@ MUDPProtocol::~MUDPProtocol() {
 }
 
 void MUDPProtocol::setMulticastGroup(const char* group, uint16_t groupPort) {
-    groupIP_ = inet_addr(group);
+    groupIP_ = inet_addr_(group);
     groupPort_ = groupPort;
 }
 
 void MUDPProtocol::closeSockets() {
+#if BBR_UDP_WIFININA
+    if(udp_ != nullptr) {
+        udp_->stop();   // also frees WiFiNINA's receive buffer
+        delete udp_;
+        udp_ = nullptr;
+    }
+#else
     hostnet::close(unicastSock_);
     hostnet::close(groupSock_);
     unicastSock_ = groupSock_ = -1;
+#endif
     initialized_ = false;
     resetSendErrors();
 }
@@ -91,6 +154,32 @@ bool MUDPProtocol::init(const std::string& nodeName) {
         return false;
     }
 
+#if BBR_UDP_WIFININA
+    uint8_t status = WiFi.status();
+    if(status != WL_CONNECTED && status != WL_AP_LISTENING && status != WL_AP_CONNECTED) {
+        bb::rmt::printf("UDP: Wi-Fi is not up (status %u). Join a network (WiFi.begin()) or open an access point "
+                        "(WiFi.beginAP()) before init(), e.g. in the network setup callback.\n", (unsigned int)status);
+        return false;
+    }
+    WiFi.noLowPowerMode(); // power saving holds packets back for up to a beacon interval
+    localIP_ = fromIPAddress(WiFi.localIP());
+    udp_ = new WiFiUDP;
+    // One socket for everything (see the header): bound to the group port, member of the group.
+    if(udp_->beginMulticast(toIPAddress(groupIP_), groupPort_) == 0) {
+        bb::rmt::printf("UDP: no free socket on the Wi-Fi module\n");
+        closeSockets();
+        return false;
+    }
+    if(localPortSetting_ != DEFAULT_LOCAL_PORT || interfaceSetting_ != 0)
+        bb::rmt::printf("UDP: local port and interface settings don't apply on this board: one socket at the group port\n");
+    localAddr_ = toNodeAddr(localIP_, groupPort_);
+    seqnum_ = 0;
+    initialized_ = true;
+    bb::rmt::printf("UDP: node \"%s\" at %s (%s), group %s\n", nodeName.c_str(), localAddr_.toString().c_str(),
+                    status == WL_CONNECTED ? "joined network" : "own access point",
+                    ipString(groupIP_, groupPort_).c_str());
+    return true;
+#else
     // Find the IP of the interface that multicast goes out on: "connect" a scratch socket to the group
     // (sends nothing) and read back the local address. Falls back to loopback if there is no route.
     localIP_ = htonl(INADDR_LOOPBACK);
@@ -185,9 +274,44 @@ bool MUDPProtocol::init(const std::string& nodeName) {
     initialized_ = true;
     bb::rmt::printf("UDP: node \"%s\" at %s%s, group %s:%u\n", nodeName.c_str(), localAddr_.toString().c_str(),
                     loopbackOnly ? " (no network route, loopback only)" : "",
-                    inet_ntoa(*(in_addr*)&groupIP_), (unsigned int)groupPort_);
+                    ipString(groupIP_).c_str(), (unsigned int)groupPort_);
+    return true;
+#endif // BBR_UDP_WIFININA
+}
+
+bool MUDPProtocol::acceptDatagram(const uint8_t* buf, int n, uint32_t ipNetOrder, uint16_t port, AddrAndPacket& ap) {
+    size_t expected = sizeof(MPacket) + (simChannels_ > 0 ? 1 : 0);
+    if(simChannels_ > 0 && n == (int)expected && buf[sizeof(MPacket)] != simChannel_) return false; // another channel
+
+    // Our own multicast packets come back through the loop -- ignore them.
+    bool loopback = ((const uint8_t*)&ipNetOrder)[0] == 127;
+    if(port == localAddr_.port() && (ipNetOrder == localIP_ || loopback)) return false;
+
+    MPacket packet;
+    memcpy(&packet, buf, sizeof(packet));
+    if(n != (int)expected || packet.calculateCRC() != packet.crc) {
+        badPackets_++;
+        return false;
+    }
+    ap.addr = toNodeAddr(ipNetOrder, port);
+    ap.packet = packet;
     return true;
 }
+
+#if BBR_UDP_WIFININA
+bool MUDPProtocol::receiveOne(AddrAndPacket& ap) {
+    if(!initialized_) return false;
+    while(true) {
+        int n = udp_->parsePacket(); // also drops what is left of the previous datagram
+        if(n <= 0) return false;
+        uint32_t ip = fromIPAddress(udp_->remoteIP());
+        uint16_t port = udp_->remotePort();
+        uint8_t buf[sizeof(MPacket) + 1] = {};
+        udp_->read(buf, sizeof(buf));
+        if(acceptDatagram(buf, n, ip, port, ap)) return true;
+    }
+}
+#else
 
 bool MUDPProtocol::receiveFrom(int sock, AddrAndPacket& ap) {
     while(true) {
@@ -199,23 +323,7 @@ bool MUDPProtocol::receiveFrom(int sock, AddrAndPacket& ap) {
             if(hostnet::transientReceiveError()) continue;
             return false; // EWOULDBLOCK: nothing waiting
         }
-        MPacket packet;
-        memcpy(&packet, buf, sizeof(packet));
-        size_t expected = sizeof(MPacket) + (simChannels_ > 0 ? 1 : 0);
-        if(simChannels_ > 0 && n == (int)expected && buf[sizeof(MPacket)] != simChannel_) continue; // another channel
-
-        uint16_t srcPort = ntohs(src.sin_port);
-        // Our own multicast packets come back through the loop -- ignore them.
-        if(srcPort == localAddr_.port() &&
-           (src.sin_addr.s_addr == localIP_ || src.sin_addr.s_addr == htonl(INADDR_LOOPBACK))) continue;
-
-        if(n != (int)expected || packet.calculateCRC() != packet.crc) {
-            badPackets_++;
-            continue;
-        }
-        ap.addr = toNodeAddr(src.sin_addr.s_addr, srcPort);
-        ap.packet = packet;
-        return true;
+        if(acceptDatagram(buf, n, src.sin_addr.s_addr, ntohs(src.sin_port), ap)) return true;
     }
 }
 
@@ -224,6 +332,7 @@ bool MUDPProtocol::receiveOne(AddrAndPacket& ap) {
     if(receiveFrom(unicastSock_, ap)) return true;
     return receiveFrom(groupSock_, ap);
 }
+#endif // BBR_UDP_WIFININA
 
 bool MUDPProtocol::step() {
     if(failsafeMissing()) return false;
@@ -248,14 +357,21 @@ bool MUDPProtocol::step() {
 bool MUDPProtocol::sendTo(uint32_t ipNetOrder, uint16_t port, const MPacket& packet) {
     if(!initialized_) return false;
 
-    sockaddr_in dst = {};
-    dst.sin_family = AF_INET;
-    dst.sin_addr.s_addr = ipNetOrder;
-    dst.sin_port = htons(port);
     uint8_t buf[sizeof(MPacket) + 1];
     memcpy(buf, &packet, sizeof(packet));
     buf[sizeof(MPacket)] = simChannel_;
     size_t size = sizeof(MPacket) + (simChannels_ > 0 ? 1 : 0);
+#if BBR_UDP_WIFININA
+    // endPacket() is 0 if the module refused it; a packet lost on the way is not reported, as with sockets
+    if(udp_->beginPacket(toIPAddress(ipNetOrder), port) == 0 || udp_->write(buf, size) != size || udp_->endPacket() == 0) {
+        reportSendFailure(ipNetOrder, port, udpnet::NINA_NOT_SENT, "refused by the Wi-Fi module");
+        return false;
+    }
+#else
+    sockaddr_in dst = {};
+    dst.sin_family = AF_INET;
+    dst.sin_addr.s_addr = ipNetOrder;
+    dst.sin_port = htons(port);
     int n = (int)::sendto(unicastSock_, (const char*)buf, size, 0, (sockaddr*)&dst, sizeof(dst));
     if(n != (int)size) {
         int code = (n < 0) ? hostnet::lastErrorCode() : -1; // -1: sent only part of it
@@ -263,15 +379,9 @@ bool MUDPProtocol::sendTo(uint32_t ipNetOrder, uint16_t port, const MPacket& pac
         reportSendFailure(ipNetOrder, port, code, n < 0 ? hostnet::lastError() : "datagram truncated");
         return false;
     }
+#endif
     reportSendSuccess();
     return true;
-}
-
-static std::string ipString(uint32_t ipNetOrder, uint16_t port) {
-    const uint8_t* b = (const uint8_t*)&ipNetOrder;
-    char s[24];
-    snprintf(s, sizeof(s), "%u.%u.%u.%u:%u", b[0], b[1], b[2], b[3], (unsigned int)port);
-    return s;
 }
 
 void MUDPProtocol::reportSendFailure(uint32_t ipNetOrder, uint16_t port, int code, const char* text) {
@@ -285,7 +395,7 @@ void MUDPProtocol::reportSendFailure(uint32_t ipNetOrder, uint16_t port, int cod
                         (now - sendErrorReportMs_ + 500) / 1000, ipString(ipNetOrder, port).c_str());
     } else {
         bb::rmt::printf("UDP: sending to %s failed (%s)\n", ipString(ipNetOrder, port).c_str(), text);
-        const char* hint = hostnet::sendErrorHint(code);
+        const char* hint = udpnet::sendErrorHint(code);
         if(hint != nullptr) bb::rmt::printf("UDP:   That means %s. This node is at %s.\n", hint, localAddr_.toString().c_str());
         bb::rmt::printf("UDP:   Further failures like this are summed up every %lus.\n", SEND_ERROR_REPORT_MS / 1000);
         sendErrorCode_ = code;
@@ -363,11 +473,9 @@ bool MUDPProtocol::waitForPacket(std::function<bool(const MPacket&, const NodeAd
 
 void MUDPProtocol::describe(ProtocolDescription& desc) {
     MProtocol::describe(desc);
-    char group[32];
-    snprintf(group, sizeof(group), "%s:%u", inet_ntoa(*(in_addr*)&groupIP_), (unsigned int)groupPort_);
     desc.details.push_back({"UDP", initialized_ ? "initialized" : "not initialized"});
     desc.details.push_back({"Local address", localAddr_.toString()});
-    desc.details.push_back({"Multicast group", group});
+    desc.details.push_back({"Multicast group", ipString(groupIP_, groupPort_)});
 }
 
 #endif // BBR_HAS_UDP

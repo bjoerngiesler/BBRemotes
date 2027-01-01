@@ -32,6 +32,14 @@
       "platforms": [
         "espressif32"
       ]
+    },
+    {
+      "owner": "arduino-libraries",
+      "name": "WiFiNINA",
+      "version": "^1.8.14",
+      "platforms": [
+        "atmelsam"
+      ]
     }
   ],
   "build": {

@@ -1517,6 +1517,32 @@ static void testParameterStorage() {
     CHECK_NEAR(speed5, 0.7f);
 }
 
+// Parameter values from text (console, configurators) and bounds, per type
+static void testParameterStrings() {
+    static float f = 1.0f;
+    static int i = 3;
+    static bool b = false;
+    f = 1.0f; i = 3; b = false;
+    ParameterRegistry reg;
+    ParameterGroup& g = reg.group("G");
+    Parameter& pf = g.add("f", f).range(-1, 2);
+    Parameter& pi = g.add("i", i).range(-5, 100000);
+    Parameter& pb = g.add("b", b);
+    CHECK(pf.setFromString("1.25") && f == 1.25f);
+    CHECK(pf.setFromString("-0.5") && f == -0.5f);
+    CHECK(!pf.setFromString("2.5") && f == -0.5f);    // above max
+    CHECK(!pf.setFromString("1.0x") && !pf.setFromString("") && !pf.setFromString("nan"));
+    CHECK(pi.setFromString("42") && i == 42);
+    CHECK(pi.setFromString("-5") && i == -5);
+    CHECK(pi.setFromString("7.0") && i == 7);          // whole number with a decimal point
+    CHECK(pi.setFromString("1e3") && i == 1000);
+    CHECK(!pi.setFromString("7.5") && i == 1000);      // not whole
+    CHECK(!pi.setFromString("-6") && !pi.setFromString("100001") && i == 1000); // bounds
+    CHECK(!pi.setFromString("99999999999") && !pi.setFromString("12abc"));
+    CHECK(pb.setFromString("on") && b == true && pb.asBool());
+    CHECK(pf.asFloat() == -0.5f && pi.asFloat() == 1000.0f && pi.asInt() == 1000);
+}
+
 static void testParameters() {
     RemoteAndDroid t;
     static float maxSpeed = 1.0f;
@@ -2023,6 +2049,7 @@ int main(int argc, char** argv) {
     testXBeeAbsentDroid();
     testESPSendQueue();
     testParameters();
+    testParameterStrings();
     testParameterStorage();
     std::string dir = argv[0];
     dir = dir.find_last_of("/\\") == std::string::npos ? "." : dir.substr(0, dir.find_last_of("/\\"));   // Windows: either

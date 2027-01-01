@@ -339,43 +339,43 @@ float AxisMix::compute(float a1, float min1, float max1, float a2, float min2, f
 
     frac = (a1-min1)/(max1-min1);
     frac = clampFrac(frac);
-    if(frac >= 0 && frac <= 0.25) {
+    if(frac >= 0 && frac <= 0.25f) {
         i0 = float(interp1.i0)/100.0f;
         i1 = float(interp1.i25)/100.0f;
         frac = frac * 4;
-    } else if(frac > 0.25 && frac <= 0.5) {
+    } else if(frac > 0.25f && frac <= 0.5f) {
         i0 = float(interp1.i25)/100.0f;
         i1 = float(interp1.i50)/100.0f;
-        frac = (frac-0.25)*4;
-    } else if(frac > 0.5 && frac <= 0.75) {
+        frac = (frac-0.25f)*4;
+    } else if(frac > 0.5f && frac <= 0.75f) {
         i0 = float(interp1.i50)/100.0f;
         i1 = float(interp1.i75)/100.0f;
-        frac = (frac-0.5)*4;
-    } else if(frac > 0.75 && frac <= 1) {
+        frac = (frac-0.5f)*4;
+    } else if(frac > 0.75f && frac <= 1) {
         i0 = float(interp1.i75)/100.0f;
         i1 = float(interp1.i100)/100.0f;
-        frac = (frac-0.75)*4;
+        frac = (frac-0.75f)*4;
     }
     b1 = i0 + (i1-i0)*frac;
 
     frac = (a2-min2)/(max2-min2);
     frac = clampFrac(frac);
-    if(frac >= 0 && frac <= 0.25) {
+    if(frac >= 0 && frac <= 0.25f) {
         i0 = float(interp2.i0)/100.0f;
         i1 = float(interp2.i25)/100.0f;
         frac = frac * 4;
-    } else if(frac > 0.25 && frac <= 0.5) {
+    } else if(frac > 0.25f && frac <= 0.5f) {
         i0 = float(interp2.i25)/100.0f;
         i1 = float(interp2.i50)/100.0f;
-        frac = (frac-0.25)*4;
-    } else if(frac > 0.5 && frac <= 0.75) {
+        frac = (frac-0.25f)*4;
+    } else if(frac > 0.5f && frac <= 0.75f) {
         i0 = float(interp2.i50)/100.0f;
         i1 = float(interp2.i75)/100.0f;
-        frac = (frac-0.5)*4;
-    } else if(frac > 0.75 && frac <= 1) {
+        frac = (frac-0.5f)*4;
+    } else if(frac > 0.75f && frac <= 1) {
         i0 = float(interp2.i75)/100.0f;
         i1 = float(interp2.i100)/100.0f;
-        frac = (frac-0.75)*4;
+        frac = (frac-0.75f)*4;
     }
     b2 = i0 + (i1-i0)*frac;
 

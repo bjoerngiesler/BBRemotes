@@ -1,3 +1,4 @@
+#include <errno.h>
 #include "BBRParameters.h"
 #include <math.h>
 #include <limits.h>
@@ -66,16 +67,21 @@ Parameter& Parameter::help(const std::string& h) { helpOwned_.reset(new std::str
 Parameter& Parameter::readOnly(bool ro) { readOnly_ = ro; return *this; }
 Parameter& Parameter::onChange(std::function<void(Parameter&, Source)> cb) { changeCB_ = cb; return *this; }
 
-float Parameter::asFloat() const { return float(toDouble(type_, value())); }
+float Parameter::asFloat() const { ParameterValue v = value(); return type_ == TYPE_FLOAT ? v.f : float(v.i); }
 int32_t Parameter::asInt() const { ParameterValue v = value(); return type_ == TYPE_FLOAT ? int32_t(lroundf(v.f)) : v.i; }
-bool Parameter::asBool() const { return toDouble(type_, value()) != 0; }
+bool Parameter::asBool() const { ParameterValue v = value(); return type_ == TYPE_FLOAT ? v.f != 0 : v.i != 0; }
 
 bool Parameter::inBounds(ParameterValue v) const {
     if(type_ == TYPE_STRING) return false; // strings are set with setString()
-    if(type_ == TYPE_FLOAT && (isnan(v.f) || isinf(v.f))) return false;
-    double d = toDouble(type_, v);
-    if(hasMin_ && d < toDouble(type_, min_)) return false;
-    if(hasMax_ && d > toDouble(type_, max_)) return false;
+    // Compared in the parameter's own type, not as double: no double arithmetic on boards without an FPU.
+    if(type_ == TYPE_FLOAT) {
+        if(isnan(v.f) || isinf(v.f)) return false;
+        if(hasMin_ && v.f < min_.f) return false;
+        if(hasMax_ && v.f > max_.f) return false;
+        return true;
+    }
+    if(hasMin_ && v.i < min_.i) return false;
+    if(hasMax_ && v.i > max_.i) return false;
     return true;
 }
 
@@ -117,9 +123,20 @@ bool Parameter::setFromString(const std::string& str, Source source) {
     }
     if(str.empty()) return false;
     char* end = nullptr;
+    if(type_ == TYPE_INT) { // integers as integers: exact, and no floating point at all
+        errno = 0;
+        long l = strtol(str.c_str(), &end, 10);
+        if(end != nullptr && *end != 0) { // "5.0" or "1e3": fine if it is a whole number
+            double d = strtod(str.c_str(), &end);
+            if(end == nullptr || *end != 0 || !(d >= INT32_MIN && d <= INT32_MAX) || double(long(d)) != d) return false;
+            l = long(d);
+        } else if(end == nullptr || errno == ERANGE || l > INT32_MAX || l < INT32_MIN) return false;
+        ParameterValue pv;
+        pv.i = int32_t(l);
+        return setValue(pv, source);
+    }
     double v = strtod(str.c_str(), &end);
     if(end == nullptr || *end != 0) return false; // trailing garbage
-    if(type_ == TYPE_INT && v != floor(v)) return false;
     return set(v, source);
 }
 
